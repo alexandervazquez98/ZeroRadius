@@ -43,15 +43,45 @@ sql {
     authorize_group_check_query = "SELECT id, groupname, attribute, value, op FROM radgroupcheck WHERE groupname = '%{%{control:SQL-Group}:-%{SQL-Group}}' ORDER BY id"
     authorize_group_reply_query = "SELECT id, groupname, attribute, value, op FROM radgroupreply WHERE groupname = '%{%{control:SQL-Group}:-%{SQL-Group}}' ORDER BY id"
 
-    # Accounting queries (basic)
-    accounting_on = "UPDATE radacct SET acctstoptime = acctstarttime, acctsessiontime = 0, connectinfo_stop = connectinfo_start, acctterminatecause = 'NAS-Reboot' WHERE nasipaddress = '%{NAS-IP-Address}' AND acctstoptime IS NULL"
-    accounting_off = "UPDATE radacct SET acctstoptime = acctstarttime, acctsessiontime = 0, connectinfo_stop = connectinfo_start, acctterminatecause = 'NAS-Reboot' WHERE nasipaddress = '%{NAS-IP-Address}' AND acctstoptime IS NULL"
+    # Accounting (FreeRADIUS 3 format).
+    #
+    # FreeRADIUS 3 ignores the 2.x keys (accounting_start_query, ...); it picks
+    # the query list under type.<Acct-Status-Type>. Each list is tried in order:
+    # the next query runs when the previous one hits a duplicate key or changes
+    # no rows, so a retransmitted Start updates its row and a Stop or
+    # Interim-Update whose Start was lost still records the session.
+    #
+    # Times come from Event-Timestamp, falling back to the server clock (%l).
+    # Numeric attributes default to 0 so a missing attribute never breaks the SQL.
+    # String values are cut to their column widths (MariaDB runs in strict mode).
+    accounting {
+        reference = "%{tolower:type.%{%{Acct-Status-Type}:-none}.query}"
 
-    accounting_start_query = "INSERT INTO radacct (acctsessionid, acctuniqueid, username, realm, nasipaddress, nasportid, nasporttype, acctstarttime, authentic, connectinfo_start, calledstationid, callingstationid, servicetype, framedprotocol, framedipaddress) VALUES ('%{Acct-Session-Id}', '%{Acct-Unique-Session-Id}', '%{User-Name}', '%{Realm}', '%{NAS-IP-Address}', '%{NAS-Port}', '%{NAS-Port-Type}', '%{Event-Timestamp}', '%{Acct-Authentic}', '%{Connect-Info}', '%{Called-Station-Id}', '%{Calling-Station-Id}', '%{Service-Type}', '%{Framed-Protocol}', '%{Framed-IP-Address}')"
+        type {
+            accounting-on {
+                query = "UPDATE radacct SET acctstoptime = FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), acctsessiontime = GREATEST(0, %{%{integer:Event-Timestamp}:-%l} - UNIX_TIMESTAMP(acctstarttime)), acctterminatecause = 'NAS-Reboot' WHERE acctstoptime IS NULL AND nasipaddress = '%{NAS-IP-Address}' AND acctstarttime <= FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l})"
+            }
 
-    accounting_update_query = "UPDATE radacct SET acctupdatetime = '%{Event-Timestamp}', acctinterval = %{Acct-Delay-Time}, acctsessiontime = %{Acct-Session-Time}, acctinputoctets = '%{Acct-Input-Octets}', acctoutputoctets = '%{Acct-Output-Octets}' WHERE acctuniqueid = '%{Acct-Unique-Session-Id}'"
+            accounting-off {
+                query = "UPDATE radacct SET acctstoptime = FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), acctsessiontime = GREATEST(0, %{%{integer:Event-Timestamp}:-%l} - UNIX_TIMESTAMP(acctstarttime)), acctterminatecause = 'NAS-Reboot' WHERE acctstoptime IS NULL AND nasipaddress = '%{NAS-IP-Address}' AND acctstarttime <= FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l})"
+            }
 
-    accounting_stop_query = "UPDATE radacct SET acctstoptime = '%{Event-Timestamp}', acctsessiontime = %{Acct-Session-Time}, acctinputoctets = '%{Acct-Input-Octets}', acctoutputoctets = '%{Acct-Output-Octets}', acctterminatecause = '%{Acct-Terminate-Cause}', connectinfo_stop = '%{Connect-Info}' WHERE acctuniqueid = '%{Acct-Unique-Session-Id}'"
+            start {
+                query = "INSERT INTO radacct (acctsessionid, acctuniqueid, username, realm, nasipaddress, nasidentifier, nasportid, nasporttype, acctstarttime, acctupdatetime, acctstoptime, acctsessiontime, acctauthentic, connectinfo_start, acctinputoctets, acctoutputoctets, calledstationid, callingstationid, acctterminatecause, servicetype, framedprotocol, framedipaddress) VALUES ('%{Acct-Session-Id}', '%{Acct-Unique-Session-Id}', '%{SQL-User-Name}', '%{Realm}', '%{NAS-IP-Address}', LEFT('%{NAS-Identifier}', 64), LEFT('%{%{NAS-Port-Id}:-%{NAS-Port}}', 15), '%{NAS-Port-Type}', FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), NULL, 0, '%{Acct-Authentic}', LEFT('%{Connect-Info}', 50), 0, 0, LEFT('%{Called-Station-Id}', 50), LEFT('%{Calling-Station-Id}', 50), '', '%{Service-Type}', '%{Framed-Protocol}', LEFT('%{Framed-IP-Address}', 15))"
+                query = "UPDATE radacct SET acctstarttime = FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), acctupdatetime = FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), connectinfo_start = LEFT('%{Connect-Info}', 50) WHERE acctuniqueid = '%{Acct-Unique-Session-Id}' AND acctstoptime IS NULL"
+            }
+
+            interim-update {
+                query = "UPDATE radacct SET acctupdatetime = FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), acctinterval = GREATEST(0, %{%{integer:Event-Timestamp}:-%l} - UNIX_TIMESTAMP(COALESCE(acctupdatetime, acctstarttime))), acctsessiontime = %{%{Acct-Session-Time}:-0}, acctinputoctets = (%{%{Acct-Input-Gigawords}:-0} << 32) | %{%{Acct-Input-Octets}:-0}, acctoutputoctets = (%{%{Acct-Output-Gigawords}:-0} << 32) | %{%{Acct-Output-Octets}:-0}, framedipaddress = LEFT('%{Framed-IP-Address}', 15) WHERE acctuniqueid = '%{Acct-Unique-Session-Id}' AND acctstoptime IS NULL"
+                query = "INSERT INTO radacct (acctsessionid, acctuniqueid, username, realm, nasipaddress, nasidentifier, nasportid, nasporttype, acctstarttime, acctupdatetime, acctstoptime, acctsessiontime, acctauthentic, connectinfo_start, acctinputoctets, acctoutputoctets, calledstationid, callingstationid, acctterminatecause, servicetype, framedprotocol, framedipaddress) VALUES ('%{Acct-Session-Id}', '%{Acct-Unique-Session-Id}', '%{SQL-User-Name}', '%{Realm}', '%{NAS-IP-Address}', LEFT('%{NAS-Identifier}', 64), LEFT('%{%{NAS-Port-Id}:-%{NAS-Port}}', 15), '%{NAS-Port-Type}', FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l} - %{%{Acct-Session-Time}:-0}), FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), NULL, %{%{Acct-Session-Time}:-0}, '%{Acct-Authentic}', LEFT('%{Connect-Info}', 50), (%{%{Acct-Input-Gigawords}:-0} << 32) | %{%{Acct-Input-Octets}:-0}, (%{%{Acct-Output-Gigawords}:-0} << 32) | %{%{Acct-Output-Octets}:-0}, LEFT('%{Called-Station-Id}', 50), LEFT('%{Calling-Station-Id}', 50), '', '%{Service-Type}', '%{Framed-Protocol}', LEFT('%{Framed-IP-Address}', 15))"
+            }
+
+            stop {
+                query = "UPDATE radacct SET acctstoptime = FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), acctsessiontime = %{%{Acct-Session-Time}:-0}, acctinputoctets = (%{%{Acct-Input-Gigawords}:-0} << 32) | %{%{Acct-Input-Octets}:-0}, acctoutputoctets = (%{%{Acct-Output-Gigawords}:-0} << 32) | %{%{Acct-Output-Octets}:-0}, acctterminatecause = LEFT('%{Acct-Terminate-Cause}', 32), connectinfo_stop = LEFT('%{Connect-Info}', 50) WHERE acctuniqueid = '%{Acct-Unique-Session-Id}'"
+                query = "INSERT INTO radacct (acctsessionid, acctuniqueid, username, realm, nasipaddress, nasidentifier, nasportid, nasporttype, acctstarttime, acctupdatetime, acctstoptime, acctsessiontime, acctauthentic, connectinfo_start, connectinfo_stop, acctinputoctets, acctoutputoctets, calledstationid, callingstationid, acctterminatecause, servicetype, framedprotocol, framedipaddress) VALUES ('%{Acct-Session-Id}', '%{Acct-Unique-Session-Id}', '%{SQL-User-Name}', '%{Realm}', '%{NAS-IP-Address}', LEFT('%{NAS-Identifier}', 64), LEFT('%{%{NAS-Port-Id}:-%{NAS-Port}}', 15), '%{NAS-Port-Type}', FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l} - %{%{Acct-Session-Time}:-0}), FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), FROM_UNIXTIME(%{%{integer:Event-Timestamp}:-%l}), %{%{Acct-Session-Time}:-0}, '%{Acct-Authentic}', '', LEFT('%{Connect-Info}', 50), (%{%{Acct-Input-Gigawords}:-0} << 32) | %{%{Acct-Input-Octets}:-0}, (%{%{Acct-Output-Gigawords}:-0} << 32) | %{%{Acct-Output-Octets}:-0}, LEFT('%{Called-Station-Id}', 50), LEFT('%{Calling-Station-Id}', 50), LEFT('%{Acct-Terminate-Cause}', 32), '%{Service-Type}', '%{Framed-Protocol}', LEFT('%{Framed-IP-Address}', 15))"
+            }
+        }
+    }
 
     # Simultaneous Use Checking
     simul_count_query = "SELECT COUNT(*) FROM radacct WHERE username = '%{User-Name}' AND acctstoptime IS NULL"

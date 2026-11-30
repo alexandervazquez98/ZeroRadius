@@ -72,6 +72,9 @@ radtest testuser testpassword 127.0.0.1 0 testing123
 | `RADIUS_MATRIX_PROBE_USER` | `segment_admin_a` | Precondition probe user |
 | `RADIUS_MATRIX_PROBE_PASS` | `testpassword` | Probe password |
 | `RADIUS_MATRIX_PROBE_NAS_IP` | `192.168.10.50` | NAS-IP that must resolve via the exact-IP rule |
+| `RADIUS_ACCT_PORT` | `1813` | UDP accounting port (`test_radius_accounting.py`) |
+| `RADIUS_ACCT_NAS_IP` | `192.0.2.250` | NAS-IP-Address sent in accounting tests; `Accounting-On` closes only its sessions |
+| `RADIUS_TEST_DB_HOST` / `_PORT` / `_USER` / `_PASS` / `_NAME` | `127.0.0.1` / `3307` / `test_user` / `test_password` / `zeroradius_test` | MariaDB the accounting tests read `radacct` from; they skip when it is unreachable |
 
 ```bash
 # Remote server example
