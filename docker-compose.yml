@@ -11,6 +11,9 @@ services:
     logging: *default-logging
     image: mariadb:10.11
     container_name: radius-db
+    # The image default (128M) is too small for a large syslog_events table;
+    # raise MARIADB_INNODB_BUFFER_POOL_SIZE in .env on hosts with spare RAM.
+    command: --innodb-buffer-pool-size=${MARIADB_INNODB_BUFFER_POOL_SIZE:-128M}
     env_file:
       - .env
     environment:

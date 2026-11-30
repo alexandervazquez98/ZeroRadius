@@ -12,6 +12,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Configurable MariaDB buffer pool** (#144). `MARIADB_INNODB_BUFFER_POOL_SIZE`
+  in `.env` (e.g. `4G`) sets the InnoDB buffer pool of the `db` service;
+  unset keeps the previous 128M default. With 6.85M syslog rows the 128M pool
+  made Syslog message search take over a minute. Changing it restarts
+  `radius-db`, so plan it for a maintenance window.
+
 ---
 
 ## [v1.6.0] - 2026-11-29

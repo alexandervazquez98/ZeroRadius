@@ -40,6 +40,7 @@ Linux variant is auto-selected by `scripts/start.sh` on Linux.
 | `MYSQL_DATABASE` | MariaDB database name (e.g. `radius`) | `db` + everything connecting to it |
 | `MYSQL_USER` | Application DB user | `db` grants + backend DSN |
 | `MYSQL_PASSWORD` | Application DB password | `db` grants + backend DSN |
+| `MARIADB_INNODB_BUFFER_POOL_SIZE` | Optional. MariaDB InnoDB buffer pool size (e.g. `4G`; MariaDB size syntax). Default `128M`. Large `syslog_events` tables need a bigger pool for fast Syslog message search; about half of the host RAM is a reasonable start on a dedicated host. Changing it restarts `radius-db` on the next `docker compose up`, which briefly cuts FreeRADIUS off from the database. | `docker-compose.yml` → `db` service `command` |
 | `RADIUS_SECRET` | Shared secret for the `radius-server` container (used by `clients.conf`) | `radius/clients.conf` template |
 | `RADIUS_DEBUG` | `yes` runs FreeRADIUS with `-X` and enables the Live Log Viewer. **Logs decrypted PAP passwords** — troubleshooting only. Default `no`. | `radius/docker-entrypoint.sh` |
 | `COMPOSE_PROJECT_NAME` | Optional. Compose project whose containers the dashboard lists. Default: detected from the backend container's `com.docker.compose.project` label; if it cannot be detected, no containers are listed. | `backend/app/services/system_health.py` |
