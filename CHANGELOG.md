@@ -12,6 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- Stale `radius/dictionary.cambium` (`Cambium-Canopy-UserLevel` as attribute
+  200). The RADIUS image never copied or mounted it; FreeRADIUS loads
+  `backend/dictionaries/Cambium_450i` (`Motorola-Cambium-Canopy-UserLevel`,
+  attribute 50), which is what Cambium devices expect.
+
 ---
 
 ## [v1.6.1] - 2026-11-29
