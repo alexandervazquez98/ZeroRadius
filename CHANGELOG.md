@@ -12,6 +12,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.6.0] - 2026-11-29
+
+The **Syslog at Scale** release. Syslog ingestion no longer drops datagrams,
+syslog queries stay fast at millions of rows, the hash chain is continuous,
+and active admin sessions stay signed in.
+
+> **Upgrade note:** admins sign in once more after upgrading, because tokens
+> issued before this release cannot be refreshed.
+
 ### Fixed
 
 - **Syslog forwarder batches for real** (#136). It used to send one HTTP
@@ -464,7 +475,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.0...HEAD
+[v1.6.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.5.0...v1.6.0
 [v1.5.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.4.1...v1.5.0
 [v1.4.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.4.0...v1.4.1
 [v1.4.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.3.4...v1.4.0
