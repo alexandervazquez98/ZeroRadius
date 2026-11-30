@@ -12,6 +12,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **RADIUS accounting is written to `radacct`**. The `sql` module defined
+  accounting with FreeRADIUS 2.x keys (`accounting_start_query`, ...), which
+  FreeRADIUS 3 ignores, so every Accounting-Request was answered but nothing
+  was stored and Active Sessions was always empty. Accounting now uses the
+  FreeRADIUS 3 format for `Start`, `Interim-Update`, `Stop` and
+  `Accounting-On`/`Off`: times come from `Event-Timestamp` (or the server
+  clock), missing numeric attributes default to 0, and a `Stop` or
+  `Interim-Update` whose `Start` was lost still records the session.
+  Sessions start appearing after the next `radius-server` restart; earlier
+  accounting stays only in the FreeRADIUS `detail` files.
+
+### Changed
+
+- **Active Sessions shows what the NAS report.** Each session lists the user,
+  the NAS name (from the NAS list, else its `NAS-Identifier`) and address,
+  the source (`Calling-Station-Id`: the administrator's IP for device logins,
+  the client MAC for network access), the service type and the start time.
+  `GET /sessions/active` adds `nas_name`, `nasidentifier`, `servicetype`,
+  `acctsessionid`, `acctuniqueid` and `acctupdatetime`, and now fills
+  `session_time` and the octet counters. Disconnect is only offered for
+  sessions that report a framed IP.
+
 ### Removed
 
 - Stale `radius/dictionary.cambium` (`Cambium-Canopy-UserLevel` as attribute
