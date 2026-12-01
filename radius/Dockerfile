@@ -169,6 +169,12 @@ COPY policy.d/nas_huntgroup_enforcement /etc/raddb/policy.d/nas_huntgroup_enforc
 # NAS clients looked up in SQL on first packet (no restart on NAS changes)
 COPY sites/dynamic-clients /etc/raddb/sites-enabled/dynamic-clients
 
+# Store-and-forward for SQL writes (#152): queue modules, the policy that
+# queues post-auth records, and the reader that replays them into SQL
+COPY mods/buffer /etc/raddb/mods-enabled/buffer
+COPY policy.d/postauth_buffer /etc/raddb/policy.d/postauth_buffer
+COPY sites/buffered-sql /etc/raddb/sites-enabled/buffered-sql
+
 # Copy entrypoint script
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN sed -i 's/\r$//' /docker-entrypoint.sh

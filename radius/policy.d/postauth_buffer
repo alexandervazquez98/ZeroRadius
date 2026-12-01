@@ -1,0 +1,19 @@
+# Queue the authentication log record (radpostauth) instead of writing it to
+# SQL directly (HA epic, #152). The reply is gone when the record is replayed,
+# so its type and message travel in request attributes, and the receive time
+# in Event-Timestamp. Credentials are suppressed by the buffer_postauth module.
+postauth_buffer {
+	update request {
+		&Tmp-String-8 := "%{reply:Packet-Type}"
+		&Tmp-String-9 := "%{reply:Reply-Message}"
+	}
+	if (!&Event-Timestamp) {
+		update request {
+			&Event-Timestamp := "%l"
+		}
+	}
+	# The accounting method writes the request with no Packet-Type line. The
+	# detail reader only replays records it sees as Accounting-Request and
+	# silently drops any other type; post-auth would also write the reply.
+	buffer_postauth.accounting
+}

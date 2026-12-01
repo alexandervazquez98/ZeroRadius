@@ -23,6 +23,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   column, then the rest: `docker compose up -d backend` and then
   `docker compose up -d`; otherwise FreeRADIUS may write the new column
   before it exists.
+- **Accounting and the authentication log survive a database outage**
+  (HA epic, #152). FreeRADIUS queues `radacct` and `radpostauth` records on
+  disk (`radius_buffer` volume) and a `buffered-sql` virtual server writes
+  them to SQL, retrying every 10 seconds while the database is down. NAS
+  accounting keeps being acknowledged during the outage and the backlog
+  drains when the database returns. Records now reach Active Sessions and the
+  access log a second or two after the packet. Credentials are never written
+  to the queue. See `docs/deployment.md` §6.3.
 
 ---
 

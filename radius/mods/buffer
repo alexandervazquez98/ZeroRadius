@@ -1,0 +1,38 @@
+# Store-and-forward queues for SQL writes (HA epic, #152).
+#
+# The default server writes accounting and post-auth records here instead of
+# straight to SQL, so a database outage loses nothing: the buffered-sql
+# virtual server (sites/buffered-sql) reads these files and replays them into
+# SQL, retrying until the database answers. The directory is a named volume,
+# so queued records survive a container restart.
+#
+# locking = yes is required: the detail reader renames and reads the files
+# while this module keeps appending.
+
+detail buffer_acct {
+	filename = ${radacctdir}/buffer/acct/detail-%Y%m%d%H
+	escape_filenames = no
+	permissions = 0600
+	header = "%t"
+	locking = yes
+}
+
+# Post-auth records are copies of Access-Requests: never write credentials.
+detail buffer_postauth {
+	filename = ${radacctdir}/buffer/postauth/detail-%Y%m%d%H
+	escape_filenames = no
+	permissions = 0600
+	header = "%t"
+	locking = yes
+	suppress {
+		User-Password
+		CHAP-Password
+		CHAP-Challenge
+		MS-CHAP-Challenge
+		MS-CHAP-Response
+		MS-CHAP2-Response
+		EAP-Message
+		Message-Authenticator
+		State
+	}
+}
