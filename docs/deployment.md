@@ -48,6 +48,9 @@ Linux variant is auto-selected by `scripts/start.sh` on Linux.
 | `RADIUS_CLIENT_LIFETIME` | Seconds a NAS client looked up in the `nas` table stays cached. NAS secret changes and deletes apply within this time; new NAS apply on their first packet. Default `60`. | `radius/sites/dynamic-clients`, `radius/docker-entrypoint.sh` |
 | `NODE_NAME` | Name of this FreeRADIUS node, stored in `radacct.node_name` and `radpostauth.node_name` and shown in Sessions and the access log. Use a different name on every node. 1-64 letters, digits, `.`, `-` or `_`; the container refuses to start otherwise. Default `node-1`. | `radius/sql`, `radius/docker-entrypoint.sh` |
 | `RADIUS_DYNAMIC_CLIENT_NETWORK` | Source network whose packets are looked up in the `nas` table (IPv4 CIDR). Addresses with no `nas` row are still rejected; narrow it to your management networks to avoid SQL lookups for stray traffic. Default `0.0.0.0/0`. | `radius/sites/dynamic-clients` |
+| `RADIUS_STATUS_SECRET` | Shared secret for Status-Server health checks (§6.1). Unset: Status-Server is disabled. Generate with `openssl rand -hex 16`. | `radius/sites/status`, `radius/docker-entrypoint.sh` |
+| `RADIUS_STATUS_PORT` | UDP port for Status-Server. Default `18121`. | `radius/sites/status` |
+| `RADIUS_STATUS_CLIENT_NETWORK` | Monitoring source network (one IPv4 CIDR) allowed to send Status-Server; other sources get no reply. Default `127.0.0.1/32`. | `radius/sites/status` |
 | `SECRET_KEY` | JWT signing key. **Backend crashes at startup if unset.** Generate with `openssl rand -hex 32`. | `app/core/security.py` |
 | `ALGORITHM` | JWT algorithm (`HS256`/`HS384`/`HS512` default `HS256`) | same |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Idle timeout: each access token lives this long and the UI refreshes it while the admin is active (default `30`, max `1440`) | same |
@@ -185,6 +188,27 @@ curl -sS http://localhost:8000/system/health/resources    # admin only
 > (Swagger UI at `/docs`, OpenAPI at `/openapi.json`) the operator's shell
 > can reach the API directly; remote hosts must go through the frontend
 > nginx proxy on `:443`.
+
+#### Status-Server (RFC 5997)
+
+With `RADIUS_STATUS_SECRET` set, each FreeRADIUS node answers Status-Server
+on UDP `RADIUS_STATUS_PORT` (default `18121`) with its statistics, so
+monitoring can check a node without fake logins. Only
+`RADIUS_STATUS_CLIENT_NETWORK` (default `127.0.0.1/32`) may query it; packets
+from other sources get no reply, and NAS secrets do not work on this port.
+Without the secret the port is closed and the log says
+`Status-Server disabled`.
+
+```bash
+echo "Message-Authenticator = 0x00, FreeRADIUS-Statistics-Type = 0x1f" | \
+  docker exec -i radius-server radclient -x 127.0.0.1:18121 status "$RADIUS_STATUS_SECRET"
+```
+
+The reply is an Access-Accept with counters such as
+`FreeRADIUS-Total-Access-Requests`, `FreeRADIUS-Total-Access-Accepts` and
+`FreeRADIUS-Total-Accounting-Requests`. The port is reachable from other hosts
+only with the Linux host-network variant (`docker-compose.linux.yml`); the
+bridge variant does not publish it.
 
 > The frontend nginx resolves `backend` through Docker's embedded DNS
 > (`resolver 127.0.0.11`, cached 10 s) on each request, so recreating or

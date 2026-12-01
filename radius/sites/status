@@ -1,0 +1,39 @@
+# -*- text -*-
+#
+# Status-Server health checks (RFC 5997, HA epic #153).
+#
+# Answers Status-Server on its own port with this node's statistics: send
+# FreeRADIUS-Statistics-Type (e.g. 0x1f = all) to get the counters, such as
+# FreeRADIUS-Total-Access-Requests. Example from an allowed source:
+#
+#   echo "Message-Authenticator = 0x00, FreeRADIUS-Statistics-Type = 0x1f" | \
+#     radclient -x 127.0.0.1:18121 status "$RADIUS_STATUS_SECRET"
+#
+# Only RADIUS_STATUS_CLIENT_NETWORK may query it: clients defined inside this
+# server apply only to its listener, so NAS clients (sites/dynamic-clients)
+# cannot use it and packets from any other source get no reply.
+#
+# The entrypoint removes this file when RADIUS_STATUS_SECRET is unset, so the
+# stock "adminsecret" client never exists.
+
+server status {
+	listen {
+		type = status
+		ipaddr = *
+		port = $ENV{RADIUS_STATUS_PORT}
+	}
+
+	client monitoring {
+		ipaddr = $ENV{RADIUS_STATUS_CLIENT_NETWORK}
+		secret = $ENV{RADIUS_STATUS_SECRET}
+		require_message_authenticator = yes
+	}
+
+	authorize {
+		ok
+
+		Autz-Type Status-Server {
+			ok
+		}
+	}
+}

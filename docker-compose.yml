@@ -58,6 +58,10 @@ services:
       RADIUS_DYNAMIC_CLIENT_NETWORK: "${RADIUS_DYNAMIC_CLIENT_NETWORK:-0.0.0.0/0}"
       # This node's name, stored in radacct and radpostauth (HA node identity)
       NODE_NAME: "${NODE_NAME:-node-1}"
+      # Status-Server health checks (unset secret = disabled)
+      RADIUS_STATUS_SECRET: "${RADIUS_STATUS_SECRET:-}"
+      RADIUS_STATUS_PORT: "${RADIUS_STATUS_PORT:-18121}"
+      RADIUS_STATUS_CLIENT_NETWORK: "${RADIUS_STATUS_CLIENT_NETWORK:-127.0.0.1/32}"
       TZ: UTC
     volumes:
       - /etc/localtime:/etc/localtime:ro
