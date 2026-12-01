@@ -46,6 +46,7 @@ Linux variant is auto-selected by `scripts/start.sh` on Linux.
 | `COMPOSE_PROJECT_NAME` | Optional. Compose project whose containers the dashboard lists. Default: detected from the backend container's `com.docker.compose.project` label; if it cannot be detected, no containers are listed. | `backend/app/services/system_health.py` |
 | `NTP_SERVER` | Optional. NTP server (`host` or `host:port`) the backend queries with SNTP to show the header NTP indicator. Unset: the indicator shows "not configured" (grey). | `backend/app/services/ntp_status.py` |
 | `RADIUS_CLIENT_LIFETIME` | Seconds a NAS client looked up in the `nas` table stays cached. NAS secret changes and deletes apply within this time; new NAS apply on their first packet. Default `60`. | `radius/sites/dynamic-clients`, `radius/docker-entrypoint.sh` |
+| `NODE_NAME` | Name of this FreeRADIUS node, stored in `radacct.node_name` and `radpostauth.node_name` and shown in Sessions and the access log. Use a different name on every node. 1-64 letters, digits, `.`, `-` or `_`; the container refuses to start otherwise. Default `node-1`. | `radius/sql`, `radius/docker-entrypoint.sh` |
 | `RADIUS_DYNAMIC_CLIENT_NETWORK` | Source network whose packets are looked up in the `nas` table (IPv4 CIDR). Addresses with no `nas` row are still rejected; narrow it to your management networks to avoid SQL lookups for stray traffic. Default `0.0.0.0/0`. | `radius/sites/dynamic-clients` |
 | `SECRET_KEY` | JWT signing key. **Backend crashes at startup if unset.** Generate with `openssl rand -hex 32`. | `app/core/security.py` |
 | `ALGORITHM` | JWT algorithm (`HS256`/`HS384`/`HS512` default `HS256`) | same |
@@ -223,6 +224,11 @@ docker exec radius-backend python -m scripts.alembic upgrade head   # apply pend
 docker exec radius-backend python -m scripts.alembic stamp head    # only on first deploy from init.sql
 docker exec radius-backend python -m scripts.seed_admin --check   # confirm admin still exists
 ```
+
+When a release adds columns that FreeRADIUS writes (for example
+`node_name`), run `docker compose up -d backend` before the full
+`docker compose up -d`: the backend applies migrations on startup, and
+FreeRADIUS must not write a column that does not exist yet.
 
 `scripts.alembic` is a thin wrapper that forwards every argument to
 `alembic.command.<subcommand>`, so `python -m scripts.alembic current`,

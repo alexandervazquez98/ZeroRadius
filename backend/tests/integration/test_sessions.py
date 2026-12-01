@@ -101,6 +101,7 @@ async def accounting_rows(test_db):
             servicetype="Login-User",
             nasidentifier="CORE-SW-41",
             acctsessiontime=600,
+            node_name="radius-a",
         )
         await _add_acct(test_db, "sess-test-closed", _NAS_IP, stopped=True)
         await _add_acct(test_db, "sess-test-unknown-nas", _UNKNOWN_NAS_IP)
@@ -133,6 +134,13 @@ class TestSessionsContent:
         assert s["callingstationid"] == "198.51.100.77"
         assert s["servicetype"] == "Login-User"
         assert s["session_time"] == 600
+
+    async def test_session_includes_the_node_that_handled_it(
+        self, async_client, superadmin_token, accounting_rows
+    ):
+        sessions = await self._active(async_client, superadmin_token)
+        assert sessions["sess-test-open"]["node_name"] == "radius-a"
+        assert sessions["sess-test-unknown-nas"]["node_name"] is None
 
     async def test_unregistered_nas_has_no_name(
         self, async_client, superadmin_token, accounting_rows

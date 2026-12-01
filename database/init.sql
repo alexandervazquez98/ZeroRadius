@@ -94,6 +94,8 @@ CREATE TABLE IF NOT EXISTS radacct (
   servicetype varchar(32) default NULL,
   framedprotocol varchar(32) default NULL,
   framedipaddress varchar(15) NOT NULL default '',
+  -- FreeRADIUS node (NODE_NAME) that wrote the row; NULL before node identity
+  node_name varchar(64) default NULL,
   PRIMARY KEY  (radacctid),
   UNIQUE KEY acctuniqueid (acctuniqueid),
   KEY username (username),
@@ -122,6 +124,8 @@ CREATE TABLE IF NOT EXISTS radpostauth (
   reply_message TEXT NULL,
   event_source varchar(32) NOT NULL DEFAULT 'radius',
   integrity_hash varchar(71) NULL,
+  -- FreeRADIUS node (NODE_NAME) that logged the attempt; not part of integrity_hash
+  node_name varchar(64) NULL,
   PRIMARY KEY  (id),
   KEY idx_nas_ip (nas_ip_address),
   KEY idx_calling_station (calling_station_id)

@@ -172,6 +172,18 @@ esac
 [ "$RADIUS_CLIENT_LIFETIME" -ge 1 ] 2>/dev/null || RADIUS_CLIENT_LIFETIME=60
 export RADIUS_CLIENT_LIFETIME
 
+# --- Node identity (HA) ---
+# NODE_NAME is written into radacct and radpostauth by radius/sql. It is
+# expanded into the SQL text before FreeRADIUS escaping applies, so only
+# letters, digits, dot, dash and underscore are accepted (max 64).
+NODE_NAME="${NODE_NAME:-node-1}"
+if ! printf '%s' "$NODE_NAME" | grep -Eq '^[A-Za-z0-9._-]{1,64}$'; then
+    echo "ERROR: NODE_NAME='$NODE_NAME' is invalid: use 1-64 letters, digits, '.', '-' or '_'." >&2
+    exit 1
+fi
+export NODE_NAME
+echo "RADIUS node name: $NODE_NAME"
+
 # --- Start FreeRADIUS ---
 # Production runs without -X: debug mode prints every decoded request,
 # including decrypted PAP passwords, to the container log (issue #102).

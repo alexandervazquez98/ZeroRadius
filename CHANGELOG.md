@@ -12,6 +12,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Each RADIUS node records its name** (HA epic, #161). The new `NODE_NAME`
+  setting (default `node-1`) is stored in `radacct.node_name` and
+  `radpostauth.node_name`, and Active Sessions and the access log details
+  show it. Rows written before this change have no node. The node name is
+  not part of the authentication log integrity hash, so existing hashes stay
+  valid. **Upgrade:** start the backend first so its migration adds the
+  column, then the rest: `docker compose up -d backend` and then
+  `docker compose up -d`; otherwise FreeRADIUS may write the new column
+  before it exists.
+
 ### Fixed
 
 - **RADIUS accounting is written to `radacct`**. The `sql` module defined

@@ -714,6 +714,7 @@ class SessionOut(BaseModel):
     session_time: Optional[int] = None
     input_octets: Optional[int] = None
     output_octets: Optional[int] = None
+    node_name: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -752,6 +753,7 @@ class RadPostAuthOut(BaseModel):
     called_station_id: Optional[str] = None
     reply_message: Optional[str] = None
     event_source: Optional[str] = None
+    node_name: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
 
