@@ -425,6 +425,10 @@ const AuditPage = () => {
                                         <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Event Source</div>
                                         <div className="text-sm font-bold text-indigo-600">{selectedLog.event_source || '—'}</div>
                                     </div>
+                                    <div className="space-y-1">
+                                        <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">RADIUS Node</div>
+                                        <div className="text-sm font-mono font-bold text-slate-700">{selectedLog.node_name || '—'}</div>
+                                    </div>
                                     {selectedLog.reply_message && (
                                         <div className="space-y-1 col-span-2">
                                             <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Reply Message</div>

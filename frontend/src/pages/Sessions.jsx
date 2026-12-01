@@ -50,6 +50,7 @@ const SessionsPage = () => {
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Source</th>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Service</th>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Started</th>
+                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Node</th>
                                 <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Action</th>
                             </tr>
                         </thead>
@@ -79,6 +80,8 @@ const SessionsPage = () => {
                                                 </>
                                             ) : '—'}
                                         </td>
+                                        {/* RADIUS node that opened the session (HA node identity) */}
+                                        <td data-testid="session-node" className="px-6 py-4 whitespace-nowrap text-gray-500 font-mono text-xs">{s.node_name || '—'}</td>
                                         <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
                                             {/* Disconnect needs the session's framed IP; admin logins never report one. */}
                                             {s.framedipaddress && (

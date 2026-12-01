@@ -16,7 +16,7 @@ import pytest
 from pyrad import packet
 from pyrad.client import Client
 
-from conftest import RADIUS_HOST, RADIUS_SECRET
+from conftest import RADIUS_HOST, RADIUS_SECRET, send_access_request
 
 pymysql = pytest.importorskip("pymysql")
 
@@ -25,6 +25,8 @@ pytestmark = pytest.mark.radius
 RADIUS_ACCT_PORT = int(os.getenv("RADIUS_ACCT_PORT", "1813"))
 # Dedicated NAS-IP-Address so Accounting-On only closes this module's sessions.
 ACCT_NAS_IP = os.getenv("RADIUS_ACCT_NAS_IP", "192.0.2.250")
+# NODE_NAME of the FreeRADIUS node under test (docker-compose default: node-1).
+NODE_NAME = os.getenv("RADIUS_TEST_NODE_NAME", "node-1")
 
 START, STOP, INTERIM, ACCOUNTING_ON = 1, 2, 3, 7
 LOGIN_USER = 1
@@ -86,7 +88,7 @@ def _rows(db, session_id):
         cur.execute(
             "SELECT username, nasipaddress, nasidentifier, callingstationid, servicetype,"
             " UNIX_TIMESTAMP(acctstarttime) AS start_ts, UNIX_TIMESTAMP(acctstoptime) AS stop_ts,"
-            " acctsessiontime, acctterminatecause"
+            " acctsessiontime, acctterminatecause, node_name"
             " FROM radacct WHERE acctsessionid = %s",
             (session_id,),
         )
@@ -174,3 +176,24 @@ def test_accounting_on_closes_the_nas_open_sessions(acct_client, db):
     rows = _rows(db, sid)
     assert int(rows[0]["stop_ts"]) == ts + 100
     assert rows[0]["acctterminatecause"] == "NAS-Reboot"
+
+
+def test_every_accounting_insert_records_the_node(acct_client, db):
+    ts = int(time.time()) - 600
+    start_sid, stop_sid, interim_sid = _session_id(), _session_id(), _session_id()
+    _send(acct_client, START, start_sid, ts, **ADMIN_LOGIN)
+    _send(acct_client, STOP, stop_sid, ts, Acct_Session_Time=30, **ADMIN_LOGIN)
+    _send(acct_client, INTERIM, interim_sid, ts, Acct_Session_Time=30, **ADMIN_LOGIN)
+
+    for sid in (start_sid, stop_sid, interim_sid):
+        assert [r["node_name"] for r in _rows(db, sid)] == [NODE_NAME]
+
+
+def test_post_auth_log_records_the_node(radius_client, skip_if_no_radius, db):
+    user = f"zr-node-{uuid.uuid4().hex[:10]}"
+    # Unknown user: rejected, and Post-Auth-Type REJECT still logs it.
+    send_access_request(radius_client, user, "wrong-password", ACCT_NAS_IP)
+
+    with db.cursor() as cur:
+        cur.execute("SELECT node_name FROM radpostauth WHERE username = %s", (user,))
+        assert [r["node_name"] for r in cur.fetchall()] == [NODE_NAME]

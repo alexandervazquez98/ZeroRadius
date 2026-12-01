@@ -28,6 +28,7 @@ const ADMIN_LOGIN = {
   session_time: 0,
   input_octets: 0,
   output_octets: 0,
+  node_name: 'radius-a',
 }
 
 function renderPage(sessions) {
@@ -52,6 +53,14 @@ describe('SessionsPage', () => {
     expect(within(row).getByText('Login-User')).toBeInTheDocument()
     // acctstarttime is UTC: 06:53 UTC = 22:53 PST the day before
     expect(within(row).getByText('2026-11-29 22:53')).toBeInTheDocument()
+  })
+
+  it('shows the RADIUS node that handled the session', async () => {
+    renderPage([ADMIN_LOGIN, { ...ADMIN_LOGIN, radacctid: 2, acctuniqueid: 'a2', username: 'legacy', node_name: null }])
+    const row = (await screen.findByText('netadmin')).closest('tr')
+    expect(within(row).getByText('radius-a')).toBeInTheDocument()
+    const legacyRow = screen.getByText('legacy').closest('tr')
+    expect(within(legacyRow).getByTestId('session-node')).toHaveTextContent('—')
   })
 
   it('falls back to the NAS-Identifier when the NAS is not registered', async () => {
