@@ -693,12 +693,24 @@ class CIRPreviewResponse(BaseModel):
 
 
 class SessionOut(BaseModel):
+    """An open accounting session (radacct row with no stop time).
+
+    For device administration logins, ``callingstationid`` holds the source IP
+    the administrator connected from; for network access it is the client MAC.
+    """
+
     radacctid: int
+    acctsessionid: str = ""
+    acctuniqueid: str = ""
     username: str
     nasipaddress: str
-    callingstationid: str
-    framedipaddress: str
-    acctstarttime: datetime
+    nasidentifier: Optional[str] = None
+    nas_name: Optional[str] = None
+    callingstationid: str = ""
+    framedipaddress: str = ""
+    servicetype: Optional[str] = None
+    acctstarttime: Optional[datetime] = None
+    acctupdatetime: Optional[datetime] = None
     session_time: Optional[int] = None
     input_octets: Optional[int] = None
     output_octets: Optional[int] = None

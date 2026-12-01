@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.db.session import get_db
-from app.models.models import RadAcct, AdminUser
+from app.models.models import RadAcct, AdminUser, Nas
 from app.schemas.schemas import SessionOut
 from app.core.rbac import require_roles, Role
 from app.core.security import get_current_active_user
@@ -22,11 +22,37 @@ async def get_active_sessions(
     current_user: AdminUser = Depends(get_current_active_user),
 ):
     # acctstoptime IS NULL implies active session
-    result = await db.execute(select(RadAcct).where(RadAcct.acctstoptime == None))
+    result = await db.execute(
+        select(RadAcct)
+        .where(RadAcct.acctstoptime.is_(None))
+        .order_by(RadAcct.acctstarttime.desc())
+    )
     sessions = result.scalars().all()
 
-    # Calculate session time for display if needed (though frontend can do it too)
-    return sessions
+    # NAS names come from the nas table; nasname is not unique, so the first
+    # row per address wins and unregistered NAS keep a null name.
+    nas_ips = {s.nasipaddress for s in sessions}
+    nas_names: dict[str, str | None] = {}
+    if nas_ips:
+        nas_rows = await db.execute(
+            select(Nas.nasname, Nas.shortname)
+            .where(Nas.nasname.in_(nas_ips))
+            .order_by(Nas.id)
+        )
+        for nasname, shortname in nas_rows:
+            nas_names.setdefault(nasname, shortname)
+
+    return [
+        SessionOut.model_validate(s).model_copy(
+            update={
+                "nas_name": nas_names.get(s.nasipaddress),
+                "session_time": s.acctsessiontime,
+                "input_octets": s.acctinputoctets,
+                "output_octets": s.acctoutputoctets,
+            }
+        )
+        for s in sessions
+    ]
 
 
 @router.post("/{username}/disconnect")

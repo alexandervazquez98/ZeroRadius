@@ -46,38 +46,53 @@ const SessionsPage = () => {
                         <thead className="bg-gray-50">
                             <tr>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">User</th>
-                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">IP Address</th>
-                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">MAC Address</th>
+                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">NAS</th>
+                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Source</th>
+                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Service</th>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Started</th>
-                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Data (In/Out)</th>
                                 <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Action</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-200">
-                            {sessions?.map((s) => (
-                                <tr key={s.radacctid}>
-                                    <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900">{s.username}</td>
-                                    <td className="px-6 py-4 whitespace-nowrap text-gray-500">{s.framedipaddress}</td>
-                                    <td className="px-6 py-4 whitespace-nowrap text-gray-500 font-mono text-xs">{s.callingstationid}</td>
-                                    <td className="px-6 py-4 whitespace-nowrap text-gray-500 flex items-center gap-1">
-                                        <Clock size={14} />
-                                        {parseServerTime(s.acctstarttime).fromNow()}
-                                    </td>
-                                    <td className="px-6 py-4 whitespace-nowrap text-gray-500 text-xs">
-                                        <span className="text-green-600">↓ {s.acctinputoctets || 0}</span>
-                                        <span className="mx-2">|</span>
-                                        <span className="text-blue-600">↑ {s.acctoutputoctets || 0}</span>
-                                    </td>
-                                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
-                                        <button
-                                            onClick={() => disconnectMutation.mutate({ username: s.username, framed_ip: s.framedipaddress })}
-                                            className="text-red-600 hover:text-red-900 flex items-center gap-1 ml-auto"
-                                        >
-                                            <WifiOff size={16} /> Disconnect
-                                        </button>
-                                    </td>
-                                </tr>
-                            ))}
+                            {sessions?.map((s) => {
+                                const started = s.acctstarttime ? parseServerTime(s.acctstarttime) : null;
+                                return (
+                                    <tr key={s.radacctid}>
+                                        <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900">{s.username}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-gray-700">
+                                            <div>{s.nas_name || s.nasidentifier || '—'}</div>
+                                            <div className="text-xs text-gray-500 font-mono">{s.nasipaddress}</div>
+                                        </td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 font-mono text-xs">
+                                            <div>{s.callingstationid || '—'}</div>
+                                            {s.framedipaddress && <div>{s.framedipaddress}</div>}
+                                        </td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 text-xs">{s.servicetype || '—'}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500">
+                                            {started ? (
+                                                <>
+                                                    <div className="flex items-center gap-1">
+                                                        <Clock size={14} />
+                                                        {started.fromNow()}
+                                                    </div>
+                                                    <div className="text-xs">{started.format('YYYY-MM-DD HH:mm')}</div>
+                                                </>
+                                            ) : '—'}
+                                        </td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
+                                            {/* Disconnect needs the session's framed IP; admin logins never report one. */}
+                                            {s.framedipaddress && (
+                                                <button
+                                                    onClick={() => disconnectMutation.mutate({ username: s.username, framed_ip: s.framedipaddress })}
+                                                    className="text-red-600 hover:text-red-900 flex items-center gap-1 ml-auto"
+                                                >
+                                                    <WifiOff size={16} /> Disconnect
+                                                </button>
+                                            )}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>
