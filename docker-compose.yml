@@ -69,6 +69,8 @@ services:
       # entrypoint and stay in the volume. This is what fixes #85: no host
       # path is involved, so chown/chmod cannot escape onto the dev's tree.
       - radius_certs:/etc/freeradius/certs
+      # Store-and-forward queue (#152): records waiting for SQL survive restarts
+      - radius_buffer:/var/log/freeradius/radacct/buffer
     depends_on:
       db:
         condition: service_healthy
@@ -157,3 +159,5 @@ volumes:
   # `./radius/certs:/etc/freeradius/certs` host bind mount that caused
   # issue #85 (chown escaping onto the developer's working tree).
   radius_certs:
+  # Store-and-forward queue of radius (#152)
+  radius_buffer:

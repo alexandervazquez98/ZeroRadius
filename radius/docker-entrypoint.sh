@@ -184,6 +184,15 @@ fi
 export NODE_NAME
 echo "RADIUS node name: $NODE_NAME"
 
+# --- Store-and-forward queue (#152) ---
+# Accounting and post-auth records wait here until sites/buffered-sql writes
+# them to SQL. A named volume is mounted on it; Docker creates it root-owned,
+# and FreeRADIUS runs as freerad.
+BUFFER_DIR=/var/log/freeradius/radacct/buffer
+mkdir -p "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+chown -R freerad:freerad /var/log/freeradius/radacct
+chmod 700 "$BUFFER_DIR" "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+
 # --- Start FreeRADIUS ---
 # Production runs without -X: debug mode prints every decoded request,
 # including decrypted PAP passwords, to the container log (issue #102).
