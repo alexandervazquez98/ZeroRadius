@@ -24,6 +24,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docker compose up -d`; otherwise FreeRADIUS may write the new column
   before it exists.
 
+---
+
+## [v1.7.0] - 2026-11-30
+
+The **Accounting** release. FreeRADIUS writes accounting to `radacct` again,
+so Active Sessions finally lists who is connected, with the NAS, the source
+and the service of each session.
+
+> **Upgrade note:** accounting starts after `radius-server` is recreated
+> (`docker compose up -d`). Accounting received before the upgrade stays only
+> in the FreeRADIUS `detail` files and is not imported.
+
 ### Fixed
 
 - **RADIUS accounting is written to `radacct`**. The `sql` module defined
@@ -537,7 +549,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.7.0...HEAD
+[v1.7.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.1...v1.7.0
 [v1.6.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.0...v1.6.1
 [v1.6.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.5.0...v1.6.0
 [v1.5.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.4.1...v1.5.0
