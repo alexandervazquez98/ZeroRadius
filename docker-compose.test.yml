@@ -43,6 +43,7 @@ services:
       DB_NAME: zeroradius_test
       RADIUS_DEBUG: "yes"
       NODE_NAME: node-1
+      RADIUS_STATUS_SECRET: status-test-secret
     volumes:
       - ./backend/dictionaries:/etc/raddb/custom_dictionaries
       - ./radius/sql:/etc/raddb/mods-available/sql

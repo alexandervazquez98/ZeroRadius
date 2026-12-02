@@ -193,6 +193,24 @@ mkdir -p "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
 chown -R freerad:freerad /var/log/freeradius/radacct
 chmod 700 "$BUFFER_DIR" "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
 
+# --- Status-Server health checks (#153, sites-enabled/status) ---
+# Enabled only with a secret, so the stock "adminsecret" never applies.
+STATUS_SITE=/etc/raddb/sites-enabled/status
+if [ -n "${RADIUS_STATUS_SECRET:-}" ]; then
+    export RADIUS_STATUS_CLIENT_NETWORK="${RADIUS_STATUS_CLIENT_NETWORK:-127.0.0.1/32}"
+    case "${RADIUS_STATUS_PORT:-}" in
+        ''|*[!0-9]*) RADIUS_STATUS_PORT=18121 ;;
+    esac
+    if [ "$RADIUS_STATUS_PORT" -lt 1 ] || [ "$RADIUS_STATUS_PORT" -gt 65535 ]; then
+        RADIUS_STATUS_PORT=18121
+    fi
+    export RADIUS_STATUS_PORT
+    echo "Status-Server enabled on UDP $RADIUS_STATUS_PORT for $RADIUS_STATUS_CLIENT_NETWORK"
+else
+    rm -f "$STATUS_SITE"
+    echo "Status-Server disabled: set RADIUS_STATUS_SECRET to enable it"
+fi
+
 # --- Start FreeRADIUS ---
 # Production runs without -X: debug mode prints every decoded request,
 # including decrypted PAP passwords, to the container log (issue #102).

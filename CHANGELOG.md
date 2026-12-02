@@ -31,6 +31,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   drains when the database returns. Records now reach Active Sessions and the
   access log a second or two after the packet. Credentials are never written
   to the queue. See `docs/deployment.md` §6.3.
+- **Status-Server health checks** (HA epic, #153). With
+  `RADIUS_STATUS_SECRET` set, each node answers Status-Server (RFC 5997) on
+  UDP 18121 with its request counters, only for the monitoring network in
+  `RADIUS_STATUS_CLIENT_NETWORK` (default `127.0.0.1/32`). Disabled while the
+  secret is unset. See `docs/deployment.md` §6.1.
 
 ---
 
