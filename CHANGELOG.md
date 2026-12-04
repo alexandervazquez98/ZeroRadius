@@ -12,6 +12,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.8.0] - 2026-12-03
+
+The **HA Node Foundation** release, phase 1 of the high availability epic
+(#162). Each RADIUS node records its name, accounting and the authentication
+log survive a database outage, and nodes can answer Status-Server health
+checks.
+
+> **Upgrade note:** start the backend first so its migration adds
+> `node_name`, then the rest: `docker compose up -d backend` and then
+> `docker compose up -d`. Set `RADIUS_STATUS_SECRET` in `.env` to enable
+> Status-Server; it stays disabled without it.
+
 ### Added
 
 - **Each RADIUS node records its name** (HA epic, #161). The new `NODE_NAME`
@@ -562,7 +576,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.0...HEAD
+[v1.8.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.7.0...v1.8.0
 [v1.7.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.1...v1.7.0
 [v1.6.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.0...v1.6.1
 [v1.6.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.5.0...v1.6.0
