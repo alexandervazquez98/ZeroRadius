@@ -26,7 +26,7 @@ outputs:
 | `docker-compose.yml` | Production-style stack (5 containers, persistent DB, host-binding 3009/443/1812/1813/514) | Production deployment or full local dev |
 | `docker-compose.test.yml` | Ephemeral test stack (no DB volume, 8001 backend, 3307 DB, ephemeral secrets) | Running integration / RADIUS / e2e tests |
 | `docker-compose.linux.yml` | Override on top of `docker-compose.yml`: enables `network_mode: host` for the radius container, publishes MariaDB on `DB_BIND_ADDRESS` (default 127.0.0.1):3306 | Linux host where you want the RADIUS container to see host loopback |
-| `docker-compose.replica.yml` | Override for an HA replica node: only `db` and `radius` run (§6.7) | Node with `NODE_ROLE=replica` |
+| `docker-compose.replica.yml` | Override for an HA replica node: `db`, `radius` and `syslog` run, no panel or backend (§6.7) | Node with `NODE_ROLE=replica` |
 
 Linux variant is auto-selected by `scripts/start.sh` on Linux; the replica
 override is added when `NODE_ROLE=replica`.
@@ -49,7 +49,7 @@ override is added when `NODE_ROLE=replica`.
 | `NTP_SERVER` | Optional. NTP server (`host` or `host:port`) the backend queries with SNTP to show the header NTP indicator. Unset: the indicator shows "not configured" (grey). | `backend/app/services/ntp_status.py` |
 | `RADIUS_CLIENT_LIFETIME` | Seconds a NAS client looked up in the `nas` table stays cached. NAS secret changes and deletes apply within this time; new NAS apply on their first packet. Default `60`. | `radius/sites/dynamic-clients`, `radius/docker-entrypoint.sh` |
 | `NODE_NAME` | Name of this FreeRADIUS node, stored in `radacct.node_name` and `radpostauth.node_name` and shown in Sessions and the access log. Use a different name on every node. 1-64 letters, digits, `.`, `-` or `_`; the container refuses to start otherwise. Default `node-1`. | `radius/sql`, `radius/docker-entrypoint.sh` |
-| `NODE_ROLE` | HA role of this node (§6.7): `primary` runs the whole stack; `replica` runs only `db` (read-only replica) and `radius`. Any other value stops `radius-db`, `radius-server` and `scripts/start.sh` with an error. Default `primary`. | `database/node-role.sh`, `radius/node-db.sh`, `scripts/start.sh` |
+| `NODE_ROLE` | HA role of this node (§6.7): `primary` runs the whole stack; `replica` runs `db` (read-only replica), `radius` and `syslog` (forwarding to the primary), without panel or backend. Any other value stops `radius-db`, `radius-server` and `scripts/start.sh` with an error. Default `primary`. | `database/node-role.sh`, `radius/node-db.sh`, `scripts/start.sh` |
 | `DB_LOCAL_HOST` | Optional. Database FreeRADIUS reads from. Default: the compose `DB_HOST` (`db`, or `127.0.0.1` with the Linux override). | `radius/node-db.sh` |
 | `DB_PRIMARY_HOST` | Database that receives FreeRADIUS writes (accounting, authentication log) through the queue (§6.3). Default on a primary: `DB_LOCAL_HOST`. **Required on a replica.** Use a stable DNS name, not an IP, so a promotion only moves the name. | `radius/node-db.sh` |
 | `DB_PRIMARY_PORT` | Optional. Port of `DB_PRIMARY_HOST`. Default `3306`. | `radius/node-db.sh` |
@@ -67,6 +67,9 @@ override is added when `NODE_ROLE=replica`.
 | `SESSION_MAX_HOURS` | Absolute session lifetime: refresh never extends a session past this many hours after sign-in (default `12`, `1`-`24`; the backend refuses to start outside that range) | same |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins (no trailing slash) | `app/main.py` |
 | `SYSLOG_API_KEY` | Header sent by the `radius-syslog` container on `POST /syslog/ingest` | `docker-compose.yml` → `syslog.service.api_key` (default `syslog-secret-key` if unset) |
+| `SYSLOG_MAX_BUFFER` | Optional. Syslog events the forwarder queues on disk while the backend (or, on a replica, the primary) is unreachable; oldest dropped first. Default `50000`, `1000000` on a replica. | `docker-compose.yml`, `docker-compose.replica.yml` → `syslog` |
+| `SYSLOG_FORWARD_URL` | **Required on an HA replica** (§6.7): the primary's syslog ingest through its panel, e.g. `https://zeroradius.example.net/api/syslog/ingest`. Use a stable name, so a promotion only moves the name. | `docker-compose.replica.yml` → `syslog` |
+| `SYSLOG_FORWARD_TLS_VERIFY` | Optional. Certificate check for `SYSLOG_FORWARD_URL`: `true` (system CAs, default), `false`, or a CA file such as `/etc/zr-certs/primary.crt` (`./certs` is mounted there). | `docker-compose.replica.yml` → `syslog` |
 | `DISABLE_DOCS` | When `true` removes Swagger/ReDoc | `app/main.py` |
 
 ### Non-secret test variables (`.env.test.example`)
@@ -325,11 +328,12 @@ describes only that node; there is no central list of sites.
 
 | | Primary (`NODE_ROLE=primary`, default) | Replica (`NODE_ROLE=replica`) |
 |---|---|---|
-| Containers | all | `db` and `radius` only (`docker-compose.replica.yml`) |
+| Containers | all | `db`, `radius` and `syslog` (`docker-compose.replica.yml`) |
 | MariaDB | binlog with GTID | binlog with GTID, `read_only` |
 | FreeRADIUS reads | local database | local replica |
 | FreeRADIUS writes | queue → local database | queue → `DB_PRIMARY_HOST` |
-| Admin panel, backend, syslog | yes | no: configuration changes are made on the primary |
+| Admin panel, backend | yes | no: configuration changes are made on the primary |
+| Syslog | received and stored (hash chain) | received and forwarded to the primary; queued on disk while it is unreachable |
 
 Both roles keep a binary log with `log_slave_updates`, so a replica can be
 promoted. `server_id` is derived from `NODE_NAME`, which must therefore be
@@ -341,7 +345,19 @@ Replica `.env` (besides the usual secrets, which match the primary's):
 NODE_ROLE=replica
 NODE_NAME=site-b
 DB_PRIMARY_HOST=db-primary.example.net   # stable name of the primary
+SYSLOG_FORWARD_URL=https://zeroradius.example.net/api/syslog/ingest   # primary's panel, stable name
 ```
+
+NAS at a replica site send syslog to their local node, as on a primary. Its
+forwarder posts the events to the primary's ingest (`SYSLOG_FORWARD_URL`,
+same `SYSLOG_API_KEY`); only the primary stores and hashes syslog, so the hash
+chain has one writer. While the primary is unreachable the events wait in the
+forwarder's disk queue (volume `syslog_spool`, up to `SYSLOG_MAX_BUFFER`
+events, oldest dropped first) and are sent in arrival order when it is back.
+They keep the time they were received at the site; in the chain they come
+after what the primary stored meanwhile. If the panel uses a self-signed
+certificate, copy it to `./certs/primary.crt` on the replica and set
+`SYSLOG_FORWARD_TLS_VERIFY=/etc/zr-certs/primary.crt`.
 
 On the primary set `DB_BIND_ADDRESS` so replicas can reach MariaDB (§7), and
 `DB_LOCAL_HOST` to the same address: with the Linux override MariaDB is then

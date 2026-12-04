@@ -144,12 +144,16 @@ services:
       API_KEY: ${SYSLOG_API_KEY:-syslog-secret-key}
       BATCH_SIZE: "${SYSLOG_BATCH_SIZE:-200}"
       BATCH_TIMEOUT: "${SYSLOG_BATCH_TIMEOUT:-2}"
-      # Events kept in memory while the backend is down (oldest dropped first)
+      # Events queued while the backend is down (oldest dropped first)
       MAX_BUFFER: "${SYSLOG_MAX_BUFFER:-50000}"
       # Optional safety net, e.g. "notice" drops info/debug. Empty = keep all.
       SYSLOG_MIN_SEVERITY: "${SYSLOG_MIN_SEVERITY:-}"
+      # Disk queue (#156): events wait here, across restarts, while the
+      # backend (or, on a replica, the primary) is unreachable.
+      SPOOL_PATH: /var/spool/zr-syslog/queue.db
     volumes:
       - /etc/localtime:/etc/localtime:ro
+      - syslog_spool:/var/spool/zr-syslog
     depends_on:
       backend:
         condition: service_healthy
@@ -178,3 +182,5 @@ volumes:
   radius_certs:
   # Store-and-forward queue of radius (#152)
   radius_buffer:
+  # Disk queue of the syslog forwarder (#156)
+  syslog_spool:

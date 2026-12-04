@@ -10,6 +10,8 @@ import threading
 import logging
 import re
 import time
+import itertools
+import sqlite3
 from collections import deque
 from datetime import datetime, timezone
 
@@ -40,6 +42,16 @@ def parse_min_severity(raw: str):
     return None
 
 
+def parse_tls_verify(raw: str):
+    """TLS_VERIFY: true (system CAs, default), false, or a CA certificate file."""
+    value = (raw or "").strip()
+    if value.lower() in ("", "true", "yes", "1"):
+        return True
+    if value.lower() in ("false", "no", "0"):
+        return False
+    return value
+
+
 # Configuration
 SYSLOG_HOST = os.getenv("SYSLOG_HOST", "0.0.0.0")
 SYSLOG_PORT = int(os.getenv("SYSLOG_PORT", 514))
@@ -53,6 +65,10 @@ MAX_BUFFER = int(os.getenv("MAX_BUFFER", 50000))
 SOCKET_RCVBUF = int(os.getenv("SOCKET_RCVBUF", 4 * 1024 * 1024))
 SUMMARY_INTERVAL = float(os.getenv("SUMMARY_INTERVAL", 300))
 SYSLOG_MIN_SEVERITY = parse_min_severity(os.getenv("SYSLOG_MIN_SEVERITY", ""))
+# Disk queue file (#156); empty keeps the queue in memory.
+SPOOL_PATH = os.getenv("SPOOL_PATH", "")
+# Certificate check when BACKEND_URL is https (a replica posting to the primary).
+TLS_VERIFY = parse_tls_verify(os.getenv("TLS_VERIFY", ""))
 
 
 PROGRAM_MAX_LEN = 64  # syslog_events.program is VARCHAR(64)
@@ -164,6 +180,7 @@ def post_to_backend(batch) -> bool:
         json=batch,
         headers={"Content-Type": "application/json", "X-API-Key": API_KEY},
         timeout=10,
+        verify=TLS_VERIFY,
     )
     if response.status_code in (200, 201):
         return True
@@ -171,25 +188,128 @@ def post_to_backend(batch) -> bool:
     return False
 
 
+class MemoryStore:
+    """Queued events in memory, oldest first; lost when the process stops."""
+
+    def __init__(self):
+        self._items = deque()  # (seq, event)
+        self._seq = 0
+
+    def __len__(self):
+        return len(self._items)
+
+    def push(self, event) -> None:
+        self._seq += 1
+        self._items.append((self._seq, event))
+
+    def peek(self, limit, skip=0):
+        """Up to `limit` (None = all) (seq, event) pairs after the first `skip`."""
+        stop = None if limit is None else skip + limit
+        return list(itertools.islice(self._items, skip, stop))
+
+    def drop_oldest(self, count, skip=0) -> int:
+        """Remove `count` events after the first `skip`; returns how many."""
+        kept = [self._items.popleft() for _ in range(min(skip, len(self._items)))]
+        dropped = 0
+        while dropped < count and self._items:
+            self._items.popleft()
+            dropped += 1
+        self._items.extendleft(reversed(kept))
+        return dropped
+
+    def ack(self, upto_seq) -> None:
+        """Remove every event up to and including `upto_seq`."""
+        while self._items and self._items[0][0] <= upto_seq:
+            self._items.popleft()
+
+    def close(self) -> None:
+        pass
+
+
+class SqliteStore:
+    """Queued events in a SQLite file (#156): they survive restarts.
+
+    Used on replica sites, where the primary can be unreachable for a long
+    time. Rows are removed only when the backend has accepted them.
+    """
+
+    def __init__(self, path):
+        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS queue ("
+            " seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL)"
+        )
+        self._count = self._db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
+
+    def __len__(self):
+        return self._count
+
+    def push(self, event) -> None:
+        self._db.execute("INSERT INTO queue (event) VALUES (?)", (json.dumps(event),))
+        self._count += 1
+
+    def peek(self, limit, skip=0):
+        rows = self._db.execute(
+            "SELECT seq, event FROM queue ORDER BY seq LIMIT ? OFFSET ?",
+            (-1 if limit is None else limit, skip),
+        ).fetchall()
+        return [(seq, json.loads(event)) for seq, event in rows]
+
+    def drop_oldest(self, count, skip=0) -> int:
+        dropped = self._db.execute(
+            "DELETE FROM queue WHERE seq IN"
+            " (SELECT seq FROM queue ORDER BY seq LIMIT ? OFFSET ?)",
+            (count, skip),
+        ).rowcount
+        self._count -= dropped
+        return dropped
+
+    def ack(self, upto_seq) -> None:
+        self._count -= self._db.execute(
+            "DELETE FROM queue WHERE seq <= ?", (upto_seq,)
+        ).rowcount
+
+    def close(self) -> None:
+        self._db.close()
+
+
+def make_store(spool_path=""):
+    """SPOOL_PATH set: disk queue at that file; empty: memory queue."""
+    if not spool_path:
+        return MemoryStore()
+    os.makedirs(os.path.dirname(os.path.abspath(spool_path)), exist_ok=True)
+    return SqliteStore(spool_path)
+
+
 class Forwarder:
     """Bounded event queue drained in batches by a sender thread.
 
     The UDP receive loop only calls submit(), so it never waits on the backend.
+    A batch handed out by next_batch() stays in the store, "in flight", until
+    deliver() confirms it; a failed batch goes back ahead of newer events.
     """
 
     def __init__(self, send, batch_size=50, batch_timeout=5.0, max_buffer=50000,
-                 min_severity=None):
+                 min_severity=None, store=None):
         self._send = send
         self._batch_size = max(1, batch_size)
         self._batch_timeout = batch_timeout
         self._max_buffer = max(1, max_buffer)
         self._min_severity = min_severity
-        self._buffer = deque()
-        self._oldest_at = None  # monotonic time the oldest queued event arrived
+        self._store = store if store is not None else MemoryStore()
+        self._in_flight = deque()  # (count, last seq) per batch handed out
+        self._in_flight_count = 0
         self._cond = threading.Condition()
         self._stats = dict.fromkeys(
             ("received", "filtered", "dropped", "forwarded", "failed_posts"), 0
         )
+        # monotonic time the oldest queued event arrived (or the queue reloaded)
+        self._oldest_at = time.monotonic() if len(self._store) else None
+
+    def _pending_count(self) -> int:
+        return len(self._store) - self._in_flight_count
 
     def submit(self, event) -> None:
         with self._cond:
@@ -197,21 +317,26 @@ class Forwarder:
             if self._min_severity is not None and event.get("severity", 6) > self._min_severity:
                 self._stats["filtered"] += 1
                 return
-            if not self._buffer:
+            if not self._pending_count():
                 self._oldest_at = time.monotonic()
-            self._buffer.append(event)
+            self._store.push(event)
             self._trim()
-            if len(self._buffer) >= self._batch_size:
+            if self._pending_count() >= self._batch_size:
                 self._cond.notify()
 
     def _trim(self) -> None:
-        while len(self._buffer) > self._max_buffer:
-            self._buffer.popleft()
-            self._stats["dropped"] += 1
+        excess = self._pending_count() - self._max_buffer
+        if excess > 0:
+            self._stats["dropped"] += self._store.drop_oldest(excess, skip=self._in_flight_count)
 
     def pending(self):
         with self._cond:
-            return list(self._buffer)
+            return [event for _, event in self._store.peek(None, skip=self._in_flight_count)]
+
+    def queued(self) -> int:
+        """Events waiting, including a batch being sent (cheap on a disk queue)."""
+        with self._cond:
+            return len(self._store)
 
     def stats(self):
         with self._cond:
@@ -222,9 +347,10 @@ class Forwarder:
             self._cond.notify_all()
 
     def _ready(self) -> bool:
-        if len(self._buffer) >= self._batch_size:
+        pending = self._pending_count()
+        if pending >= self._batch_size:
             return True
-        return bool(self._buffer) and time.monotonic() - self._oldest_at >= self._batch_timeout
+        return pending > 0 and time.monotonic() - self._oldest_at >= self._batch_timeout
 
     def next_batch(self, stop=None):
         """Block until a full batch is queued or the oldest event is BATCH_TIMEOUT old.
@@ -233,20 +359,22 @@ class Forwarder:
         """
         with self._cond:
             while not self._ready() and not (stop is not None and stop.is_set()):
-                if self._buffer:
+                if self._pending_count():
                     remaining = self._batch_timeout - (time.monotonic() - self._oldest_at)
                     self._cond.wait(max(remaining, 0.001))
                 else:
                     self._cond.wait(1.0 if stop is not None else None)
-            count = min(self._batch_size, len(self._buffer))
-            batch = [self._buffer.popleft() for _ in range(count)]
+            rows = self._store.peek(self._batch_size, skip=self._in_flight_count)
+            if rows:
+                self._in_flight.append((len(rows), rows[-1][0]))
+                self._in_flight_count += len(rows)
             # Remaining events are treated as fresh so the next partial batch
             # waits a full timeout instead of being flushed immediately.
-            self._oldest_at = time.monotonic() if self._buffer else None
-            return batch
+            self._oldest_at = time.monotonic() if self._pending_count() else None
+            return [event for _, event in rows]
 
     def deliver(self, batch) -> bool:
-        """Send one batch; on failure put it back at the front of the queue."""
+        """Send the oldest batch handed out; on failure it goes back to the queue."""
         if not batch:
             return True
         try:
@@ -256,24 +384,49 @@ class Forwarder:
             ok = False
         with self._cond:
             if ok:
+                count, last_seq = self._in_flight[0]
+                try:
+                    self._store.ack(last_seq)
+                except Exception as e:
+                    # Disk full or locked database: the batch stays queued and
+                    # is sent again (at least once).
+                    logger.error("Could not remove %d forwarded messages from the queue: %s",
+                                 len(batch), e)
+                    self._rewind()
+                    return False
+                self._in_flight.popleft()
+                self._in_flight_count -= count
                 self._stats["forwarded"] += len(batch)
                 return True
             self._stats["failed_posts"] += 1
-            if not self._buffer:
-                self._oldest_at = time.monotonic()
-            self._buffer.extendleft(reversed(batch))
+            self._rewind()
             self._trim()
             return False
+
+    def _rewind(self) -> None:
+        """Everything handed out goes back ahead of newer events, in order."""
+        if not self._pending_count():
+            self._oldest_at = time.monotonic()
+        self._in_flight.clear()
+        self._in_flight_count = 0
 
     def run(self, stop) -> None:
         """Sender loop; flushes what is left when stop is set."""
         while True:
-            batch = self.next_batch(stop)
-            if stop.is_set():
-                if batch:
-                    self.deliver(batch)
-                return
-            if not self.deliver(batch):
+            try:
+                batch = self.next_batch(stop)
+                if stop.is_set():
+                    if batch:
+                        self.deliver(batch)
+                    return
+                delivered = self.deliver(batch)
+            except Exception as e:
+                # A queue error must not stop forwarding for good.
+                logger.error("Sender error, retrying: %s", e)
+                with self._cond:
+                    self._rewind()
+                delivered = False
+            if not delivered:
                 stop.wait(self._batch_timeout)  # backend down: back off before retrying
 
 
@@ -283,6 +436,7 @@ FORWARDER = Forwarder(
     batch_timeout=BATCH_TIMEOUT,
     max_buffer=MAX_BUFFER,
     min_severity=SYSLOG_MIN_SEVERITY,
+    store=make_store(SPOOL_PATH),
 )
 
 
@@ -306,7 +460,7 @@ def summary_worker(stop) -> None:
         logger.info(
             "Last %ds: received=%d filtered=%d forwarded=%d dropped=%d failed_posts=%d queued=%d",
             SUMMARY_INTERVAL, delta["received"], delta["filtered"], delta["forwarded"],
-            delta["dropped"], delta["failed_posts"], len(FORWARDER.pending()),
+            delta["dropped"], delta["failed_posts"], FORWARDER.queued(),
         )
         previous = current
 

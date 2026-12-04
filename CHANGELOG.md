@@ -33,6 +33,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/ha-runbook.md` gives the failover order, including moving the stable
   primary name. New settings: `DB_REPLICATION_PASSWORD` (required for these
   scripts) and `DB_REPLICATION_USER` (default `zr_repl`).
+- **Syslog from replica sites** (HA epic, #156). A replica now runs the
+  syslog forwarder, which posts its site's syslog to the primary
+  (`SYSLOG_FORWARD_URL`, `SYSLOG_FORWARD_TLS_VERIFY`); only the primary stores
+  and hashes syslog, so the hash chain keeps one writer. Ingest commits one
+  batch at a time, so the chain stays valid when several sites forward at
+  once, and the hashing job starts only on `NODE_ROLE=primary`.
 
 ### Changed
 
@@ -41,6 +47,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   next `docker compose up -d` restarts `radius-db` with these options, which
   briefly cuts FreeRADIUS off from the database; plan for the extra disk
   space of a week of binary logs.
+- **The syslog forwarder queues on disk** (#156): events waiting for the
+  backend (or the primary) are kept in a SQLite file on the new
+  `syslog_spool` volume, so they survive restarts, and a batch is removed
+  only after the backend accepted it (a batch can be sent twice after a
+  crash). `SYSLOG_MAX_BUFFER` keeps bounding it.
 
 ---
 
