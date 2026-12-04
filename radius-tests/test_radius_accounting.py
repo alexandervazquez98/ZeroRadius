@@ -202,6 +202,20 @@ def test_accounting_on_closes_the_nas_open_sessions(acct_client, db):
     assert rows[0]["acctterminatecause"] == "NAS-Reboot"
 
 
+def test_accounting_on_without_open_sessions_does_not_block_the_queue(acct_client, db):
+    """A NAS reboot with no open sessions changes no rows; the record must
+    still leave the queue so the next accounting records reach radacct."""
+    ts = int(time.time()) - 30
+    _send(acct_client, ACCOUNTING_ON, None, ts, user=None,
+          NAS_IP_Address="192.0.2.251", NAS_Identifier="ACCT-TEST-REBOOTED")
+
+    sid = _session_id()
+    _send(acct_client, START, sid, ts + 1, **ADMIN_LOGIN)
+
+    rows = _rows(db, sid)
+    assert len(rows) == 1
+
+
 def test_every_accounting_insert_records_the_node(acct_client, db):
     ts = int(time.time()) - 600
     start_sid, stop_sid, interim_sid = _session_id(), _session_id(), _session_id()

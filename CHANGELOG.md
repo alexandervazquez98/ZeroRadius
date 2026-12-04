@@ -12,6 +12,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Accounting no longer stops after a NAS reboot** (#170). An
+  Accounting-On or Accounting-Off from a NAS with no open sessions stayed in
+  the store-and-forward queue forever, and every later accounting record
+  waited behind it, so `radacct` stopped being written. Records already
+  stuck in the queue are written once this version is running.
+
 ---
 
 ## [v1.8.0] - 2026-12-03

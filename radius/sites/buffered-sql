@@ -19,6 +19,12 @@ server buffered-acct {
 
 	accounting {
 		sql
+		# An Accounting-On/-Off with no open sessions changes no rows and
+		# sql returns noop. The record is done: it must leave the queue, or
+		# the reader retries it forever and every later record waits behind.
+		if (noop) {
+			ok
+		}
 	}
 }
 
