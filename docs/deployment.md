@@ -345,6 +345,16 @@ On the primary set `DB_BIND_ADDRESS` so replicas can reach MariaDB (§7).
 Seeding a replica and starting replication is covered by the HA scripts and
 runbook (#155).
 
+Check replication and its lag on a node with:
+
+```bash
+./scripts/ha/replication-status.sh      # Role, IO/SQL threads, Lag, GTID position, Status
+```
+
+It exits `0` on a primary or a replicating replica, `1` when a replica is not
+replicating (thread stopped, error, or replication not configured) and `2`
+when MariaDB cannot be queried, so monitoring can call it.
+
 While the primary is unreachable, a replica answers authentication from its
 replica and queues accounting and the authentication log (§6.3); the backlog
 drains when the primary is back. Do not run a replica with `RADIUS_DEBUG=yes`

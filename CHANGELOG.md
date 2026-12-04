@@ -22,8 +22,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   queue, so a site keeps authenticating while the primary is unreachable.
   `scripts/start.sh` leaves out the panel, backend and syslog on a replica.
   New optional settings: `DB_LOCAL_HOST`, `DB_PRIMARY_PORT`,
-  `DB_BIND_ADDRESS` and `DB_BINLOG_EXPIRE_DAYS`. See `docs/deployment.md`
-  §6.7.
+  `DB_BIND_ADDRESS` and `DB_BINLOG_EXPIRE_DAYS`.
+  `scripts/ha/replication-status.sh` shows replication and its lag. See
+  `docs/deployment.md` §6.7.
 
 ### Changed
 
