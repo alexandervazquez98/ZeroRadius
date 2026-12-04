@@ -14,6 +14,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [v1.8.1] - 2026-12-03
+
+Fixes accounting stopping after a NAS reboot (store-and-forward queue from
+v1.8.0).
+
+> **Upgrade note:** recreate `radius-server` (`docker compose up -d --build`).
+> Accounting records already stuck in the queue are written once it runs.
+
+### Fixed
+
+- **Accounting no longer stops after a NAS reboot** (#170). An
+  Accounting-On or Accounting-Off from a NAS with no open sessions stayed in
+  the store-and-forward queue forever, and every later accounting record
+  waited behind it, so `radacct` stopped being written. Records already
+  stuck in the queue are written once this version is running.
+
+---
+
 ## [v1.8.0] - 2026-12-03
 
 The **HA Node Foundation** release, phase 1 of the high availability epic
@@ -576,7 +594,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.1...HEAD
+[v1.8.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.0...v1.8.1
 [v1.8.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.7.0...v1.8.0
 [v1.7.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.1...v1.7.0
 [v1.6.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.0...v1.6.1
