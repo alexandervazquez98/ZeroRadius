@@ -55,6 +55,8 @@ override is added when `NODE_ROLE=replica`.
 | `DB_PRIMARY_PORT` | Optional. Port of `DB_PRIMARY_HOST`. Default `3306`. | `radius/node-db.sh` |
 | `DB_BIND_ADDRESS` | Optional. Host address MariaDB is published on with the Linux override. Default `127.0.0.1`; on an HA primary use the address replicas connect to. | `docker-compose.linux.yml` |
 | `DB_BINLOG_EXPIRE_DAYS` | Optional. Days of MariaDB binary logs kept on every node (replication and promotion need them). Default `7`. | `database/node-role.sh` |
+| `DB_REPLICATION_USER` | Optional. MariaDB account replicas use to replicate from the primary. Default `zr_repl`. | `scripts/ha/` |
+| `DB_REPLICATION_PASSWORD` | Password of `DB_REPLICATION_USER`. **Required to join, promote or repoint a node** (§6.7); use the same value on every node. | `scripts/ha/` |
 | `RADIUS_DYNAMIC_CLIENT_NETWORK` | Source network whose packets are looked up in the `nas` table (IPv4 CIDR). Addresses with no `nas` row are still rejected; narrow it to your management networks to avoid SQL lookups for stray traffic. Default `0.0.0.0/0`. | `radius/sites/dynamic-clients` |
 | `RADIUS_STATUS_SECRET` | Shared secret for Status-Server health checks (§6.1). Unset: Status-Server is disabled. Generate with `openssl rand -hex 16`. | `radius/sites/status`, `radius/docker-entrypoint.sh` |
 | `RADIUS_STATUS_PORT` | UDP port for Status-Server. Default `18121`. | `radius/sites/status` |
