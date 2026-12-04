@@ -166,3 +166,59 @@ def test_post_to_backend_uses_tls_setting(monkeypatch):
     monkeypatch.setattr(fwd, "TLS_VERIFY", "/etc/zr-certs/primary.crt")
     assert fwd.post_to_backend([_ev(0)]) is True
     assert seen["verify"] == "/etc/zr-certs/primary.crt"
+
+
+def test_sender_survives_a_store_error_and_keeps_draining(tmp_path):
+    # Disk full or a locked database while confirming a batch must not stop
+    # forwarding: the batch is sent again (at least once) and the queue drains.
+    import sqlite3
+    import threading
+    import time
+
+    store = fwd.SqliteStore(str(tmp_path / "queue.db"))
+    sent = []
+    f = fwd.Forwarder(lambda b: sent.append(list(b)) or True, batch_size=1,
+                      batch_timeout=0.01, store=store)
+    f.submit(_ev(1))
+    f.submit(_ev(2))
+    real_ack, calls = store.ack, {"n": 0}
+
+    def flaky_ack(upto):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("database or disk is full")
+        return real_ack(upto)
+
+    store.ack = flaky_ack
+    stop, errors = threading.Event(), []
+    previous_hook = threading.excepthook
+    threading.excepthook = lambda args: errors.append(args.exc_value)
+    try:
+        worker = threading.Thread(target=f.run, args=(stop,))
+        worker.start()
+        deadline = time.monotonic() + 3
+        while f.queued() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        stop.set()
+        f.wake()
+        worker.join(2)
+    finally:
+        threading.excepthook = previous_hook
+
+    assert errors == []
+    assert f.queued() == 0
+    assert _messages(sum(sent, [])) == ["m1", "m1", "m2"]  # m1 resent after the failed confirm
+
+
+def test_trim_while_in_flight_then_failure_keeps_order(tmp_path):
+    f, _, _ = _disk_forwarder(tmp_path / "queue.db", send=lambda batch: False,
+                              batch_size=3, max_buffer=5)
+    for n in range(3):
+        f.submit(_ev(n))
+    batch = f.next_batch()
+    for n in range(3, 12):
+        f.submit(_ev(n))
+    assert f.deliver(batch) is False
+    numbers = [int(m[1:]) for m in _messages(f.pending())]
+    assert numbers == sorted(numbers)
+    assert numbers[-1] == 11 and len(numbers) == 5

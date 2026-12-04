@@ -384,29 +384,49 @@ class Forwarder:
             ok = False
         with self._cond:
             if ok:
-                count, last_seq = self._in_flight.popleft()
-                self._store.ack(last_seq)
+                count, last_seq = self._in_flight[0]
+                try:
+                    self._store.ack(last_seq)
+                except Exception as e:
+                    # Disk full or locked database: the batch stays queued and
+                    # is sent again (at least once).
+                    logger.error("Could not remove %d forwarded messages from the queue: %s",
+                                 len(batch), e)
+                    self._rewind()
+                    return False
+                self._in_flight.popleft()
                 self._in_flight_count -= count
                 self._stats["forwarded"] += len(batch)
                 return True
             self._stats["failed_posts"] += 1
-            if not self._pending_count():
-                self._oldest_at = time.monotonic()
-            # Everything handed out goes back ahead of newer events, in order.
-            self._in_flight.clear()
-            self._in_flight_count = 0
+            self._rewind()
             self._trim()
             return False
+
+    def _rewind(self) -> None:
+        """Everything handed out goes back ahead of newer events, in order."""
+        if not self._pending_count():
+            self._oldest_at = time.monotonic()
+        self._in_flight.clear()
+        self._in_flight_count = 0
 
     def run(self, stop) -> None:
         """Sender loop; flushes what is left when stop is set."""
         while True:
-            batch = self.next_batch(stop)
-            if stop.is_set():
-                if batch:
-                    self.deliver(batch)
-                return
-            if not self.deliver(batch):
+            try:
+                batch = self.next_batch(stop)
+                if stop.is_set():
+                    if batch:
+                        self.deliver(batch)
+                    return
+                delivered = self.deliver(batch)
+            except Exception as e:
+                # A queue error must not stop forwarding for good.
+                logger.error("Sender error, retrying: %s", e)
+                with self._cond:
+                    self._rewind()
+                delivered = False
+            if not delivered:
                 stop.wait(self._batch_timeout)  # backend down: back off before retrying
 
 
