@@ -531,10 +531,18 @@ async def start_background_jobs() -> None:
     """Start the integrity hash background loop on application startup."""
     global _integrity_task, _syslog_integrity_task, _syslog_partition_task
     _integrity_task = asyncio.create_task(_integrity_hash_loop())
-    _syslog_integrity_task = asyncio.create_task(_syslog_integrity_loop())
-    _syslog_partition_task = asyncio.create_task(_syslog_partition_loop())
     logger.info("Background integrity hash job started.")
-    logger.info("Background syslog integrity hash job started.")
+    # The syslog hash chain has one writer: the primary (#156). A backend
+    # started on a replica by mistake must never append to it.
+    if os.getenv("NODE_ROLE", "primary") == "primary":
+        _syslog_integrity_task = asyncio.create_task(_syslog_integrity_loop())
+        logger.info("Background syslog integrity hash job started.")
+    else:
+        logger.warning(
+            "NODE_ROLE=%s: syslog hash chain job not started (only the primary appends to it).",
+            os.getenv("NODE_ROLE"),
+        )
+    _syslog_partition_task = asyncio.create_task(_syslog_partition_loop())
     logger.info("Background syslog partition job started.")
 
 

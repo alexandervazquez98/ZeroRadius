@@ -8,6 +8,7 @@ from app.core.security import get_current_active_user
 from app.models.models import AdminUser
 from typing import Optional, List
 from datetime import datetime, timedelta, timezone
+import asyncio
 import base64
 import binascii
 import logging
@@ -17,6 +18,7 @@ router = APIRouter(prefix="/syslog", tags=["syslog"])
 logger = logging.getLogger(__name__)
 
 SYSLOG_API_KEY = os.getenv("SYSLOG_API_KEY", "")
+_INGEST_LOCK = asyncio.Lock()
 # The list endpoint never reads more than this window, so a query stays
 # bounded however large syslog_events grows (#136).
 SYSLOG_QUERY_MAX_HOURS = int(os.getenv("SYSLOG_QUERY_MAX_HOURS", "8"))
@@ -162,10 +164,15 @@ async def ingest_syslog_events(
             }
         )
 
-    await db.run_sync(
-        lambda sync_db: sync_db.execute(SyslogEvent.__table__.insert(), mappings)
-    )
-    await db.commit()
+    # One batch at a time: the hash chain is verified by id adjacency, so ids
+    # must be committed in increasing order even when several sites forward
+    # at once (#156). The backend runs a single process, so a process lock is
+    # enough.
+    async with _INGEST_LOCK:
+        await db.run_sync(
+            lambda sync_db: sync_db.execute(SyslogEvent.__table__.insert(), mappings)
+        )
+        await db.commit()
 
     logger.debug("Ingested %d syslog events", len(mappings))
     return {"ingested": len(mappings)}

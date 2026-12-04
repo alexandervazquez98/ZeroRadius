@@ -12,6 +12,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Replica nodes for high availability** (HA epic, #154). The new
+  `NODE_ROLE` setting (`primary`, the default, or `replica`) selects what a
+  node runs. A replica runs only MariaDB, as a read-only GTID replica, and
+  FreeRADIUS, which authenticates from it and sends accounting and the
+  authentication log to `DB_PRIMARY_HOST` through the store-and-forward
+  queue, so a site keeps authenticating while the primary is unreachable.
+  `scripts/start.sh` leaves out the panel, backend and syslog on a replica.
+  New optional settings: `DB_LOCAL_HOST`, `DB_PRIMARY_PORT`,
+  `DB_BIND_ADDRESS` and `DB_BINLOG_EXPIRE_DAYS`.
+  `scripts/ha/replication-status.sh` shows replication and its lag. See
+  `docs/deployment.md` §6.7.
+- **Scripts to join, promote and repoint replicas** (HA epic, #155).
+  `scripts/ha/join-replica.sh` copies the database from the primary and
+  starts GTID replication in one run; `promote.sh` turns a replica into the
+  primary (and refuses while the old primary still accepts writes);
+  `repoint.sh` makes the other replicas follow the new primary. The new
+  `docs/ha-runbook.md` gives the failover order, including moving the stable
+  primary name. New settings: `DB_REPLICATION_PASSWORD` (required for these
+  scripts) and `DB_REPLICATION_USER` (default `zr_repl`).
+- **Syslog from replica sites** (HA epic, #156). A replica now runs the
+  syslog forwarder, which posts its site's syslog to the primary
+  (`SYSLOG_FORWARD_URL`, `SYSLOG_FORWARD_TLS_VERIFY`); only the primary stores
+  and hashes syslog, so the hash chain keeps one writer. Ingest commits one
+  batch at a time, so the chain stays valid when several sites forward at
+  once, and the hashing job starts only on `NODE_ROLE=primary`.
+
+### Changed
+
+- **MariaDB keeps a binary log** on every node (GTID, row format, 7 days by
+  default), with a `server_id` derived from `NODE_NAME`. **Upgrade:** the
+  next `docker compose up -d` restarts `radius-db` with these options, which
+  briefly cuts FreeRADIUS off from the database; plan for the extra disk
+  space of a week of binary logs.
+- **The syslog forwarder queues on disk** (#156): events waiting for the
+  backend (or the primary) are kept in a SQLite file on the new
+  `syslog_spool` volume, so they survive restarts, and a batch is removed
+  only after the backend accepted it (a batch can be sent twice after a
+  crash). `SYSLOG_MAX_BUFFER` keeps bounding it.
+
 ---
 
 ## [v1.8.1] - 2026-12-03

@@ -183,6 +183,10 @@ COPY sites/buffered-sql /etc/raddb/sites-enabled/buffered-sql
 COPY sites/status /etc/raddb/sites-enabled/status
 EXPOSE 18121/udp
 
+# Database topology per node role (#154), sourced by the entrypoint
+COPY node-db.sh /usr/local/lib/zr/node-db.sh
+RUN sed -i 's/\r$//' /usr/local/lib/zr/node-db.sh
+
 # Copy entrypoint script
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN sed -i 's/\r$//' /docker-entrypoint.sh

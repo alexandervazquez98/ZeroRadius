@@ -7,6 +7,15 @@ set -e
 # ============================================================================
 DB_HOST="${DB_HOST:-db}"
 DB_PORT="${DB_PORT:-3306}"
+
+# --- Database topology (HA #154) ---
+# Reads go to the local database (DB_LOCAL_HOST, exported as DB_HOST); writes
+# go to DB_PRIMARY_HOST through the queue. Only the local database is waited
+# for: a replica must start while the primary is unreachable.
+. /usr/local/lib/zr/node-db.sh
+zr_resolve_db_role || exit 1
+echo "RADIUS node role: $NODE_ROLE (reads ${DB_LOCAL_HOST}:${DB_PORT}, writes ${DB_PRIMARY_HOST}:${DB_PRIMARY_PORT})"
+
 DB_USER="${DB_USER:-radius}"
 DB_PASS="${DB_PASS:-secure_radius_password}"
 MAX_RETRIES=30
@@ -115,6 +124,11 @@ do
         chown freerad:freerad "$src" 2>/dev/null || true
     fi
 done
+
+# Write instance for the queue replay (sites/buffered-sql), on the primary.
+zr_write_sql_primary /etc/raddb/mods-available/sql /etc/raddb/mods-enabled/sql_primary
+chmod 640 /etc/raddb/mods-enabled/sql_primary
+chown freerad:freerad /etc/raddb/mods-enabled/sql_primary 2>/dev/null || true
 
 # Fix symlink for certificates (some configs reference /etc/freeradius/certs)
 # No longer needed - volume mounts directly to /etc/freeradius/certs
