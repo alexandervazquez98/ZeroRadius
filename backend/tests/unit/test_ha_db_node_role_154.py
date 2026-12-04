@@ -116,3 +116,31 @@ def test_compose_db_keeps_previous_options_and_init_script():
     db = _db_service()
     assert db["command"] == "--innodb-buffer-pool-size=${MARIADB_INNODB_BUFFER_POOL_SIZE:-128M}"
     assert "./database/init.sql:/docker-entrypoint-initdb.d/init.sql" in db["volumes"]
+
+
+def _start(tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run the wrapper for real with a fake image entrypoint."""
+    fake = tmp_path / "docker-entrypoint.sh"
+    fake.write_text('#!/bin/sh\necho "entrypoint: $*"\n')
+    fake.chmod(0o755)
+    cnf = tmp_path / "zz-node-role.cnf"
+    result = subprocess.run(
+        ["sh", str(SCRIPT), *args],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "ZR_NODE_ROLE_CNF": str(cnf),
+             "NODE_ROLE": "replica", "NODE_NAME": "site-b"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "read_only = ON" in cnf.read_text()
+    return result
+
+
+def test_wrapper_passes_the_command_to_the_image_entrypoint(tmp_path):
+    result = _start(tmp_path, "--innodb-buffer-pool-size=128M")
+    assert "entrypoint: --innodb-buffer-pool-size=128M" in result.stdout
+
+
+def test_wrapper_without_arguments_runs_mariadbd_like_the_image(tmp_path):
+    result = _start(tmp_path)
+    assert "entrypoint: mariadbd" in result.stdout

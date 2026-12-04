@@ -9,13 +9,14 @@
 # be promoted to primary. Replicas are read_only: only replication and
 # accounts with SUPER (root) can write.
 #
-# `node-role.sh --print-config` prints the options and exits (used by tests).
+# `node-role.sh --print-config` prints the options and exits (used by tests);
+# ZR_NODE_ROLE_CNF overrides where they are written.
 set -eu
 
 NODE_ROLE="${NODE_ROLE:-primary}"
 NODE_NAME="${NODE_NAME:-node-1}"
 DB_BINLOG_EXPIRE_DAYS="${DB_BINLOG_EXPIRE_DAYS:-7}"
-CNF_PATH=/etc/mysql/conf.d/zz-node-role.cnf
+CNF_PATH="${ZR_NODE_ROLE_CNF:-/etc/mysql/conf.d/zz-node-role.cnf}"
 
 fail() {
     echo "ERROR: $1" >&2
@@ -60,5 +61,7 @@ if [ "${1:-}" = "--print-config" ]; then
 fi
 
 config > "$CNF_PATH"
+# Same default command as the image when compose passes none.
+[ "$#" -gt 0 ] || set -- mariadbd
 echo "MariaDB node role: $NODE_ROLE (node $NODE_NAME, server_id $server_id)"
 exec docker-entrypoint.sh "$@"
