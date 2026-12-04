@@ -133,3 +133,8 @@ zr_wait_replicating() {
     done
     return 1
 }
+
+# Prints the header comment of the calling script (its --help).
+zr_usage() {
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}

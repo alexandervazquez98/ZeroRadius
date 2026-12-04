@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --host) host="${2:-}"; shift 2 || zr_die 1 "--host needs a value." ;;
         --port) port="${2:-}"; shift 2 || zr_die 1 "--port needs a value." ;;
-        -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) zr_usage; exit 0 ;;
         -*) zr_die 1 "unknown option '$1' (see --help)." ;;
         *) ZR_CONTAINER="$1"; shift ;;
     esac

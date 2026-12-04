@@ -53,7 +53,7 @@ override is added when `NODE_ROLE=replica`.
 | `DB_LOCAL_HOST` | Optional. Database FreeRADIUS reads from. Default: the compose `DB_HOST` (`db`, or `127.0.0.1` with the Linux override). | `radius/node-db.sh` |
 | `DB_PRIMARY_HOST` | Database that receives FreeRADIUS writes (accounting, authentication log) through the queue (§6.3). Default on a primary: `DB_LOCAL_HOST`. **Required on a replica.** Use a stable DNS name, not an IP, so a promotion only moves the name. | `radius/node-db.sh` |
 | `DB_PRIMARY_PORT` | Optional. Port of `DB_PRIMARY_HOST`. Default `3306`. | `radius/node-db.sh` |
-| `DB_BIND_ADDRESS` | Optional. Host address MariaDB is published on with the Linux override. Default `127.0.0.1`; on an HA primary use the address replicas connect to. | `docker-compose.linux.yml` |
+| `DB_BIND_ADDRESS` | Optional. Host address MariaDB is published on with the Linux override. Default `127.0.0.1`; on an HA primary use the address replicas connect to, and set `DB_LOCAL_HOST` to the same address. | `docker-compose.linux.yml` |
 | `DB_BINLOG_EXPIRE_DAYS` | Optional. Days of MariaDB binary logs kept on every node (replication and promotion need them). Default `7`. | `database/node-role.sh` |
 | `DB_REPLICATION_USER` | Optional. MariaDB account replicas use to replicate from the primary. Default `zr_repl`. | `scripts/ha/` |
 | `DB_REPLICATION_PASSWORD` | Password of `DB_REPLICATION_USER`. **Required to join, promote or repoint a node** (§6.7); use the same value on every node. | `scripts/ha/` |
@@ -343,9 +343,12 @@ NODE_NAME=site-b
 DB_PRIMARY_HOST=db-primary.example.net   # stable name of the primary
 ```
 
-On the primary set `DB_BIND_ADDRESS` so replicas can reach MariaDB (§7).
-Seeding a replica and starting replication is covered by the HA scripts and
-runbook (#155).
+On the primary set `DB_BIND_ADDRESS` so replicas can reach MariaDB (§7), and
+`DB_LOCAL_HOST` to the same address: with the Linux override MariaDB is then
+published only on that address, not on the `127.0.0.1` FreeRADIUS reads from.
+
+Joining a replica, failing over and repointing replicas are done with the
+scripts in `scripts/ha/`, following the [HA runbook](ha-runbook.md).
 
 Check replication and its lag on a node with:
 
@@ -361,8 +364,8 @@ While the primary is unreachable, a replica answers authentication from its
 replica and queues accounting and the authentication log (§6.3); the backlog
 drains when the primary is back. Expect up to about 30 seconds before the
 queue writes again (FreeRADIUS waits that long after a failed connection) and
-up to 60 seconds before the replica reconnects and catches up (MariaDB's
-default connect retry); `replication-status.sh` shows `Connecting` meanwhile. Do not run a replica with `RADIUS_DEBUG=yes`
+up to 10 seconds before the replica reconnects and catches up (the connect
+retry `join-replica.sh` sets); `replication-status.sh` shows `Connecting` meanwhile. Do not run a replica with `RADIUS_DEBUG=yes`
 during an outage: in debug mode FreeRADIUS handles one request at a time, and
 the queue retrying the primary delays every authentication.
 
@@ -408,6 +411,7 @@ the queue retrying the primary delays every authentication.
 
 ## 9. Where to look next
 
+- **HA failover and replicas:** [`docs/ha-runbook.md`](ha-runbook.md)
 - **Testing the deployment:** [`docs/testing.md`](testing.md)
 - **Database migrations:** [`docs/database.md`](database.md#alembic-migration-history)
 - **Architecture detail:** [`docs/architecture.md`](architecture.md)

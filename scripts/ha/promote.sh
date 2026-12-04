@@ -30,7 +30,7 @@ force=0
 for arg in "$@"; do
     case "$arg" in
         --force) force=1 ;;
-        -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) zr_usage; exit 0 ;;
         -*) zr_die 1 "unknown option '$arg' (see --help)." ;;
         *) ZR_CONTAINER="$arg" ;;
     esac
@@ -59,7 +59,9 @@ promote_env() {
 next_steps() {
     cat <<EOF
 Next steps (docs/ha-runbook.md):
-  1. ./scripts/start.sh   # restart this node as primary (panel, backend, syslog)
+  1. Set DB_BIND_ADDRESS (and DB_LOCAL_HOST to the same address) in .env so
+     replicas can reach this node, then:
+     ./scripts/start.sh   # restart this node as primary (panel, backend, syslog)
   2. Point the stable primary name (DB_PRIMARY_HOST of the replicas) to this node.
   3. On every other replica: ./scripts/ha/repoint.sh
 EOF

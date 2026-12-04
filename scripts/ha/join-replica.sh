@@ -30,7 +30,7 @@ reseed=0
 for arg in "$@"; do
     case "$arg" in
         --reseed) reseed=1 ;;
-        -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) zr_usage; exit 0 ;;
         -*) zr_die 1 "unknown option '$arg' (see --help)." ;;
         *) ZR_CONTAINER="$arg" ;;
     esac
