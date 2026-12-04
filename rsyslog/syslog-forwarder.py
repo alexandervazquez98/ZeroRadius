@@ -42,6 +42,16 @@ def parse_min_severity(raw: str):
     return None
 
 
+def parse_tls_verify(raw: str):
+    """TLS_VERIFY: true (system CAs, default), false, or a CA certificate file."""
+    value = (raw or "").strip()
+    if value.lower() in ("", "true", "yes", "1"):
+        return True
+    if value.lower() in ("false", "no", "0"):
+        return False
+    return value
+
+
 # Configuration
 SYSLOG_HOST = os.getenv("SYSLOG_HOST", "0.0.0.0")
 SYSLOG_PORT = int(os.getenv("SYSLOG_PORT", 514))
@@ -57,6 +67,8 @@ SUMMARY_INTERVAL = float(os.getenv("SUMMARY_INTERVAL", 300))
 SYSLOG_MIN_SEVERITY = parse_min_severity(os.getenv("SYSLOG_MIN_SEVERITY", ""))
 # Disk queue file (#156); empty keeps the queue in memory.
 SPOOL_PATH = os.getenv("SPOOL_PATH", "")
+# Certificate check when BACKEND_URL is https (a replica posting to the primary).
+TLS_VERIFY = parse_tls_verify(os.getenv("TLS_VERIFY", ""))
 
 
 PROGRAM_MAX_LEN = 64  # syslog_events.program is VARCHAR(64)
@@ -168,6 +180,7 @@ def post_to_backend(batch) -> bool:
         json=batch,
         headers={"Content-Type": "application/json", "X-API-Key": API_KEY},
         timeout=10,
+        verify=TLS_VERIFY,
     )
     if response.status_code in (200, 201):
         return True

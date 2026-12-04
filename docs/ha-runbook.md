@@ -25,6 +25,7 @@ reports the current state and changes nothing.
 | `NODE_ROLE` | `primary` | `replica` |
 | `NODE_NAME` | unique per node | unique per node |
 | `DB_PRIMARY_HOST` | — | stable name of the primary (DNS) |
+| `SYSLOG_FORWARD_URL` | — | primary's syslog ingest, by its stable panel name |
 | `DB_REPLICATION_PASSWORD` | same on every node | same on every node |
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_*` | same on every node | same on every node |
 | `DB_BIND_ADDRESS` | address replicas connect to | — |
@@ -89,8 +90,9 @@ are written to whichever node `DB_PRIMARY_HOST` points to once it is back.
    sets `NODE_ROLE=primary` in `.env` (backup in `.env.bak-<time>`; it also
    comments out `DB_PRIMARY_HOST`, so this node writes locally). Set
    `DB_BIND_ADDRESS` and `DB_LOCAL_HOST` on it as for any primary.
-4. **Move the stable name**: point the `DB_PRIMARY_HOST` DNS record to the new
-   primary.
+4. **Move the stable names**: point the `DB_PRIMARY_HOST` DNS record (and the
+   panel name in `SYSLOG_FORWARD_URL`, if it is a different record) to the new
+   primary. Syslog that replica sites queued meanwhile then reaches it.
 5. **Repoint every other replica**, on each of them:
 
    ```bash

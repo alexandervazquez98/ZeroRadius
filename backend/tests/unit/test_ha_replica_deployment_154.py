@@ -19,15 +19,33 @@ LINUX_COMPOSE = REPO_ROOT / "docker-compose.linux.yml"
 START_SH = REPO_ROOT / "scripts" / "start.sh"
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """safe_load plus Compose's merge tags (!reset, !override): keeps the value."""
+
+
+def _tagged(loader, node):
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    return loader.construct_scalar(node)
+
+
+for _tag in ("!reset", "!override"):
+    _ComposeLoader.add_constructor(_tag, _tagged)
+
+
 def _services(path: Path) -> dict:
     with path.open() as fh:
-        return yaml.safe_load(fh)["services"]
+        return yaml.load(fh, Loader=_ComposeLoader)["services"]
 
 
 def test_replica_override_disables_the_panel_services():
     services = _services(REPLICA_COMPOSE)
-    for name in ("backend", "frontend", "syslog"):
+    for name in ("backend", "frontend"):
         assert services[name]["profiles"] == ["primary-only"], name
+    # Since #156 the syslog forwarder runs on replicas too (forwards to the primary).
+    assert "profiles" not in services["syslog"]
 
 
 def test_replica_override_keeps_db_and_radius_running():

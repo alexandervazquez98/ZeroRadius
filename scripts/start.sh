@@ -7,7 +7,7 @@
 #   Other  → docker-compose.yml only   (bridge networking)
 #
 # With NODE_ROLE=replica (environment or .env) it also applies
-# docker-compose.replica.yml: only db and radius run on an HA replica.
+# docker-compose.replica.yml: an HA replica runs db, radius and syslog.
 #
 # Usage:
 #   ./scripts/start.sh up -d
@@ -37,7 +37,7 @@ else
     echo "🖥️ ${OS} detected — using bridge networking (default)"
 fi
 
-# HA node role (#154): a replica runs only db and radius. NODE_ROLE comes from
+# HA node role (#154): a replica runs db, radius and syslog. NODE_ROLE comes from
 # the environment, else from .env, else primary.
 if [[ -z "${NODE_ROLE:-}" && -f .env ]]; then
     NODE_ROLE="$(sed -n 's/^NODE_ROLE=//p' .env | tail -n 1 | tr -d "\"' \r")"
@@ -47,7 +47,7 @@ case "$NODE_ROLE" in
     primary) ;;
     replica)
         COMPOSE_FILES+=(-f docker-compose.replica.yml)
-        echo "HA replica node — running db and radius only"
+        echo "HA replica node — running db, radius and syslog (no panel or backend)"
         ;;
     *)
         echo "ERROR: NODE_ROLE='$NODE_ROLE' is invalid: use 'primary' or 'replica'." >&2

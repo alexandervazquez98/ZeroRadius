@@ -140,3 +140,29 @@ def test_queued_counts_without_loading_the_queue(tmp_path):
         f.submit(_ev(n))
     f.next_batch()
     assert f.queued() == 3  # the batch being sent still counts until confirmed
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [("", True), ("true", True), ("YES", True), ("1", True), ("false", False), ("0", False),
+     ("no", False), ("/etc/zr-certs/primary.crt", "/etc/zr-certs/primary.crt")],
+)
+def test_parse_tls_verify(raw, expected):
+    assert fwd.parse_tls_verify(raw) == expected
+
+
+def test_post_to_backend_uses_tls_setting(monkeypatch):
+    seen = {}
+
+    class Resp:
+        status_code = 201
+        text = ""
+
+    def post(url, **kw):
+        seen.update(kw)
+        return Resp()
+
+    monkeypatch.setattr(fwd.requests, "post", post)
+    monkeypatch.setattr(fwd, "TLS_VERIFY", "/etc/zr-certs/primary.crt")
+    assert fwd.post_to_backend([_ev(0)]) is True
+    assert seen["verify"] == "/etc/zr-certs/primary.crt"
