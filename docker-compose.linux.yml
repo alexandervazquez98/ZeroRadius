@@ -10,9 +10,10 @@
 
 services:
   db:
-    # Expose MariaDB on host loopback so radius (host network) can reach it
+    # Expose MariaDB on host loopback so radius (host network) can reach it.
+    # On an HA primary set DB_BIND_ADDRESS to the address replicas use (#154).
     ports:
-      - "127.0.0.1:3306:3306"
+      - "${DB_BIND_ADDRESS:-127.0.0.1}:3306:3306"
 
   radius:
     # Host networking — only works on Linux
