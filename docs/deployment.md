@@ -357,7 +357,10 @@ when MariaDB cannot be queried, so monitoring can call it.
 
 While the primary is unreachable, a replica answers authentication from its
 replica and queues accounting and the authentication log (§6.3); the backlog
-drains when the primary is back. Do not run a replica with `RADIUS_DEBUG=yes`
+drains when the primary is back. Expect up to about 30 seconds before the
+queue writes again (FreeRADIUS waits that long after a failed connection) and
+up to 60 seconds before the replica reconnects and catches up (MariaDB's
+default connect retry); `replication-status.sh` shows `Connecting` meanwhile. Do not run a replica with `RADIUS_DEBUG=yes`
 during an outage: in debug mode FreeRADIUS handles one request at a time, and
 the queue retrying the primary delays every authentication.
 
