@@ -25,6 +25,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `DB_BIND_ADDRESS` and `DB_BINLOG_EXPIRE_DAYS`.
   `scripts/ha/replication-status.sh` shows replication and its lag. See
   `docs/deployment.md` §6.7.
+- **Scripts to join, promote and repoint replicas** (HA epic, #155).
+  `scripts/ha/join-replica.sh` copies the database from the primary and
+  starts GTID replication in one run; `promote.sh` turns a replica into the
+  primary (and refuses while the old primary still accepts writes);
+  `repoint.sh` makes the other replicas follow the new primary. The new
+  `docs/ha-runbook.md` gives the failover order, including moving the stable
+  primary name. New settings: `DB_REPLICATION_PASSWORD` (required for these
+  scripts) and `DB_REPLICATION_USER` (default `zr_repl`).
 
 ### Changed
 
