@@ -12,6 +12,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Replica nodes for high availability** (HA epic, #154). The new
+  `NODE_ROLE` setting (`primary`, the default, or `replica`) selects what a
+  node runs. A replica runs only MariaDB, as a read-only GTID replica, and
+  FreeRADIUS, which authenticates from it and sends accounting and the
+  authentication log to `DB_PRIMARY_HOST` through the store-and-forward
+  queue, so a site keeps authenticating while the primary is unreachable.
+  `scripts/start.sh` leaves out the panel, backend and syslog on a replica.
+  New optional settings: `DB_LOCAL_HOST`, `DB_PRIMARY_PORT`,
+  `DB_BIND_ADDRESS` and `DB_BINLOG_EXPIRE_DAYS`.
+  `scripts/ha/replication-status.sh` shows replication and its lag. See
+  `docs/deployment.md` §6.7.
+
+### Changed
+
+- **MariaDB keeps a binary log** on every node (GTID, row format, 7 days by
+  default), with a `server_id` derived from `NODE_NAME`. **Upgrade:** the
+  next `docker compose up -d` restarts `radius-db` with these options, which
+  briefly cuts FreeRADIUS off from the database; plan for the extra disk
+  space of a week of binary logs.
+
 ---
 
 ## [v1.8.1] - 2026-12-03

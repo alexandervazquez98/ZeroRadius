@@ -19,15 +19,17 @@ outputs:
 > Everything here is reproducible. There are no undocumented environment
 > variables. If you encounter one, it is a bug — file an issue.
 
-## 1. Three compose files
+## 1. Compose files
 
 | File | Purpose | Use it when |
 |---|---|---|
 | `docker-compose.yml` | Production-style stack (5 containers, persistent DB, host-binding 3009/443/1812/1813/514) | Production deployment or full local dev |
 | `docker-compose.test.yml` | Ephemeral test stack (no DB volume, 8001 backend, 3307 DB, ephemeral secrets) | Running integration / RADIUS / e2e tests |
-| `docker-compose.linux.yml` | Override on top of `docker-compose.yml`: enables `network_mode: host` for the radius container, opens 127.0.0.1:3306 | Linux host where you want the RADIUS container to see host loopback |
+| `docker-compose.linux.yml` | Override on top of `docker-compose.yml`: enables `network_mode: host` for the radius container, publishes MariaDB on `DB_BIND_ADDRESS` (default 127.0.0.1):3306 | Linux host where you want the RADIUS container to see host loopback |
+| `docker-compose.replica.yml` | Override for an HA replica node: only `db` and `radius` run (§6.7) | Node with `NODE_ROLE=replica` |
 
-Linux variant is auto-selected by `scripts/start.sh` on Linux.
+Linux variant is auto-selected by `scripts/start.sh` on Linux; the replica
+override is added when `NODE_ROLE=replica`.
 
 ## 2. Environment variables (canonical list)
 
@@ -47,6 +49,12 @@ Linux variant is auto-selected by `scripts/start.sh` on Linux.
 | `NTP_SERVER` | Optional. NTP server (`host` or `host:port`) the backend queries with SNTP to show the header NTP indicator. Unset: the indicator shows "not configured" (grey). | `backend/app/services/ntp_status.py` |
 | `RADIUS_CLIENT_LIFETIME` | Seconds a NAS client looked up in the `nas` table stays cached. NAS secret changes and deletes apply within this time; new NAS apply on their first packet. Default `60`. | `radius/sites/dynamic-clients`, `radius/docker-entrypoint.sh` |
 | `NODE_NAME` | Name of this FreeRADIUS node, stored in `radacct.node_name` and `radpostauth.node_name` and shown in Sessions and the access log. Use a different name on every node. 1-64 letters, digits, `.`, `-` or `_`; the container refuses to start otherwise. Default `node-1`. | `radius/sql`, `radius/docker-entrypoint.sh` |
+| `NODE_ROLE` | HA role of this node (§6.7): `primary` runs the whole stack; `replica` runs only `db` (read-only replica) and `radius`. Any other value stops `radius-db`, `radius-server` and `scripts/start.sh` with an error. Default `primary`. | `database/node-role.sh`, `radius/node-db.sh`, `scripts/start.sh` |
+| `DB_LOCAL_HOST` | Optional. Database FreeRADIUS reads from. Default: the compose `DB_HOST` (`db`, or `127.0.0.1` with the Linux override). | `radius/node-db.sh` |
+| `DB_PRIMARY_HOST` | Database that receives FreeRADIUS writes (accounting, authentication log) through the queue (§6.3). Default on a primary: `DB_LOCAL_HOST`. **Required on a replica.** Use a stable DNS name, not an IP, so a promotion only moves the name. | `radius/node-db.sh` |
+| `DB_PRIMARY_PORT` | Optional. Port of `DB_PRIMARY_HOST`. Default `3306`. | `radius/node-db.sh` |
+| `DB_BIND_ADDRESS` | Optional. Host address MariaDB is published on with the Linux override. Default `127.0.0.1`; on an HA primary use the address replicas connect to. | `docker-compose.linux.yml` |
+| `DB_BINLOG_EXPIRE_DAYS` | Optional. Days of MariaDB binary logs kept on every node (replication and promotion need them). Default `7`. | `database/node-role.sh` |
 | `RADIUS_DYNAMIC_CLIENT_NETWORK` | Source network whose packets are looked up in the `nas` table (IPv4 CIDR). Addresses with no `nas` row are still rejected; narrow it to your management networks to avoid SQL lookups for stray traffic. Default `0.0.0.0/0`. | `radius/sites/dynamic-clients` |
 | `RADIUS_STATUS_SECRET` | Shared secret for Status-Server health checks (§6.1). Unset: Status-Server is disabled. Generate with `openssl rand -hex 16`. | `radius/sites/status`, `radius/docker-entrypoint.sh` |
 | `RADIUS_STATUS_PORT` | UDP port for Status-Server. Default `18121`. | `radius/sites/status` |
@@ -246,6 +254,9 @@ database.
 docker exec radius-server sh -c 'ls -l /var/log/freeradius/radacct/buffer/*'
 ```
 
+On an HA replica (§6.7) the queue is written to `DB_PRIMARY_HOST`, so it also
+holds records while the link to the primary is down.
+
 Code: `radius/mods/buffer`, `radius/policy.d/postauth_buffer`,
 `radius/sites/buffered-sql`.
 
@@ -303,6 +314,56 @@ unset NEW_SECRET
 docker compose up -d backend              # rolling restart
 ```
 
+### 6.7 HA: primary and replica nodes
+
+A site can run a **replica node**: MariaDB as an asynchronous, read-only GTID
+replica of the primary, and FreeRADIUS reading from it. NAS at that site keep
+authenticating when the primary or the link to it is down. Each node's `.env`
+describes only that node; there is no central list of sites.
+
+| | Primary (`NODE_ROLE=primary`, default) | Replica (`NODE_ROLE=replica`) |
+|---|---|---|
+| Containers | all | `db` and `radius` only (`docker-compose.replica.yml`) |
+| MariaDB | binlog with GTID | binlog with GTID, `read_only` |
+| FreeRADIUS reads | local database | local replica |
+| FreeRADIUS writes | queue → local database | queue → `DB_PRIMARY_HOST` |
+| Admin panel, backend, syslog | yes | no: configuration changes are made on the primary |
+
+Both roles keep a binary log with `log_slave_updates`, so a replica can be
+promoted. `server_id` is derived from `NODE_NAME`, which must therefore be
+different on every node.
+
+Replica `.env` (besides the usual secrets, which match the primary's):
+
+```bash
+NODE_ROLE=replica
+NODE_NAME=site-b
+DB_PRIMARY_HOST=db-primary.example.net   # stable name of the primary
+```
+
+On the primary set `DB_BIND_ADDRESS` so replicas can reach MariaDB (§7).
+Seeding a replica and starting replication is covered by the HA scripts and
+runbook (#155).
+
+Check replication and its lag on a node with:
+
+```bash
+./scripts/ha/replication-status.sh      # Role, IO/SQL threads, Lag, GTID position, Status
+```
+
+It exits `0` on a primary or a replicating replica, `1` when a replica is not
+replicating (thread stopped, error, or replication not configured) and `2`
+when MariaDB cannot be queried, so monitoring can call it.
+
+While the primary is unreachable, a replica answers authentication from its
+replica and queues accounting and the authentication log (§6.3); the backlog
+drains when the primary is back. Expect up to about 30 seconds before the
+queue writes again (FreeRADIUS waits that long after a failed connection) and
+up to 60 seconds before the replica reconnects and catches up (MariaDB's
+default connect retry); `replication-status.sh` shows `Connecting` meanwhile. Do not run a replica with `RADIUS_DEBUG=yes`
+during an outage: in debug mode FreeRADIUS handles one request at a time, and
+the queue retrying the primary delays every authentication.
+
 ## 7. Security implications
 
 - **`/var/run/docker.sock` is mounted into `radius-backend`.** This is required
@@ -318,6 +379,10 @@ docker compose up -d backend              # rolling restart
 - **`SYSLOG_API_KEY`** is shared between `rsyslog/Dockerfile` env and the
   backend (`app/services/syslog_integrity.py`). Rotating requires
   redeploying both containers in step.
+- **HA primary (`DB_BIND_ADDRESS`).** Publishing MariaDB beyond loopback lets
+  replicas replicate and FreeRADIUS on replica sites write their queue to the
+  primary. Allow port 3306 only from the replica nodes (firewall or site VPN);
+  never publish it to untrusted networks.
 - The first-login password change is enforced by
   `app/middleware/force_password_change.py`. Admins with
   `force_password_change=1` are redirected to `/change-password`.

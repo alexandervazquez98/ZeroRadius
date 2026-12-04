@@ -14,10 +14,16 @@ services:
     # The image default (128M) is too small for a large syslog_events table;
     # raise MARIADB_INNODB_BUFFER_POOL_SIZE in .env on hosts with spare RAM.
     command: --innodb-buffer-pool-size=${MARIADB_INNODB_BUFFER_POOL_SIZE:-128M}
+    # Writes the HA role options (binlog/GTID, read_only on replicas), then
+    # runs the image entrypoint with the command above.
+    entrypoint: ["sh", "/usr/local/bin/zr-node-role.sh"]
     env_file:
       - .env
     environment:
       TZ: UTC
+      NODE_ROLE: "${NODE_ROLE:-primary}"
+      NODE_NAME: "${NODE_NAME:-node-1}"
+      DB_BINLOG_EXPIRE_DAYS: "${DB_BINLOG_EXPIRE_DAYS:-7}"
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       MYSQL_USER: ${MYSQL_USER}
@@ -25,6 +31,7 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./database/node-role.sh:/usr/local/bin/zr-node-role.sh:ro
       - db_data:/var/lib/mysql
     healthcheck:
       test: [ "CMD-SHELL", "mysqladmin ping -h localhost -u root -p${MYSQL_ROOT_PASSWORD} || exit 1" ]
@@ -50,6 +57,12 @@ services:
       DB_USER: ${MYSQL_USER}
       DB_PASS: ${MYSQL_PASSWORD}
       DB_NAME: ${MYSQL_DATABASE}
+      # HA topology (#154): reads from DB_LOCAL_HOST (default DB_HOST), queued
+      # writes to DB_PRIMARY_HOST (default: local; required on a replica)
+      NODE_ROLE: "${NODE_ROLE:-primary}"
+      DB_LOCAL_HOST: "${DB_LOCAL_HOST:-}"
+      DB_PRIMARY_HOST: "${DB_PRIMARY_HOST:-}"
+      DB_PRIMARY_PORT: "${DB_PRIMARY_PORT:-}"
       # yes = run freeradius -X (logs decrypted PAP passwords; troubleshooting only)
       RADIUS_DEBUG: "${RADIUS_DEBUG:-no}"
       # NAS client cache (s): NAS secret changes/deletes apply within this time

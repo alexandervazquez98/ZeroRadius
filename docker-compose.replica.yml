@@ -1,0 +1,18 @@
+# Replica node override (HA #154)
+#
+# A replica site runs only `db` (read-only GTID replica) and `radius`
+# (authenticates from the local replica, queues writes for the primary).
+# The admin panel, backend and syslog ingestion run only on the primary, so
+# they are moved behind a profile that is never enabled.
+#
+# Applied automatically by scripts/start.sh when NODE_ROLE=replica.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.linux.yml \
+#          -f docker-compose.replica.yml up -d
+
+services:
+  backend:
+    profiles: ["primary-only"]
+  frontend:
+    profiles: ["primary-only"]
+  syslog:
+    profiles: ["primary-only"]
