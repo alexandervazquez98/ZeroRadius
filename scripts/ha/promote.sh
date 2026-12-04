@@ -16,7 +16,8 @@
 # Usage:
 #   ./scripts/ha/promote.sh [--force] [container]   # default: radius-db
 #
-# Running it again after a promotion only finishes the .env change.
+# Running it again after a promotion only finishes what is missing (the
+# replication user and the .env change).
 #
 # Exit codes: 0 promoted (or already primary), 1 refused or failed,
 #             2 MariaDB unreachable.
@@ -95,7 +96,9 @@ master="$(zr_field Master_Host "$status")"
 
 if [[ -z "$master" ]]; then
     if [[ "$read_only" == 0 ]]; then
-        echo "This node ($ZR_NODE_NAME) was already promoted; finishing the .env change."
+        echo "This node ($ZR_NODE_NAME) was already promoted; finishing the remaining steps."
+        # A first run may have stopped between read_only=OFF and this step.
+        zr_ensure_repl_user local || zr_die 1 "could not create the replication user on this node."
         promote_env
         next_steps
         exit 0
@@ -113,6 +116,9 @@ else
 
     echo "Applying the changes already received from $master..."
     echo 'STOP SLAVE IO_THREAD;' | zr_sql local || zr_die 2 "cannot stop replication in container '$ZR_CONTAINER'."
+    # Read the received position after the IO thread stopped: anything that
+    # arrived before the stop must be applied too.
+    status="$(zr_slave_status)" || zr_die 2 "cannot query MariaDB in container '$ZR_CONTAINER'."
     received="$(zr_field Gtid_IO_Pos "$status")"
     if [[ -n "$received" ]]; then
         waited="$(echo "SELECT MASTER_GTID_WAIT('$(zr_quote "$received")', $ZR_WAIT_SECONDS);" | zr_sql local -N)" \

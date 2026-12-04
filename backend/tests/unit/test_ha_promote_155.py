@@ -191,3 +191,37 @@ def test_refuses_without_env_file(tmp_path):
     assert run.returncode == 1
     assert "missing.env" in run.stderr
     assert run.sql == [""]
+
+
+def test_rerun_after_failed_user_creation_creates_the_user(tmp_path):
+    # First run fails at CREATE USER, after read_only is already OFF.
+    first_dir = tmp_path / "first"
+    first_dir.mkdir()
+    path = env_file(tmp_path)
+    failing = [[LOCAL + r".*CREATE USER", "", 1]] + rules()
+    assert run_script(first_dir, "promote.sh", failing, env_file=path).returncode == 1
+
+    # The re-run sees no replication and read_only 0: it must still create the user.
+    again_dir = tmp_path / "again"
+    again_dir.mkdir()
+    run = run_script(
+        again_dir, "promote.sh", rules(status="", local_read_only="0"), env_file=path
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "CREATE USER IF NOT EXISTS 'zr_repl'@'%'" in run.local_sql()
+    assert "NODE_ROLE=primary\n" in path.read_text()
+
+
+def test_waits_for_what_arrived_before_the_io_thread_stopped(tmp_path):
+    # Events keep arriving until STOP SLAVE IO_THREAD: the wait target must be
+    # read after it, not before.
+    path = env_file(tmp_path)
+    before = slave_status(io="Yes", io_pos="0-11-42")
+    after = slave_status(io="No", io_pos="0-11-45")
+    run = run_script(tmp_path, "promote.sh", rules(status=[before, after]), env_file=path)
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    local = run.local_sql()
+    assert "MASTER_GTID_WAIT('0-11-45'" in local
+    assert local.index("STOP SLAVE IO_THREAD") < local.index("MASTER_GTID_WAIT")
