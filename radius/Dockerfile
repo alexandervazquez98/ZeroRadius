@@ -100,7 +100,10 @@ RUN cd /usr/share/freeradius && \
     sed -i 's/^#\$INCLUDE dictionary\.freeradius\.internal/$INCLUDE dictionary.freeradius.internal/' dictionary && \
     sed -i 's/^#\$INCLUDE dictionary\.compat/$INCLUDE dictionary.compat/' dictionary && \
     sed -i 's/dictionary\.compatible/dictionary.compat/' dictionary && \
-    sed -i 's/^#\$INCLUDE dictionary\.microsoft/$INCLUDE dictionary.microsoft/' dictionary
+    sed -i 's/^#\$INCLUDE dictionary\.microsoft/$INCLUDE dictionary.microsoft/' dictionary && \
+    # FreeRADIUS vendor (11344): Status-Server statistics attributes (#153).
+    # Without it a statistics request crashes the server ("No memory!").
+    sed -i 's/^#\$INCLUDE dictionary\.freeradius$/$INCLUDE dictionary.freeradius/' dictionary
 
 # Enable EAP-TTLS
 # CRITICAL: For EAP-TTLS to return SQL attributes (like Cambium-Canopy-UserLevel),
@@ -168,6 +171,17 @@ COPY policy.d/nas_huntgroup_enforcement /etc/raddb/policy.d/nas_huntgroup_enforc
 
 # NAS clients looked up in SQL on first packet (no restart on NAS changes)
 COPY sites/dynamic-clients /etc/raddb/sites-enabled/dynamic-clients
+
+# Store-and-forward for SQL writes (#152): queue modules, the policy that
+# queues post-auth records, and the reader that replays them into SQL
+COPY mods/buffer /etc/raddb/mods-enabled/buffer
+COPY policy.d/postauth_buffer /etc/raddb/policy.d/postauth_buffer
+COPY sites/buffered-sql /etc/raddb/sites-enabled/buffered-sql
+
+# Status-Server health checks (#153); the entrypoint removes it when
+# RADIUS_STATUS_SECRET is unset
+COPY sites/status /etc/raddb/sites-enabled/status
+EXPOSE 18121/udp
 
 # Copy entrypoint script
 COPY docker-entrypoint.sh /docker-entrypoint.sh

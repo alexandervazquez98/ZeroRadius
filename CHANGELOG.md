@@ -12,6 +12,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Each RADIUS node records its name** (HA epic, #161). The new `NODE_NAME`
+  setting (default `node-1`) is stored in `radacct.node_name` and
+  `radpostauth.node_name`, and Active Sessions and the access log details
+  show it. Rows written before this change have no node. The node name is
+  not part of the authentication log integrity hash, so existing hashes stay
+  valid. **Upgrade:** start the backend first so its migration adds the
+  column, then the rest: `docker compose up -d backend` and then
+  `docker compose up -d`; otherwise FreeRADIUS may write the new column
+  before it exists.
+- **Accounting and the authentication log survive a database outage**
+  (HA epic, #152). FreeRADIUS queues `radacct` and `radpostauth` records on
+  disk (`radius_buffer` volume) and a `buffered-sql` virtual server writes
+  them to SQL, retrying every 10 seconds while the database is down. NAS
+  accounting keeps being acknowledged during the outage and the backlog
+  drains when the database returns. Records now reach Active Sessions and the
+  access log a second or two after the packet. Credentials are never written
+  to the queue. See `docs/deployment.md` §6.3.
+- **Status-Server health checks** (HA epic, #153). With
+  `RADIUS_STATUS_SECRET` set, each node answers Status-Server (RFC 5997) on
+  UDP 18121 with its request counters, only for the monitoring network in
+  `RADIUS_STATUS_CLIENT_NETWORK` (default `127.0.0.1/32`). Disabled while the
+  secret is unset. See `docs/deployment.md` §6.1.
+
 ---
 
 ## [v1.7.0] - 2026-11-30

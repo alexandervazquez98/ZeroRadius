@@ -46,7 +46,11 @@ Linux variant is auto-selected by `scripts/start.sh` on Linux.
 | `COMPOSE_PROJECT_NAME` | Optional. Compose project whose containers the dashboard lists. Default: detected from the backend container's `com.docker.compose.project` label; if it cannot be detected, no containers are listed. | `backend/app/services/system_health.py` |
 | `NTP_SERVER` | Optional. NTP server (`host` or `host:port`) the backend queries with SNTP to show the header NTP indicator. Unset: the indicator shows "not configured" (grey). | `backend/app/services/ntp_status.py` |
 | `RADIUS_CLIENT_LIFETIME` | Seconds a NAS client looked up in the `nas` table stays cached. NAS secret changes and deletes apply within this time; new NAS apply on their first packet. Default `60`. | `radius/sites/dynamic-clients`, `radius/docker-entrypoint.sh` |
+| `NODE_NAME` | Name of this FreeRADIUS node, stored in `radacct.node_name` and `radpostauth.node_name` and shown in Sessions and the access log. Use a different name on every node. 1-64 letters, digits, `.`, `-` or `_`; the container refuses to start otherwise. Default `node-1`. | `radius/sql`, `radius/docker-entrypoint.sh` |
 | `RADIUS_DYNAMIC_CLIENT_NETWORK` | Source network whose packets are looked up in the `nas` table (IPv4 CIDR). Addresses with no `nas` row are still rejected; narrow it to your management networks to avoid SQL lookups for stray traffic. Default `0.0.0.0/0`. | `radius/sites/dynamic-clients` |
+| `RADIUS_STATUS_SECRET` | Shared secret for Status-Server health checks (§6.1). Unset: Status-Server is disabled. Generate with `openssl rand -hex 16`. | `radius/sites/status`, `radius/docker-entrypoint.sh` |
+| `RADIUS_STATUS_PORT` | UDP port for Status-Server. Default `18121`. | `radius/sites/status` |
+| `RADIUS_STATUS_CLIENT_NETWORK` | Monitoring source network (one IPv4 CIDR) allowed to send Status-Server; other sources get no reply. Default `127.0.0.1/32`. | `radius/sites/status` |
 | `SECRET_KEY` | JWT signing key. **Backend crashes at startup if unset.** Generate with `openssl rand -hex 32`. | `app/core/security.py` |
 | `ALGORITHM` | JWT algorithm (`HS256`/`HS384`/`HS512` default `HS256`) | same |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Idle timeout: each access token lives this long and the UI refreshes it while the admin is active (default `30`, max `1440`) | same |
@@ -185,6 +189,27 @@ curl -sS http://localhost:8000/system/health/resources    # admin only
 > can reach the API directly; remote hosts must go through the frontend
 > nginx proxy on `:443`.
 
+#### Status-Server (RFC 5997)
+
+With `RADIUS_STATUS_SECRET` set, each FreeRADIUS node answers Status-Server
+on UDP `RADIUS_STATUS_PORT` (default `18121`) with its statistics, so
+monitoring can check a node without fake logins. Only
+`RADIUS_STATUS_CLIENT_NETWORK` (default `127.0.0.1/32`) may query it; packets
+from other sources get no reply, and NAS secrets do not work on this port.
+Without the secret the port is closed and the log says
+`Status-Server disabled`.
+
+```bash
+echo "Message-Authenticator = 0x00, FreeRADIUS-Statistics-Type = 0x1f" | \
+  docker exec -i radius-server radclient -x 127.0.0.1:18121 status "$RADIUS_STATUS_SECRET"
+```
+
+The reply is an Access-Accept with counters such as
+`FreeRADIUS-Total-Access-Requests`, `FreeRADIUS-Total-Access-Accepts` and
+`FreeRADIUS-Total-Accounting-Requests`. The port is reachable from other hosts
+only with the Linux host-network variant (`docker-compose.linux.yml`); the
+bridge variant does not publish it.
+
 > The frontend nginx resolves `backend` through Docker's embedded DNS
 > (`resolver 127.0.0.11`, cached 10 s) on each request, so recreating or
 > rebuilding the backend container does not require restarting the frontend.
@@ -200,7 +225,31 @@ docker compose logs -f --tail=200 radius | grep -E 'Access-(Accept|Reject) Id'
 docker exec radius-server tail -F /var/log/freeradius/radius.log
 ```
 
-### 6.3 Backups
+### 6.3 SQL write queue (store and forward)
+
+FreeRADIUS does not write accounting (`radacct`) or the authentication log
+(`radpostauth`) to SQL directly. It appends each record to a queue file and
+answers the NAS; the `buffered-sql` virtual server then writes the records to
+SQL, normally within a second or two. If the database is down, records stay
+queued and are retried every 10 seconds, so nothing is lost and NAS
+accounting keeps being acknowledged. Authentication itself still needs the
+database.
+
+- Location: `/var/log/freeradius/radacct/buffer/{acct,postauth}` in
+  `radius-server`, on the `radius_buffer` named volume, so queued records
+  survive a container restart or recreation.
+- Credentials (`User-Password`, CHAP, MS-CHAP, EAP) are never written to the
+  queue.
+- An empty directory means everything reached SQL. Check the backlog with:
+
+```bash
+docker exec radius-server sh -c 'ls -l /var/log/freeradius/radacct/buffer/*'
+```
+
+Code: `radius/mods/buffer`, `radius/policy.d/postauth_buffer`,
+`radius/sites/buffered-sql`.
+
+### 6.4 Backups
 
 ```bash
 # DB dump
@@ -213,7 +262,7 @@ docker run --rm -v zeroradius_db_data:/data -v "$PWD":/backup \
     alpine tar -czf /backup/db_data-$(date +%F).tgz /data
 ```
 
-### 6.4 Upgrades
+### 6.5 Upgrades
 
 ```bash
 git pull
@@ -223,6 +272,11 @@ docker exec radius-backend python -m scripts.alembic upgrade head   # apply pend
 docker exec radius-backend python -m scripts.alembic stamp head    # only on first deploy from init.sql
 docker exec radius-backend python -m scripts.seed_admin --check   # confirm admin still exists
 ```
+
+When a release adds columns that FreeRADIUS writes (for example
+`node_name`), run `docker compose up -d backend` before the full
+`docker compose up -d`: the backend applies migrations on startup, and
+FreeRADIUS must not write a column that does not exist yet.
 
 `scripts.alembic` is a thin wrapper that forwards every argument to
 `alembic.command.<subcommand>`, so `python -m scripts.alembic current`,
@@ -238,7 +292,7 @@ if you bypass the backend startup (e.g. when the container is stopped).
 The Alembic chain is idempotent; **never** edit migrations that have been
 applied to a deployed environment.
 
-### 6.5 Rotating secrets
+### 6.6 Rotating secrets
 
 `SECRET_KEY` rotation invalidates **all** existing JWTs; users must log in again.
 
@@ -274,7 +328,8 @@ docker compose up -d backend              # rolling restart
 |---|---|---|
 | `db` reports `starting` for > 30 s | `docker compose logs db` for `permission denied` on volume mount; check `db_data` volume | — |
 | `backend` reports `unhealthy` after start | `docker compose logs backend`; check `SECRET_KEY` is set and ≥ 32 chars | [`docs/security-coverage.md`](security-coverage.md#a04-auth) |
-| `backend` restarts every ~2 s on first deploy with `Duplicate column` in logs | `database/init.sql` seeded the schema but left `alembic_version` empty; run `docker exec radius-backend alembic stamp head` (or rely on the auto-stamp in the backend startup hook, fixed in #75) | [`docs/deployment.md` → §6.4](#64-upgrades) |
+| `backend` restarts every ~2 s on first deploy with `Duplicate column` in logs | `database/init.sql` seeded the schema but left `alembic_version` empty; run `docker exec radius-backend alembic stamp head` (or rely on the auto-stamp in the backend startup hook, fixed in #75) | [`docs/deployment.md` → §6.5](#65-upgrades) |
+| Active Sessions or the access log stop updating while RADIUS answers | Records are waiting in the SQL write queue: check the backlog (§6.3) and `docker compose logs radius` for `rlm_sql` errors; they drain once the database answers | [§6.3](#63-sql-write-queue-store-and-forward) |
 | `radius` exits immediately | `docker compose logs radius`; usually a TLS or rlm_sql config; check `radius/certs/` is populated | [`docs/architecture.md` → data flow](architecture.md#22-nac--radius-authentication) |
 | Login returns 401 with correct creds | Check `app_audit_log` for the failure reason; verify `SECRET_KEY` did not change mid-session | [`docs/security-coverage.md`](security-coverage.md#a04-auth) |
 | Live log viewer shows nothing | Backend cannot reach Docker daemon (volume mount issue); verify `/var/run/docker.sock` is the host socket | [`docs/04-live-log-viewer.md`](04-live-log-viewer.md#architecture) |

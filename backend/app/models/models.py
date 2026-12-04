@@ -189,6 +189,8 @@ class RadAcct(Base):
     nasidentifier: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     privilege_level: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     vendor_reply_attrs: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # FreeRADIUS node (NODE_NAME) that wrote the row (HA node identity)
+    node_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
 
 class RadPostAuth(Base):
@@ -207,6 +209,9 @@ class RadPostAuth(Base):
     nas_identifier: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     nas_port: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     calling_station_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    # FreeRADIUS node (NODE_NAME) that logged the attempt; not in CRITICAL_FIELDS_AUTH,
+    # so existing integrity hashes stay valid.
+    node_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     @validates("calling_station_id")
     def validate_calling_station_id(self, key, value):

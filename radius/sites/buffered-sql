@@ -1,0 +1,39 @@
+# Replays the store-and-forward queues written by mods/buffer into SQL
+# (HA epic, #152). A record leaves the queue only after its SQL write
+# succeeds; while the database is down the reader retries every
+# retry_interval seconds.
+
+server buffered-acct {
+	listen {
+		type = detail
+		filename = "${radacctdir}/buffer/acct/detail-*"
+		load_factor = 10
+		poll_interval = 1
+		retry_interval = 10
+	}
+
+	preacct {
+		# Same Acct-Unique-Session-Id as when the packet was received
+		acct_unique
+	}
+
+	accounting {
+		sql
+	}
+}
+
+server buffered-postauth {
+	listen {
+		type = detail
+		filename = "${radacctdir}/buffer/postauth/detail-*"
+		load_factor = 10
+		poll_interval = 1
+		retry_interval = 10
+	}
+
+	accounting {
+		# Runs the sql module's post-auth query (radpostauth) on the
+		# replayed Access-Request.
+		sql.post-auth
+	}
+}

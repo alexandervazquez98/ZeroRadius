@@ -172,6 +172,45 @@ esac
 [ "$RADIUS_CLIENT_LIFETIME" -ge 1 ] 2>/dev/null || RADIUS_CLIENT_LIFETIME=60
 export RADIUS_CLIENT_LIFETIME
 
+# --- Node identity (HA) ---
+# NODE_NAME is written into radacct and radpostauth by radius/sql. It is
+# expanded into the SQL text before FreeRADIUS escaping applies, so only
+# letters, digits, dot, dash and underscore are accepted (max 64).
+NODE_NAME="${NODE_NAME:-node-1}"
+if ! printf '%s' "$NODE_NAME" | grep -Eq '^[A-Za-z0-9._-]{1,64}$'; then
+    echo "ERROR: NODE_NAME='$NODE_NAME' is invalid: use 1-64 letters, digits, '.', '-' or '_'." >&2
+    exit 1
+fi
+export NODE_NAME
+echo "RADIUS node name: $NODE_NAME"
+
+# --- Store-and-forward queue (#152) ---
+# Accounting and post-auth records wait here until sites/buffered-sql writes
+# them to SQL. A named volume is mounted on it; Docker creates it root-owned,
+# and FreeRADIUS runs as freerad.
+BUFFER_DIR=/var/log/freeradius/radacct/buffer
+mkdir -p "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+chown -R freerad:freerad /var/log/freeradius/radacct
+chmod 700 "$BUFFER_DIR" "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+
+# --- Status-Server health checks (#153, sites-enabled/status) ---
+# Enabled only with a secret, so the stock "adminsecret" never applies.
+STATUS_SITE=/etc/raddb/sites-enabled/status
+if [ -n "${RADIUS_STATUS_SECRET:-}" ]; then
+    export RADIUS_STATUS_CLIENT_NETWORK="${RADIUS_STATUS_CLIENT_NETWORK:-127.0.0.1/32}"
+    case "${RADIUS_STATUS_PORT:-}" in
+        ''|*[!0-9]*) RADIUS_STATUS_PORT=18121 ;;
+    esac
+    if [ "$RADIUS_STATUS_PORT" -lt 1 ] || [ "$RADIUS_STATUS_PORT" -gt 65535 ]; then
+        RADIUS_STATUS_PORT=18121
+    fi
+    export RADIUS_STATUS_PORT
+    echo "Status-Server enabled on UDP $RADIUS_STATUS_PORT for $RADIUS_STATUS_CLIENT_NETWORK"
+else
+    rm -f "$STATUS_SITE"
+    echo "Status-Server disabled: set RADIUS_STATUS_SECRET to enable it"
+fi
+
 # --- Start FreeRADIUS ---
 # Production runs without -X: debug mode prints every decoded request,
 # including decrypted PAP passwords, to the container log (issue #102).

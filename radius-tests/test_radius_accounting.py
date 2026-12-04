@@ -1,5 +1,9 @@
 """Accounting-Request → radacct, through FreeRADIUS and MariaDB.
 
+Accounting and post-auth records are queued on disk and written to SQL a
+moment later by the buffered-sql reader (#152), so reads poll until the
+expected rows appear.
+
 Regression for the 2.x-style accounting queries that FreeRADIUS 3 ignored, so
 radacct stayed empty while every Accounting-Request was answered.
 
@@ -16,7 +20,7 @@ import pytest
 from pyrad import packet
 from pyrad.client import Client
 
-from conftest import RADIUS_HOST, RADIUS_SECRET
+from conftest import RADIUS_HOST, RADIUS_SECRET, send_access_request
 
 pymysql = pytest.importorskip("pymysql")
 
@@ -25,6 +29,8 @@ pytestmark = pytest.mark.radius
 RADIUS_ACCT_PORT = int(os.getenv("RADIUS_ACCT_PORT", "1813"))
 # Dedicated NAS-IP-Address so Accounting-On only closes this module's sessions.
 ACCT_NAS_IP = os.getenv("RADIUS_ACCT_NAS_IP", "192.0.2.250")
+# NODE_NAME of the FreeRADIUS node under test (docker-compose default: node-1).
+NODE_NAME = os.getenv("RADIUS_TEST_NODE_NAME", "node-1")
 
 START, STOP, INTERIM, ACCOUNTING_ON = 1, 2, 3, 7
 LOGIN_USER = 1
@@ -81,12 +87,30 @@ def _send(client, status, session_id, event_ts, **attrs):
     return reply
 
 
-def _rows(db, session_id):
+# The buffered-sql reader polls its queue every second.
+QUEUE_TIMEOUT = float(os.getenv("RADIUS_TEST_QUEUE_TIMEOUT", "15"))
+
+
+def _wait(read, done=bool):
+    """Poll read() until done(result) holds or QUEUE_TIMEOUT passes."""
+    deadline = time.monotonic() + QUEUE_TIMEOUT
+    result = read()
+    while not done(result) and time.monotonic() < deadline:
+        time.sleep(0.25)
+        result = read()
+    return result
+
+
+def _rows(db, session_id, done=bool):
+    return _wait(lambda: _read_rows(db, session_id), done)
+
+
+def _read_rows(db, session_id):
     with db.cursor() as cur:
         cur.execute(
             "SELECT username, nasipaddress, nasidentifier, callingstationid, servicetype,"
             " UNIX_TIMESTAMP(acctstarttime) AS start_ts, UNIX_TIMESTAMP(acctstoptime) AS stop_ts,"
-            " acctsessiontime, acctterminatecause"
+            " acctsessiontime, acctterminatecause, node_name"
             " FROM radacct WHERE acctsessionid = %s",
             (session_id,),
         )
@@ -128,7 +152,7 @@ def test_stop_closes_the_session(acct_client, db):
         Acct_Session_Time=300, Acct_Terminate_Cause=USER_REQUEST, **ADMIN_LOGIN,
     )
 
-    rows = _rows(db, sid)
+    rows = _rows(db, sid, lambda r: r and r[0]["stop_ts"] is not None)
     assert len(rows) == 1
     assert int(rows[0]["stop_ts"]) == ts + 300
     assert rows[0]["acctsessiontime"] == 300
@@ -141,6 +165,8 @@ def test_retransmitted_start_does_not_duplicate(acct_client, db):
     _send(acct_client, START, sid, ts, **ADMIN_LOGIN)
 
     assert len(_rows(db, sid)) == 1
+    time.sleep(3)  # let the reader replay the retransmission too
+    assert len(_read_rows(db, sid)) == 1
 
 
 def test_stop_without_start_records_closed_session(acct_client, db):
@@ -171,6 +197,51 @@ def test_accounting_on_closes_the_nas_open_sessions(acct_client, db):
     _send(acct_client, START, sid, ts, **ADMIN_LOGIN)
     _send(acct_client, ACCOUNTING_ON, None, ts + 100, user=None, NAS_Identifier="ACCT-TEST-SW")
 
-    rows = _rows(db, sid)
+    rows = _rows(db, sid, lambda r: r and r[0]["stop_ts"] is not None)
     assert int(rows[0]["stop_ts"]) == ts + 100
     assert rows[0]["acctterminatecause"] == "NAS-Reboot"
+
+
+def test_every_accounting_insert_records_the_node(acct_client, db):
+    ts = int(time.time()) - 600
+    start_sid, stop_sid, interim_sid = _session_id(), _session_id(), _session_id()
+    _send(acct_client, START, start_sid, ts, **ADMIN_LOGIN)
+    _send(acct_client, STOP, stop_sid, ts, Acct_Session_Time=30, **ADMIN_LOGIN)
+    _send(acct_client, INTERIM, interim_sid, ts, Acct_Session_Time=30, **ADMIN_LOGIN)
+
+    for sid in (start_sid, stop_sid, interim_sid):
+        assert [r["node_name"] for r in _rows(db, sid)] == [NODE_NAME]
+
+
+def _postauth_rows(db, user):
+    def read():
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT node_name, reply, pass, UNIX_TIMESTAMP(authdate) AS auth_ts"
+                " FROM radpostauth WHERE username = %s",
+                (user,),
+            )
+            return cur.fetchall()
+
+    return _wait(read)
+
+
+def test_post_auth_log_records_the_node(radius_client, skip_if_no_radius, db):
+    user = f"zr-node-{uuid.uuid4().hex[:10]}"
+    # Unknown user: rejected, and Post-Auth-Type REJECT still logs it.
+    send_access_request(radius_client, user, "wrong-password", ACCT_NAS_IP)
+
+    assert [r["node_name"] for r in _postauth_rows(db, user)] == [NODE_NAME]
+
+
+def test_queued_post_auth_keeps_reply_and_receive_time(radius_client, skip_if_no_radius, db):
+    user = f"zr-queue-{uuid.uuid4().hex[:10]}"
+    sent = time.time()
+    send_access_request(radius_client, user, "wrong-password", ACCT_NAS_IP)
+
+    rows = _postauth_rows(db, user)
+    assert len(rows) == 1
+    assert rows[0]["reply"] == "Access-Reject"
+    assert rows[0]["pass"] == "[REDACTED]"
+    # authdate is when the request arrived, not when the queue was replayed
+    assert abs(float(rows[0]["auth_ts"]) - sent) < 2
