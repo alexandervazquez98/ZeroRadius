@@ -82,7 +82,7 @@ are written to whichever node `DB_PRIMARY_HOST` points to once it is back.
 
    ```bash
    ./scripts/ha/promote.sh
-   ./scripts/start.sh        # now starts the panel, backend and syslog too
+   ./scripts/start.sh        # now starts the panel, backend, syslog and backups too
    ```
 
    `promote.sh` first applies everything the replica received, then stops

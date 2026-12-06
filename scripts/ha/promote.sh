@@ -62,7 +62,7 @@ next_steps() {
 Next steps (docs/ha-runbook.md):
   1. Set DB_BIND_ADDRESS (and DB_LOCAL_HOST to the same address) in .env so
      replicas can reach this node, then:
-     ./scripts/start.sh   # restart this node as primary (panel, backend, syslog)
+     ./scripts/start.sh   # restart this node as primary (panel, backend, syslog, backups)
   2. Point the stable primary name (DB_PRIMARY_HOST of the replicas) to this node.
   3. On every other replica: ./scripts/ha/repoint.sh
 EOF

@@ -39,6 +39,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and hashes syslog, so the hash chain keeps one writer. Ingest commits one
   batch at a time, so the chain stays valid when several sites forward at
   once, and the hashing job starts only on `NODE_ROLE=primary`.
+- **Scheduled backups and point-in-time recovery** (HA epic, #157). A new
+  `backup` service on the primary takes a nightly `mariadb-backup` full
+  backup and copies the binary logs every few minutes to `BACKUP_DIR`, a
+  directory the operator mounts from another machine, and keeps
+  `BACKUP_RETENTION_DAYS` of them. `scripts/backup/restore.sh --to
+  "YYYY-MM-DD HH:MM"` restores the database to that minute (UTC). A
+  **Backup** indicator in the panel header turns red when a backup fails or
+  is too old (`GET /system/backup-status`). New optional settings:
+  `BACKUP_DIR`, `BACKUP_TIME`, `BACKUP_RETENTION_DAYS`,
+  `BACKUP_BINLOG_INTERVAL`, `BACKUP_MAX_AGE_HOURS` and
+  `BACKUP_BINLOG_MAX_AGE_MINUTES`. See `docs/backup-runbook.md`.
 
 ### Changed
 
