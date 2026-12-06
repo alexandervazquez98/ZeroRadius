@@ -1,0 +1,107 @@
+#!/bin/sh
+# Node heartbeat sender (HA epic, #158). Started in the background by
+# docker-entrypoint.sh; POSIX sh.
+#
+# Every HEARTBEAT_INTERVAL seconds it sends one Accounting-Request to the
+# local `heartbeat` virtual server (sites/heartbeat), which queues it in
+# buffer/heartbeat; sites/heartbeat replays it into node_heartbeats on the
+# primary. The packet carries:
+#   Event-Timestamp     send time
+#   Acct-Input-Packets  records waiting in the acct and postauth queues
+#   Connect-Info        Status-Server probe of this node: ok | failed | disabled
+#
+# Environment:
+#   HEARTBEAT_SECRET     shared secret of the local `heartbeat` client (required;
+#                        generated per start by the entrypoint, never logged)
+#   HEARTBEAT_INTERVAL   seconds between heartbeats (default 60)
+#   HEARTBEAT_PORT       local listener port (default 18122)
+#   RADIUS_STATUS_SECRET / RADIUS_STATUS_PORT   Status-Server probe (secret
+#                        empty = probe disabled)
+#   NODE_NAME            this node's name
+# Test hooks: HEARTBEAT_BUFFER_DIR, HEARTBEAT_ITERATIONS (stop after N sends),
+# HEARTBEAT_START_DELAY (seconds before the first send, default 10).
+#
+# `heartbeat.sh --validate` only checks the settings.
+#
+# A failed probe or send never ends the loop: the next interval tries again.
+
+BUFFER_DIR="${HEARTBEAT_BUFFER_DIR:-/var/log/freeradius/radacct/buffer}"
+
+hb_fail() {
+    echo "ERROR: $1" >&2
+    return 1
+}
+
+# hb_valid_int NAME VALUE MIN MAX
+hb_valid_int() {
+    case "$2" in
+        ''|*[!0-9]*|???????*) hb_fail "$1='$2' is invalid: use a whole number from $3 to $4."; return 1 ;;
+    esac
+    if [ "$2" -lt "$3" ] || [ "$2" -gt "$4" ]; then
+        hb_fail "$1='$2' is invalid: use a whole number from $3 to $4."
+        return 1
+    fi
+}
+
+hb_validate() {
+    hb_valid_int HEARTBEAT_INTERVAL "${HEARTBEAT_INTERVAL-60}" 1 86400 || return 1
+    hb_valid_int HEARTBEAT_PORT "${HEARTBEAT_PORT-18122}" 1 65535 || return 1
+    if [ -z "${HEARTBEAT_SECRET:-}" ]; then
+        hb_fail "HEARTBEAT_SECRET is empty: the entrypoint generates it at start."
+        return 1
+    fi
+}
+
+# Records waiting in the detail queues: one header line per record, the
+# attribute lines are indented. Includes files being replayed (*.work).
+hb_backlog() {
+    total=0
+    for queue in acct postauth; do
+        n=$(cat "$BUFFER_DIR/$queue"/detail-* 2>/dev/null | grep -c '^[^[:space:]]')
+        total=$((total + ${n:-0}))
+    done
+    echo "$total"
+}
+
+hb_status() {
+    if [ -z "${RADIUS_STATUS_SECRET:-}" ]; then
+        echo disabled
+    elif printf 'Message-Authenticator = 0x00\n' \
+        | radclient -t 3 -r 1 "127.0.0.1:${RADIUS_STATUS_PORT:-18121}" status "$RADIUS_STATUS_SECRET" >/dev/null 2>&1; then
+        echo ok
+    else
+        echo failed
+    fi
+}
+
+hb_once() {
+    backlog=$(hb_backlog)
+    status=$(hb_status)
+    {
+        printf 'Acct-Status-Type = Interim-Update\n'
+        printf 'Acct-Session-Id = "heartbeat"\n'
+        printf 'NAS-Identifier = "%s"\n' "${NODE_NAME:-node-1}"
+        printf 'Event-Timestamp = %s\n' "$(date +%s)"
+        printf 'Acct-Input-Packets = %s\n' "$backlog"
+        printf 'Connect-Info = "%s"\n' "$status"
+        printf 'Message-Authenticator = 0x00\n'
+    } | radclient -t 3 -r 1 "127.0.0.1:${HEARTBEAT_PORT:-18122}" acct "$HEARTBEAT_SECRET" >/dev/null 2>&1
+}
+
+hb_main() {
+    hb_validate || exit 1
+    [ "${1:-}" = "--validate" ] && exit 0
+
+    sleep "${HEARTBEAT_START_DELAY:-10}"
+    sent=0
+    while :; do
+        hb_once || echo "heartbeat: send failed, retrying in ${HEARTBEAT_INTERVAL:-60}s"
+        sent=$((sent + 1))
+        if [ -n "${HEARTBEAT_ITERATIONS:-}" ] && [ "$sent" -ge "$HEARTBEAT_ITERATIONS" ]; then
+            break
+        fi
+        sleep "${HEARTBEAT_INTERVAL:-60}"
+    done
+}
+
+hb_main "$@"

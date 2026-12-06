@@ -183,6 +183,12 @@ COPY sites/buffered-sql /etc/raddb/sites-enabled/buffered-sql
 COPY sites/status /etc/raddb/sites-enabled/status
 EXPOSE 18121/udp
 
+# Node heartbeat (#158): the sender runs in the background of the entrypoint;
+# the virtual servers queue it (mods/buffer) and replay it to the primary
+COPY sites/heartbeat /etc/raddb/sites-enabled/heartbeat
+COPY heartbeat.sh /usr/local/lib/zr/heartbeat.sh
+RUN sed -i 's/\r$//' /usr/local/lib/zr/heartbeat.sh && chmod +x /usr/local/lib/zr/heartbeat.sh
+
 # Database topology per node role (#154), sourced by the entrypoint
 COPY node-db.sh /usr/local/lib/zr/node-db.sh
 RUN sed -i 's/\r$//' /usr/local/lib/zr/node-db.sh

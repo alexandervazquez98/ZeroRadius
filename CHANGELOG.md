@@ -50,6 +50,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `BACKUP_DIR`, `BACKUP_TIME`, `BACKUP_RETENTION_DAYS`,
   `BACKUP_BINLOG_INTERVAL`, `BACKUP_MAX_AGE_HOURS` and
   `BACKUP_BINLOG_MAX_AGE_MINUTES`. See `docs/backup-runbook.md`.
+- **Node heartbeat and Nodes page** (HA epic, #158). Every RADIUS node sends
+  a heartbeat every `HEARTBEAT_INTERVAL` seconds (default 60) through its
+  write queue to the primary, with its role, replication lag, queue backlog
+  and Status-Server result. The new **Nodes** page (admin, `GET /nodes`)
+  shows each node green, yellow or red; a node without a heartbeat for
+  `NODE_STALE_SECONDS` (default 180) is shown as unreachable. Nodes appear
+  after their first heartbeat. New optional settings: `HEARTBEAT_INTERVAL`,
+  `HEARTBEAT_PORT`, `NODE_STALE_SECONDS`, `NODE_LAG_WARN_SECONDS`,
+  `NODE_BACKLOG_WARN`. New tables `node_heartbeats` and `ha_beacon`
+  (migration `h0123d9`).
 - **HA guide** (`docs/ha-guide.md`): builds a multi-site system end to end
   (primary, backups, replica sites, NAS, checks) and says what to do for
   each kind of failure, linking the HA and backup runbooks.

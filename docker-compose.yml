@@ -75,6 +75,9 @@ services:
       RADIUS_STATUS_SECRET: "${RADIUS_STATUS_SECRET:-}"
       RADIUS_STATUS_PORT: "${RADIUS_STATUS_PORT:-18121}"
       RADIUS_STATUS_CLIENT_NETWORK: "${RADIUS_STATUS_CLIENT_NETWORK:-127.0.0.1/32}"
+      # Node heartbeat (#158): seconds between heartbeats, local listener port
+      HEARTBEAT_INTERVAL: "${HEARTBEAT_INTERVAL:-60}"
+      HEARTBEAT_PORT: "${HEARTBEAT_PORT:-18122}"
       TZ: UTC
     volumes:
       - /etc/localtime:/etc/localtime:ro

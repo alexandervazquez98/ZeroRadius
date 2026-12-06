@@ -12,6 +12,7 @@ import Dashboard from './pages/Dashboard';
 import Users from './pages/Users';
 import NAS from './pages/NAS';
 import Sessions from './pages/Sessions';
+import Nodes from './pages/Nodes';
 import Groups from './pages/Groups';
 import Audit from './pages/Audit';
 import Dictionaries from './pages/Dictionaries';
@@ -82,6 +83,18 @@ function App() {
                                 <ErrorBoundary>
                                     <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
                                         <AccessPolicies />
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
+                        {/* Nodes (#158) */}
+                        <Route
+                            path="nodes"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin']} fallback={<Unauthorized />}>
+                                        <Nodes />
                                     </RoleGuard>
                                 </ErrorBoundary>
                             }

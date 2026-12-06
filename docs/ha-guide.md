@@ -12,7 +12,7 @@ runbooks it links to for each operation.
 | No accounting, access log or syslog lost during an outage | each site queues writes on disk and sends them when the primary is back |
 | A replica can take over from a lost primary in minutes | `scripts/ha/promote.sh` + `repoint.sh` ([ha-runbook.md](ha-runbook.md)) |
 | Recovery from a wrong `DELETE` or a lost server, to the minute | nightly backups + binlog archive ([backup-runbook.md](backup-runbook.md)) |
-| Failures are visible | **NTP** and **Backup** indicators in the panel, `replication-status.sh` for monitoring |
+| Failures are visible | **Nodes** page, **NTP** and **Backup** indicators in the panel, `replication-status.sh` for monitoring |
 
 ## 1. How the system works
 
@@ -123,7 +123,7 @@ Then start it and copy the database from the primary:
 
 ### Step 5: check the whole system
 
-- [ ] Panel: **NTP** and **Backup** indicators green.
+- [ ] Panel: **NTP** and **Backup** indicators green; the **Nodes** page lists every node in green.
 - [ ] Every replica: `./scripts/ha/replication-status.sh` exits `0` (`Status: OK`).
 - [ ] A user created in the panel can log in on a NAS at each site.
 - [ ] Sessions and the access log show logins from each site, with its `NODE_NAME`.
@@ -134,6 +134,7 @@ Then start it and copy the database from the primary:
 
 | Watch | How | Healthy |
 |---|---|---|
+| Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green; yellow = lag, backlog or Status-Server; red = no heartbeat for `NODE_STALE_SECONDS` |
 | Replication on each replica | `./scripts/ha/replication-status.sh` from monitoring | exit `0`; `1` = not replicating, `2` = MariaDB unreachable |
 | Each RADIUS node | Status-Server, `RADIUS_STATUS_SECRET` ([deployment.md](deployment.md) §6.1) | Access-Accept with counters |
 | Backups | **Backup** indicator (tooltip says why when red) | green |

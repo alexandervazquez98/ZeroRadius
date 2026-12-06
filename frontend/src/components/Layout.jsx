@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu } from 'lucide-react';
+import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu, Network } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import NTPIndicator from './NTPIndicator';
 import BackupIndicator from './BackupIndicator';
@@ -26,6 +26,7 @@ const Layout = () => {
         { name: 'Active Sessions', path: '/sessions', icon: Activity },
         { name: 'RADIUS Policies (Macros)', path: '/groups', icon: Layers },
         { name: 'Access Policies', path: '/access-policies', icon: Map, allowedRoles: ['superadmin', 'admin', 'auditor'] },
+        { name: 'Nodes', path: '/nodes', icon: Network, allowedRoles: ['superadmin', 'admin'] },
         { name: 'Network Segments', path: '/network-segments', icon: Server, allowedRoles: ['superadmin', 'admin'] },
         { name: 'Device Registry', path: '/device-registry', icon: Cpu, allowedRoles: ['superadmin', 'admin'] },
         { name: 'Dictionaries', path: '/dictionaries', icon: BookOpen },
