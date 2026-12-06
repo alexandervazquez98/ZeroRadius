@@ -36,3 +36,18 @@ detail buffer_postauth {
 		State
 	}
 }
+
+# Node heartbeats (#158): its own queue, replayed by the buffered-heartbeat
+# server (sites/heartbeat). Never shares a file with acct or postauth, so a
+# heartbeat cannot delay or reorder accounting. The sender's own
+# Message-Authenticator is not stored.
+detail buffer_heartbeat {
+	filename = ${radacctdir}/buffer/heartbeat/detail-%Y%m%d%H
+	escape_filenames = no
+	permissions = 0600
+	header = "%t"
+	locking = yes
+	suppress {
+		Message-Authenticator
+	}
+}

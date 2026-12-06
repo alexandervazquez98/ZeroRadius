@@ -203,9 +203,9 @@ echo "RADIUS node name: $NODE_NAME"
 # them to SQL. A named volume is mounted on it; Docker creates it root-owned,
 # and FreeRADIUS runs as freerad.
 BUFFER_DIR=/var/log/freeradius/radacct/buffer
-mkdir -p "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+mkdir -p "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth" "$BUFFER_DIR/heartbeat"
 chown -R freerad:freerad /var/log/freeradius/radacct
-chmod 700 "$BUFFER_DIR" "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+chmod 700 "$BUFFER_DIR" "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth" "$BUFFER_DIR/heartbeat"
 
 # --- Status-Server health checks (#153, sites-enabled/status) ---
 # Enabled only with a secret, so the stock "adminsecret" never applies.
@@ -224,6 +224,18 @@ else
     rm -f "$STATUS_SITE"
     echo "Status-Server disabled: set RADIUS_STATUS_SECRET to enable it"
 fi
+
+# --- Node heartbeat (#158, sites-enabled/heartbeat) ---
+# heartbeat.sh sends one local Accounting-Request every HEARTBEAT_INTERVAL
+# seconds; the `heartbeat` virtual server listens on 127.0.0.1 only, with a
+# secret generated at each start and shared only with the sender.
+HEARTBEAT_INTERVAL="${HEARTBEAT_INTERVAL-60}"
+HEARTBEAT_PORT="${HEARTBEAT_PORT-18122}"
+HEARTBEAT_SECRET=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+export HEARTBEAT_INTERVAL HEARTBEAT_PORT HEARTBEAT_SECRET
+/usr/local/lib/zr/heartbeat.sh --validate || exit 1
+/usr/local/lib/zr/heartbeat.sh &
+echo "Node heartbeat every ${HEARTBEAT_INTERVAL}s (local UDP $HEARTBEAT_PORT)"
 
 # --- Start FreeRADIUS ---
 # Production runs without -X: debug mode prints every decoded request,
