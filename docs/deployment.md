@@ -23,7 +23,7 @@ outputs:
 
 | File | Purpose | Use it when |
 |---|---|---|
-| `docker-compose.yml` | Production-style stack (5 containers, persistent DB, host-binding 3009/443/1812/1813/514) | Production deployment or full local dev |
+| `docker-compose.yml` | Production-style stack (6 containers incl. `backup`, persistent DB, host-binding 3009/443/1812/1813/514) | Production deployment or full local dev |
 | `docker-compose.test.yml` | Ephemeral test stack (no DB volume, 8001 backend, 3307 DB, ephemeral secrets) | Running integration / RADIUS / e2e tests |
 | `docker-compose.linux.yml` | Override on top of `docker-compose.yml`: enables `network_mode: host` for the radius container, publishes MariaDB on `DB_BIND_ADDRESS` (default 127.0.0.1):3306 | Linux host where you want the RADIUS container to see host loopback |
 | `docker-compose.replica.yml` | Override for an HA replica node: `db`, `radius` and `syslog` run, no panel or backend (§6.7) | Node with `NODE_ROLE=replica` |
@@ -70,6 +70,12 @@ override is added when `NODE_ROLE=replica`.
 | `SYSLOG_MAX_BUFFER` | Optional. Syslog events the forwarder queues on disk while the backend (or, on a replica, the primary) is unreachable; oldest dropped first. Default `50000`, `1000000` on a replica. | `docker-compose.yml`, `docker-compose.replica.yml` → `syslog` |
 | `SYSLOG_FORWARD_URL` | **Required on an HA replica** (§6.7): the primary's syslog ingest through its panel, e.g. `https://zeroradius.example.net/api/syslog/ingest`. Use a stable name, so a promotion only moves the name. | `docker-compose.replica.yml` → `syslog` |
 | `SYSLOG_FORWARD_TLS_VERIFY` | Optional. Certificate check for `SYSLOG_FORWARD_URL`: `true` (system CAs, default), `false`, or a CA file such as `/etc/zr-certs/primary.crt` (`./certs` is mounted there). | `docker-compose.replica.yml` → `syslog` |
+| `BACKUP_DIR` | Host directory for backups (§6.4), mounted from another machine (NFS/SMB). Default `./backups`. | `docker-compose.yml` → `backup` |
+| `BACKUP_TIME` | Daily full backup time, `HH:MM` UTC. Default `02:30`. | `scripts/backup/zr-backup.sh` |
+| `BACKUP_RETENTION_DAYS` | Days of full backups (and their binlogs) kept; the newest is never deleted. Default `7`. | same |
+| `BACKUP_BINLOG_INTERVAL` | Seconds between binlog copies: the most changes lost if the primary's disk is lost. Default `300`. | same |
+| `BACKUP_MAX_AGE_HOURS` | Panel alert when the last successful full backup is older. Default `26`. | `app/services/backup_status.py` |
+| `BACKUP_BINLOG_MAX_AGE_MINUTES` | Panel alert when binlogs were not copied for longer. Default `30`. | same |
 | `DISABLE_DOCS` | When `true` removes Swagger/ReDoc | `app/main.py` |
 
 ### Non-secret test variables (`.env.test.example`)
@@ -267,15 +273,26 @@ Code: `radius/mods/buffer`, `radius/policy.d/postauth_buffer`,
 
 ### 6.4 Backups
 
-```bash
-# DB dump
-docker exec radius-db mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" \
-    --single-transaction --routines --triggers \
-    "$MYSQL_DATABASE" > backup-$(date +%F).sql
+The `backup` service (primary only) takes a nightly full backup with
+`mariadb-backup` and copies the binary logs every `BACKUP_BINLOG_INTERVAL`
+seconds to `BACKUP_DIR`, so the database can be restored to any minute those
+copies cover:
 
-# Volume snap (alternative)
-docker run --rm -v zeroradius_db_data:/data -v "$PWD":/backup \
-    alpine tar -czf /backup/db_data-$(date +%F).tgz /data
+```bash
+./scripts/backup/restore.sh --to "2026-12-05 14:31"         # plan only
+./scripts/backup/restore.sh --to "2026-12-05 14:31" --yes   # restore (UTC)
+```
+
+Mount `BACKUP_DIR` from another machine: a backup on the server's own disk is
+lost with the server. The **Backup** indicator in the panel header turns red
+when a backup fails or is too old. Setup, restore steps and messages:
+[backup-runbook.md](backup-runbook.md).
+
+A one-off logical dump still works for moving data between installs:
+
+```bash
+docker exec radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb-dump -uroot \
+    --single-transaction --routines --triggers "$MYSQL_DATABASE"' > backup-$(date +%F).sql
 ```
 
 ### 6.5 Upgrades
@@ -321,6 +338,9 @@ docker compose up -d backend              # rolling restart
 
 ### 6.7 HA: primary and replica nodes
 
+> Building a multi-site system for the first time? Follow the
+> [HA guide](ha-guide.md) end to end; this section is the reference.
+
 A site can run a **replica node**: MariaDB as an asynchronous, read-only GTID
 replica of the primary, and FreeRADIUS reading from it. NAS at that site keep
 authenticating when the primary or the link to it is down. Each node's `.env`
@@ -334,6 +354,7 @@ describes only that node; there is no central list of sites.
 | FreeRADIUS writes | queue → local database | queue → `DB_PRIMARY_HOST` |
 | Admin panel, backend | yes | no: configuration changes are made on the primary |
 | Syslog | received and stored (hash chain) | received and forwarded to the primary; queued on disk while it is unreachable |
+| Backups (§6.4) | nightly full backup + binlog copies to `BACKUP_DIR` | no: a promoted replica starts them |
 
 Both roles keep a binary log with `log_slave_updates`, so a replica can be
 promoted. `server_id` is derived from `NODE_NAME`, which must therefore be

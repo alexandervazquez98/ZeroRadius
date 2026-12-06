@@ -2,7 +2,8 @@
 
 ZeroRadius changes its database topology from the command line, on each node,
 with three scripts in `scripts/ha/`. The admin panel cannot do it: it runs on
-the primary, which is exactly what is missing during a failover. Read §6.7 of
+the primary, which is exactly what is missing during a failover. To build the
+system from scratch, start with the [HA guide](ha-guide.md). Read §6.7 of
 [deployment.md](deployment.md) first for what a primary and a replica run.
 
 | Script | Run on | Does |
@@ -82,7 +83,7 @@ are written to whichever node `DB_PRIMARY_HOST` points to once it is back.
 
    ```bash
    ./scripts/ha/promote.sh
-   ./scripts/start.sh        # now starts the panel, backend and syslog too
+   ./scripts/start.sh        # now starts the panel, backend, syslog and backups too
    ```
 
    `promote.sh` first applies everything the replica received, then stops

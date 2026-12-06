@@ -124,6 +124,8 @@ def run_script(
     rules: list,
     *args: str,
     env_file: Path | None = None,
+    script_dir: Path = HA_DIR,
+    extra_env: dict | None = None,
 ) -> Run:
     rules_path = tmp_path / "rules.json"
     rules_path.write_text(json.dumps(rules))
@@ -143,9 +145,10 @@ def run_script(
         "ZR_WAIT_SECONDS": "3",
         "ZR_POLL_INTERVAL": "0",
         "ZR_ENV_FILE": str(env_file or tmp_path / "missing.env"),
+        **(extra_env or {}),
     }
     result = subprocess.run(
-        ["bash", str(HA_DIR / script), *args],
+        ["bash", str(script_dir / script), *args],
         env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,

@@ -821,6 +821,21 @@ class NTPStatusResponse(BaseModel):
     configured: bool = True
 
 
+class BackupRunResponse(BaseModel):
+    ok: bool
+    last_attempt: Optional[str] = None
+    last_success: Optional[str] = None
+    file: Optional[str] = None
+    error: Optional[str] = None
+
+
+class BackupStatusResponse(BaseModel):
+    alert: bool
+    reasons: List[str]
+    full: Optional[BackupRunResponse] = None
+    binlogs: Optional[BackupRunResponse] = None
+
+
 class ContainerStatsResponse(BaseModel):
     id: str
     name: str

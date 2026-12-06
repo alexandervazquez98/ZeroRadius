@@ -37,6 +37,7 @@ outputs:
 | `GET` | `/` | none | Welcome message |
 | `GET` | `/health` | none | `{"status": "ok", "services": {...}}` (database and dependency checks); used by the container healthcheck |
 | `GET` | `/system/ntp-status` | `admin` / `superadmin` | Clock offset measured with one SNTP request to `NTP_SERVER`: `synchronized`, `offset_ms`, `stratum`, `reference_server`, `last_sync`, `alert` (offset > 500 ms or no valid reply), `configured` (`false` when `NTP_SERVER` is unset; then `alert` is `false`). Cached 60 s |
+| `GET` | `/system/backup-status` | `admin` / `superadmin` | Last backup runs (#157): `full` and `binlogs` (`ok`, `last_attempt`, `last_success`, `file`, `error`, or `null` when never run), `alert` and `reasons` (no backup recorded, a failed run, last full older than `BACKUP_MAX_AGE_HOURS`, binlogs older than `BACKUP_BINLOG_MAX_AGE_MINUTES`). See [backup-runbook.md](backup-runbook.md) |
 | `GET` | `/system/health/containers` | `admin` / `superadmin` | Resource snapshot of the containers of this compose project only (label `com.docker.compose.project`; `COMPOSE_PROJECT_NAME` overrides detection; empty list if unknown). Cached 10 s |
 | `GET` | `/system/health/resources` | `admin` / `superadmin` | Host resource snapshot |
 | `WS` | `/system/logs/stream` | `admin` / `superadmin` | WebSocket: live FreeRADIUS stdout |

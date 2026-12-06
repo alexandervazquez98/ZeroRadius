@@ -27,11 +27,13 @@ from app.core.security import (
 from app.db.session import SessionLocal, get_db
 from app.models.models import AdminUser
 from app.schemas.schemas import (
+    BackupStatusResponse,
     NTPStatusResponse,
     ContainerStatsListResponse,
     ContainerStatsResponse,
     SystemResourcesResponse,
 )
+from app.services.backup_status import get_backup_status
 from app.services.ntp_status import get_status as get_ntp_status
 from app.services.system_health import (
     get_container_stats,
@@ -88,6 +90,25 @@ async def ntp_status(
         alert=status.alert,
         configured=status.configured,
     )
+
+
+# ---------------------------------------------------------------------------
+# Backup status endpoint (#157)
+# ---------------------------------------------------------------------------
+@router.get("/backup-status", response_model=BackupStatusResponse)
+@limiter.limit("60/minute")
+async def backup_status(
+    request: Request,
+    current_user: AdminUser = require_roles(Role.ADMIN, Role.SUPERADMIN),
+):
+    """
+    Result of the last full backup and binlog copy, with `alert` and the
+    reasons when a backup failed or is too old (docs/backup-runbook.md).
+    Requires admin or superadmin role.
+    """
+    # Blocking (file reads): run off the event loop.
+    status = await asyncio.to_thread(get_backup_status)
+    return BackupStatusResponse(**asdict(status))
 
 
 # ---------------------------------------------------------------------------
