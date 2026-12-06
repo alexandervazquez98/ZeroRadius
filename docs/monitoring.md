@@ -100,6 +100,11 @@ no authentication.
 Emails are grouped by alert name and node, repeated every 4 h while firing, and a
 resolved email is sent when the problem clears.
 
+While the primary's panel cannot be scraped, the alerts built on its
+`zr_*` series (backup, replication lag, queue, other nodes' heartbeats) have no
+data and are reported as resolved; `NodeDown` for the primary covers that
+time. Check them again once the panel is back.
+
 ## Test an alert
 
 1. Open `http://127.0.0.1:9090/alerts` (Prometheus) to see rule states.
