@@ -1,0 +1,5 @@
+.env
+secrets/
+# Operator-edited file_sd targets; ship only the examples
+targets/*.yml
+!targets/*.example.yml

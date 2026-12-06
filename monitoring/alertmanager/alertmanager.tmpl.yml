@@ -1,0 +1,27 @@
+# Template: the SMTP_* placeholders are rendered from the container environment by entrypoint.sh.
+# The SMTP password is never written here; it is read from a file created at start.
+global:
+  smtp_smarthost: "${SMTP_SMARTHOST}"
+  smtp_from: "${SMTP_FROM}"
+  smtp_auth_username: "${SMTP_AUTH_USERNAME}"
+  smtp_auth_password_file: /tmp/smtp_auth_password
+  smtp_require_tls: ${SMTP_REQUIRE_TLS}
+
+route:
+  receiver: email
+  group_by: ["alertname", "node"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: email
+    email_configs:
+      - to: "${SMTP_TO}"
+        send_resolved: true
+
+inhibit_rules:
+  # A down node makes the panel-metrics alert for the same node redundant.
+  - source_matchers: ['alertname="NodeDown"']
+    target_matchers: ['alertname="PanelMetricsDown"']
+    equal: ["node"]

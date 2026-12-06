@@ -1,0 +1,5 @@
+# Copy to panel.yml. The primary panel through its stable name (host[:port], no scheme/path).
+# node = the primary's NODE_NAME.
+- targets: ["panel.example.com"]
+  labels:
+    node: node-a

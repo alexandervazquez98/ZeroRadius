@@ -1,0 +1,38 @@
+# Template: ${PANEL_TLS_INSECURE_SKIP_VERIFY} is rendered by entrypoint.sh at container start.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # Primary panel, through its stable name. Carries the zr_* series.
+  # honor_labels keeps the node label the backend sets on zr_node_* series;
+  # series without one (backup) take the node label of the target.
+  - job_name: zr_panel
+    scheme: https
+    metrics_path: /api/metrics
+    honor_labels: true
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/panel_token
+    tls_config:
+      insecure_skip_verify: ${PANEL_TLS_INSECURE_SKIP_VERIFY}
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/panel.yml"]
+
+  # mysqld_exporter, one target per node.
+  - job_name: zr_mysqld
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/mysqld.yml"]
+
+  # FreeRADIUS exporter (Status-Server), one target per node.
+  - job_name: zr_radius
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/radius.yml"]
