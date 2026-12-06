@@ -74,6 +74,36 @@ class TestSystemNTPStatus:
         assert resp.status_code in (401, 403)
 
 
+class TestSystemBackupStatus:
+    """GET /system/backup-status — admin/superadmin only (#157)."""
+
+    async def test_admin_reads_the_backup_status(self, async_client, admin_token, tmp_path, monkeypatch):
+        state = tmp_path / "state"
+        state.mkdir()
+        (state / "full.json").write_text(
+            '{"kind": "full", "ok": false, "last_attempt": "2026-12-05T02:30:00Z", '
+            '"last_success": null, "file": null, "error": "disk full"}'
+        )
+        monkeypatch.setenv("BACKUP_STATE_DIR", str(state))
+
+        resp = await async_client.get(
+            "/system/backup-status", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["alert"] is True
+        assert "last full backup failed: disk full" in body["reasons"]
+        assert body["full"]["ok"] is False
+        assert body["binlogs"] is None
+
+    async def test_helpdesk_cannot_read_the_backup_status(self, async_client, helpdesk_token):
+        resp = await async_client.get(
+            "/system/backup-status", headers={"Authorization": f"Bearer {helpdesk_token}"}
+        )
+        assert resp.status_code == 403
+
+
 # ---------------------------------------------------------------------------
 # System health endpoints (#121, #128)
 # ---------------------------------------------------------------------------

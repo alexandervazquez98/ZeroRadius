@@ -116,7 +116,9 @@ directory, then run the restore as above.
 |---|---|---|
 | Panel: `no backup recorded` | the `backup` service never ran | `./scripts/start.sh up -d backup`, check `docker logs radius-backup` |
 | Panel: `last full backup failed: …` | the nightly backup failed (shown error) | fix it (space, mount, database), then run a backup now |
+| Panel: `last successful full backup is older than 26 h` | no nightly backup succeeded recently (service stopped, or failing) | `docker logs radius-backup` |
 | Panel: `binlog copy failed: …` | binlogs are not being archived | check the mount; until fixed, point-in-time restores stop at the last copy |
+| Panel: `binlogs not copied for more than 30 min` | the service is not running or stuck | `docker ps`, `docker logs radius-backup` |
 | `no full backup finished before …` | the time is older than every kept backup | pick a later time |
 | `the archive has a gap` | a binlog the restore needs is missing | restore without `--to`, or to a time before the gap from an older backup |
 | `did not become healthy` | the database did not start on the restored files | `docker logs radius-db`; run the restore again |

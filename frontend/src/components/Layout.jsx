@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import NTPIndicator from './NTPIndicator';
+import BackupIndicator from './BackupIndicator';
 import LogViewer from './LogViewer';
 import SessionManager from './SessionManager';
 
@@ -91,6 +92,8 @@ const Layout = () => {
                     <div className="flex items-center gap-4">
                         {/* NTP status indicator — only for admin/superadmin */}
                         {hasRole(['admin', 'superadmin']) && <NTPIndicator />}
+                        {/* Backup status indicator (#157) — only for admin/superadmin */}
+                        {hasRole(['admin', 'superadmin']) && <BackupIndicator />}
                         {/* Log viewer toggle — only for admin/superadmin */}
                         {hasRole(['admin', 'superadmin']) && (
                             <button
