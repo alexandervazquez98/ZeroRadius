@@ -73,6 +73,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **HA guide** (`docs/ha-guide.md`): builds a multi-site system end to end
   (primary, backups, replica sites, NAS, checks) and says what to do for
   each kind of failure, linking the HA and backup runbooks.
+- **HA failure tests** (HA epic, #160). `docs/ha-failure-tests.md` sets the
+  recovery targets and records the procedure, expected and observed result
+  of five failure scenarios: FreeRADIUS node down, replica down and resync,
+  a one-hour link cut with queue drain, primary down plus promotion, and the
+  old primary back as a replica. All pass with no acknowledged record lost;
+  the gaps found are tracked in #179 and #180. `tests/ha-lab/lab.sh` builds
+  the three-node lab with NAS simulators and reports failover time and data
+  loss exactly.
 
 ### Changed
 
