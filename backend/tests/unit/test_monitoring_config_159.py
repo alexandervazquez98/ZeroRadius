@@ -32,7 +32,7 @@ EXPORTER_METRICS = {
     "freeradius_total_access_rejects",
 }
 PROMQL_FUNCS = {"time", "rate", "increase", "label_replace", "on", "by", "or", "and",
-                "sum", "max", "min", "avg", "without", "ignoring", "group_left", "unless"}
+                "sum", "count", "max", "min", "avg", "without", "ignoring", "group_left", "unless"}
 
 
 def _yaml(p):

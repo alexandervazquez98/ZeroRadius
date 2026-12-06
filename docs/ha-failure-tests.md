@@ -40,7 +40,7 @@ Version tested: tracker `feat/ha-phase-2` at 2824fdd (#154–#159), on
 | 2 | Replica node down, recovery and resync | NAS failover ≤ 30 s, RPO 0 | longest gap 2.1 s; accounting and access log 0 lost; replica resynced, lag 0 s; **syslog sent to the stopped node lost (59 lines in 2 min)** | Pass, with a gap (syslog) |
 | 3 | Link cut between sites for one hour, queue drain | no interruption, RPO 0 | longest gap 2.05 s at the cut site, all answered locally; 0 lost; syslog queue drained in < 40 s, RADIUS queue within 2.5 min | Pass |
 | 4 | Primary down plus promotion | no interruption at sites, panel back ≤ 15 min, RPO 0 | site c no gap; **site b (promoted node) 21 s without authentication while `promote` restarted its services**; panel back 110 s after the failure (promote itself 39 s); accounting and access log 0 lost; **14 syslog lines lost during the restart** | Pass, with gaps (promotion restart) |
-| 5 | Old primary back as a replica | rejoins without data mixing | rejoined, lag 0 s; sites unaffected, 0 lost; no data mixed; **restarted with its old containers, node a ran writable as `primary` for 100 s before the rejoin** | Pass, with a gap (old primary boots writable) |
+| 5 | Old primary back as a replica | rejoins without data mixing | rejoined, lag 0 s; sites unaffected, 0 lost; no data mixed; **restarted with its old containers, node a ran writable as `primary` for 100 s before the rejoin** | Pass, with a gap (old primary boots writable; fenced by #179, re-run passes) |
 
 ### 1. FreeRADIUS node down
 
@@ -142,3 +142,11 @@ Version tested: tracker `feat/ha-phase-2` at 2824fdd (#154–#159), on
   server would then write accounting there, and those records would be lost
   at the reseed. The procedure must keep the old primary from starting, or
   the stack must refuse to start as primary while another primary exists.
+- **Re-run with the fix (#179):** with `HA_PRIMARY_NAME` set on every node,
+  node b (then the primary) was stopped, node a promoted and node b started
+  again with its old containers and its network. Its database logged
+  `another primary (server_id …) answers at db-primary and accepts writes`
+  and started with `read_only = 1`; its heartbeat and the 51 accounting and
+  access log records its site sent it meanwhile stayed in its queue. After
+  `lab.sh rejoin b` they all reached node a: access log 463/463, accounting
+  462/462 and 463/463, syslog 397/397.

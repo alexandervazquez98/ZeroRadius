@@ -14,6 +14,20 @@ groups:
           summary: "Node {{ $labels.node }} is down"
           description: "No heartbeat from node {{ $labels.node }} for more than 3 minutes (or its panel metrics are unreachable). See docs/ha-runbook.md."
 
+      - alert: MultiplePrimaries
+        # Two nodes report the primary role at once (#179): writes may be split.
+        # One alert per primary that is still reporting.
+        expr: >-
+          zr_node_heartbeat_age_seconds{role="primary"} <= 180
+          and on()
+          count(zr_node_heartbeat_age_seconds{role="primary"} <= 180) > 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Node {{ $labels.node }} is one of several primaries"
+          description: "Node {{ $labels.node }} reports the primary role while another node does too. A demoted primary is probably back: stop it and rejoin it as a replica. See docs/ha-runbook.md."
+
       - alert: ReplicationLagHigh
         expr: zr_node_replication_lag_seconds > 60
         for: 5m
