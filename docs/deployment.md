@@ -49,6 +49,11 @@ override is added when `NODE_ROLE=replica`.
 | `NTP_SERVER` | Optional. NTP server (`host` or `host:port`) the backend queries with SNTP to show the header NTP indicator. Unset: the indicator shows "not configured" (grey). | `backend/app/services/ntp_status.py` |
 | `RADIUS_CLIENT_LIFETIME` | Seconds a NAS client looked up in the `nas` table stays cached. NAS secret changes and deletes apply within this time; new NAS apply on their first packet. Default `60`. | `radius/sites/dynamic-clients`, `radius/docker-entrypoint.sh` |
 | `NODE_NAME` | Name of this FreeRADIUS node, stored in `radacct.node_name` and `radpostauth.node_name` and shown in Sessions and the access log. Use a different name on every node. 1-64 letters, digits, `.`, `-` or `_`; the container refuses to start otherwise. Default `node-1`. | `radius/sql`, `radius/docker-entrypoint.sh` |
+| `HEARTBEAT_INTERVAL` | Seconds between the node heartbeats each RADIUS node sends to the primary for the Nodes page (§6.7). Default `60`. | `radius/heartbeat.sh` |
+| `HEARTBEAT_PORT` | Loopback UDP port of the local heartbeat listener inside `radius-server`. Change it only if `18122` is taken on the host (Linux host network). Default `18122`. | `radius/sites/heartbeat` |
+| `NODE_STALE_SECONDS` | Nodes page: a node whose last heartbeat is older is red (unreachable). Default `180`. | `app/services/node_status.py` |
+| `NODE_LAG_WARN_SECONDS` | Nodes page: yellow when a replica's replication lag is higher. Default `60`. | same |
+| `NODE_BACKLOG_WARN` | Nodes page: yellow when more records wait in a node's queue. Default `100`. | same |
 | `NODE_ROLE` | HA role of this node (§6.7): `primary` runs the whole stack; `replica` runs `db` (read-only replica), `radius` and `syslog` (forwarding to the primary), without panel or backend. Any other value stops `radius-db`, `radius-server` and `scripts/start.sh` with an error. Default `primary`. | `database/node-role.sh`, `radius/node-db.sh`, `scripts/start.sh` |
 | `DB_LOCAL_HOST` | Optional. Database FreeRADIUS reads from. Default: the compose `DB_HOST` (`db`, or `127.0.0.1` with the Linux override). | `radius/node-db.sh` |
 | `DB_PRIMARY_HOST` | Database that receives FreeRADIUS writes (accounting, authentication log) through the queue (§6.3). Default on a primary: `DB_LOCAL_HOST`. **Required on a replica.** Use a stable DNS name, not an IP, so a promotion only moves the name. | `radius/node-db.sh` |
@@ -386,6 +391,17 @@ published only on that address, not on the `127.0.0.1` FreeRADIUS reads from.
 
 Joining a replica, failing over and repointing replicas are done with the
 scripts in `scripts/ha/`, following the [HA runbook](ha-runbook.md).
+
+The **Nodes** page of the panel (admin) shows every node with its last
+heartbeat, replication lag, queue backlog and Status-Server result: green,
+yellow (lag, backlog or Status-Server above the thresholds) or red (no
+heartbeat for `NODE_STALE_SECONDS`). Each RADIUS node sends the heartbeat every
+`HEARTBEAT_INTERVAL` seconds through its write queue, so a site cut off from
+the primary turns red and its queued heartbeats arrive when the link is back.
+Nodes appear after their first heartbeat; there is nothing to register. The
+replication lag is measured from a timestamp the primary writes every 10 s,
+so it has a resolution of about 10 s. Set `RADIUS_STATUS_SECRET` on every node
+to see the Status-Server result (otherwise `disabled`).
 
 Check replication and its lag on a node with:
 
