@@ -34,6 +34,7 @@ Usage: lab.sh COMMAND [ARGS]
   restore NODE
   promote NODE         promote a replica (old primary must be down) and move the aliases
   repoint NODE         point a remaining replica at the new primary
+  rejoin NODE          bring a stopped old primary back as a replica (role, recreate, reseed)
   mark LABEL           write a marker into the results (slice reports)
   report [FROM [TO]]   auth gaps, failover time, sent vs stored, replication
   help
@@ -214,6 +215,17 @@ cmd_promote() {
 
 cmd_repoint() { (cd "$LAB/$1" && ./scripts/ha/repoint.sh "$P$1-db"); }
 
+cmd_rejoin() {
+    local n=$1
+    [[ $n != "$(primary_node)" ]] || die "node $n is the current primary"
+    # `node-start` would revive the old containers with NODE_ROLE=primary:
+    # change the role first, then recreate so the replica settings apply.
+    sed -i 's/^NODE_ROLE=.*/NODE_ROLE=replica/' "$LAB/$n/.env"
+    docker rm -f "$P$n-backend" >/dev/null 2>&1 || true
+    c "$n" up -d --build --wait db syslog radius || die "node $n failed to start as a replica"
+    (cd "$LAB/$n" && ./scripts/ha/join-replica.sh --reseed "$P$n-db") || die "join-replica.sh failed"
+}
+
 cmd_mark() {
     local label=${1:?label} f
     label=${label//,/_}
@@ -257,6 +269,7 @@ case $cmd in
     restore) valid_node "${1:-}"; cmd_restore "$1" ;;
     promote) valid_node "${1:-}"; cmd_promote "$1" ;;
     repoint) valid_node "${1:-}"; cmd_repoint "$1" ;;
+    rejoin) valid_node "${1:-}"; cmd_rejoin "$1" ;;
     help | -h | --help) usage ;;
     *) usage >&2; exit 2 ;;
 esac

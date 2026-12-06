@@ -54,7 +54,7 @@ Run them in this order; the last one changes the primary.
 | 2 | Replica down, then recovery and resync | `node-stop b`, wait 120 s, `node-start b`, wait 60 s, `status` | site b fails over to `a`; replication of b back to `Status: OK`; syslog sent to the stopped node is lost (UDP) |
 | 3 | Link cut between sites for one hour, queue drain | `cut c`, wait 3600 s, `restore c`, then `status` until the backlog of `zrhal-c` is 0 | site c keeps authenticating from its replica (no gap); after restore every accounting, postauth and syslog id is stored; drain time from `restore` to backlog 0 |
 | 4 | Primary down plus promotion | `node-stop a`, wait 60 s, `promote b`, `repoint c`, wait 120 s | sites keep authenticating; time from `node-stop a` to `promote` finished (panel back); queued records reach the new primary; data the old primary had not replicated |
-| 5 | Old primary back | edit `$LAB/a/.env` (`NODE_ROLE=replica`), `node-start a`, `(cd $LAB/a && ./scripts/ha/join-replica.sh --reseed zrhal-a-db)` | `status`: a replicates from b |
+| 5 | Old primary back | `rejoin a` (sets `NODE_ROLE=replica`, recreates the containers, `join-replica.sh --reseed zrhala-db`), wait 60 s | `status`: a replicates from b; nothing written to node a |
 
 `SIM_INTERVAL` and `SIM_TIMEOUT` (default 1 and 3 s) set the simulator cadence
 and the NAS-like failover timeout; export them before `setup`.
@@ -65,4 +65,6 @@ and the NAS-like failover timeout; export them before `setup`.
   disconnects them too: a cut site's NAS can reach only its local node, as in a
   real WAN outage.
 - `report` reads the stored ids from the current primary (`$LAB/primary`).
+- Do not use `node-start` for the old primary after a promotion: it revives the
+  old containers, still `NODE_ROLE=primary` and writable.
 - `teardown` removes the containers, volumes, the network and `$LAB`.
