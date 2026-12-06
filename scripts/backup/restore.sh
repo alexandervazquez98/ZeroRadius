@@ -15,9 +15,11 @@
 #
 # It checks the backup first, then stops the services that write (backup,
 # backend, radius, syslog) and the database, replaces the database files with
-# the full backup, starts the database, replays the binlogs, moves the binlog
-# archive aside (the restored server starts a new binlog sequence), starts the
-# services again and takes a new full backup. RADIUS is down meanwhile.
+# the full backup, starts the database, replays the binlogs, moves the old
+# backups to BACKUP_DIR/before-restore-<time>/ (the restored server starts a
+# new binlog sequence; restore from them with --backup-dir) and starts the
+# services again; the backup service then takes a new full backup. RADIUS is
+# down meanwhile.
 # After restoring a primary, run ./scripts/ha/join-replica.sh --reseed on
 # every replica.
 #
@@ -97,8 +99,15 @@ while IFS= read -r name; do
     [[ -n "$name" ]] && BINLOGS+=("$name")
 done < <([[ -d "$DIR/binlogs" ]] && find "$DIR/binlogs" -maxdepth 1 -type f -name '*-bin.[0-9]*' -exec basename {} \; | sort)
 last_archived="none"
+last_epoch=0
 if (( ${#BINLOGS[@]} )); then
-    last_archived="$(fmt "$(mtime "$DIR/binlogs/${BINLOGS[${#BINLOGS[@]}-1]}")" "%Y-%m-%d %H:%M:%S") UTC"
+    last_epoch="$(mtime "$DIR/binlogs/${BINLOGS[${#BINLOGS[@]}-1]}")"
+    last_archived="$(fmt "$last_epoch" "%Y-%m-%d %H:%M:%S") UTC"
+fi
+SHORT=""
+if [[ -n "$TARGET" ]] && (( last_epoch < TARGET )); then
+    # The binlog being written when the archive stopped is not in the backup.
+    SHORT="the archive ends at $last_archived"
 fi
 
 echo "Restore plan for $DB:"
@@ -110,6 +119,7 @@ else
 fi
 echo "  Binlogs:      ${#BINLOGS[@]} archived, last written $last_archived"
 echo "  Changes after the last archived binlog are not in the backup."
+[[ -n "$SHORT" ]] && echo "  WARNING: $SHORT: changes between then and $TO UTC cannot be restored."
 if [[ -z "$YES" ]]; then
     echo "This REPLACES the database of this node and stops RADIUS while it runs." >&2
     die 1 "nothing changed: run again with --yes to restore."
@@ -173,22 +183,40 @@ if [[ -n "$START_FILE" ]]; then
         die 1 "binlog $START_FILE (where $FULL ends) is not in $DIR/binlogs: the archive has a gap; nothing was changed."
     fi
     [[ -z "$found" ]] && REPLAY=()
+    # Every binlog from the start file on must be there: a missing one in the
+    # middle would silently drop its changes.
+    prev=""
+    for name in "${REPLAY[@]+"${REPLAY[@]}"}"; do
+        num=$(( 10#${name##*.} ))
+        if [[ -n "$prev" ]] && (( num != prev + 1 )); then
+            missing="${name%.*}.$(printf '%06d' $(( prev + 1 )))"
+            die 1 "binlog $missing is not in $DIR/binlogs: the archive has a gap; nothing was changed."
+        fi
+        prev=$num
+    done
 elif [[ -n "$TARGET" ]]; then
     die 1 "$FULL has no binlog position (binary logging was off): cannot restore to a point in time; nothing was changed."
 fi
 
 # 2. Stop the writers and the database, replace the database files.
 STOPPED=()
-for ctr in "${WRITERS[@]+"${WRITERS[@]}"}"; do
-    docker stop "$ctr" >/dev/null && STOPPED+=("$ctr")
-done
 start_writers() {
     local ctr
     for ctr in "${STOPPED[@]+"${STOPPED[@]}"}"; do
         docker start "$ctr" >/dev/null || echo "WARNING: could not start $ctr." >&2
     done
 }
-docker stop "$DB" >/dev/null || die 2 "cannot stop $DB."
+for ctr in "${WRITERS[@]+"${WRITERS[@]}"}"; do
+    if ! docker stop "$ctr" >/dev/null; then
+        start_writers
+        die 1 "cannot stop $ctr, which writes to the database; nothing was changed."
+    fi
+    STOPPED+=("$ctr")
+done
+if ! docker stop "$DB" >/dev/null; then
+    start_writers
+    die 2 "cannot stop $DB; nothing was changed."
+fi
 echo "Replacing the database files of $DB..."
 helper copy-back '
 set -e
@@ -226,19 +254,23 @@ else
     echo "No archived binlogs after $FULL: restored the full backup only."
 fi
 
-# 4. The restored server writes a new binlog sequence: keep the old archive apart.
+# 4. The restored server writes a new binlog sequence, so the old full backups
+# and binlogs (one timeline) move together to their own folder; a later
+# restore cannot mix the two. That folder has the same layout:
+# restore.sh --backup-dir <it> restores from the old timeline.
 STAMP="$(fmt "${ZR_NOW:-$(date -u +%s)}" "%Y%m%dT%H%M%SZ")"
-if [[ -d "$DIR/binlogs" ]]; then
-    helper archive "mv /backups/binlogs /backups/binlogs-before-restore-$STAMP" \
-        || echo "WARNING: could not move $DIR/binlogs aside; move it before the next binlog archive run." >&2
-fi
+OLD="before-restore-$STAMP"
+helper archive "set -e
+mkdir -p /backups/$OLD
+mv /backups/full /backups/$OLD/full
+if [ -d /backups/binlogs ]; then mv /backups/binlogs /backups/$OLD/binlogs; fi" \
+    || echo "WARNING: could not move $DIR/full and $DIR/binlogs to $DIR/$OLD; move them before the next backup run." >&2
 
 start_writers
-echo "Restored $DB from $FULL${TO:+ up to $TO UTC}."
+echo "Restored $DB from $FULL${TO:+ up to $TO UTC}${SHORT:+ ($SHORT)}."
+echo "The backups taken before the restore are in $DIR/$OLD (restore from them with --backup-dir $DIR/$OLD)."
 if [[ -n "$BACKUP_CONTAINER" ]]; then
-    echo "Taking a new full backup..."
-    docker exec "$BACKUP_CONTAINER" bash /usr/local/bin/zr-backup.sh full \
-        || echo "WARNING: the new full backup failed; run: docker exec $BACKUP_CONTAINER bash /usr/local/bin/zr-backup.sh full" >&2
+    echo "The backup service now takes a new full backup: docker logs $BACKUP_CONTAINER"
 else
     echo "No backup service found: take a new full backup now (docs/backup-runbook.md)." >&2
 fi

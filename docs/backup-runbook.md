@@ -77,7 +77,8 @@ and syslog ingest while it runs (minutes for a small database).
 
    The newest full backup *finished* before that time is used. The archive
    must reach past the time you give (`last written`); changes after the last
-   archived binlog are not in the backup.
+   archived binlog are not in the backup, and the plan warns when the archive
+   ends before your time.
 3. **Restore**:
 
    ```bash
@@ -86,9 +87,9 @@ and syslog ingest while it runs (minutes for a small database).
 
    It checks the backup and the binlog archive first and stops before changing
    anything if they do not fit (for example a missing binlog). Then it stops
-   the services that write, replaces the database files, starts the database,
-   replays the binlogs up to that time, starts the services again and takes a
-   new full backup.
+   the services that write (if one does not stop, it starts the others again
+   and stops), replaces the database files, starts the database, replays the
+   binlogs up to that time and starts the services again.
 4. **On an HA primary, reseed every replica**: they hold changes the restored
    primary no longer has.
 
@@ -99,10 +100,17 @@ and syslog ingest while it runs (minutes for a small database).
 Without `--to`, the restore uses the newest full backup and every archived
 binlog: the latest state the backup has.
 
-The restored server starts a new binlog sequence, so the old archive is moved
-to `BACKUP_DIR/binlogs-before-restore-<time>/`. The full backups taken before
-the restore can still be restored from, together with that folder; delete it
-once you no longer need them.
+The restored server starts a new binlog sequence, so the backups taken before
+the restore (full backups and binlogs, one timeline) are moved together to
+`BACKUP_DIR/before-restore-<time>/`, and the backup service takes a new full
+backup right away. That folder has the same layout, so you can still restore
+from the old timeline, e.g. to undo the restore:
+
+```bash
+./scripts/backup/restore.sh --backup-dir /mnt/zr-backups/before-restore-20261205T143502Z --to "2026-12-05 14:33" --yes
+```
+
+Retention does not touch that folder: delete it once you no longer need it.
 
 ### Restore on a new server
 

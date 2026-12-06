@@ -142,8 +142,7 @@ def test_restore_to_a_minute_replays_binlogs_up_to_that_time(tmp_path: Path):
     assert replay_call["stdin"] == "REPLAYED-SQL\n"
     archive = _index(cmds, "ZR_STEP=archive")
     assert archive > replay
-    new_full = _index(cmds, "zr-backup.sh full")
-    assert new_full > _index(cmds, "start radius-backup")
+    assert _index(cmds, "start radius-backup") > archive
     assert cmds[-1].startswith("volume rm")  # scratch volume removed
     assert "join-replica.sh --reseed" in run.stdout
 
@@ -183,3 +182,63 @@ def test_help_describes_the_options(tmp_path: Path, args):
 
     assert run.returncode == 0
     assert "--to" in run.stdout and "--yes" in run.stdout
+
+
+# --- verifier probes (B1, B2, A2-A4) -----------------------------------------
+
+
+def test_a_gap_in_the_middle_of_the_archive_stops_before_touching_the_database(tmp_path: Path):
+    backups = _backups(tmp_path)
+    (backups / "binlogs" / "mysql-bin.000003").unlink()  # 000002 and 000004 remain
+
+    run = restore(tmp_path, "--to", "2026-12-05 14:30", "--yes")
+
+    assert run.returncode == 1
+    assert "mysql-bin.000003" in run.stderr
+    assert not any(c.startswith("stop") for c in _cmds(run))
+
+
+def test_restore_moves_the_old_timeline_aside_and_the_service_takes_a_new_full(tmp_path: Path):
+    run = restore(tmp_path, "--yes")
+
+    assert run.returncode == 0, run.stderr
+    archive = next(c for c in _cmds(run) if "ZR_STEP=archive" in c)
+    # Fulls and binlogs of the old timeline move together, restorable with --backup-dir.
+    assert "/backups/before-restore-20261205T141320Z" in archive
+    assert "/backups/full" in archive and "/backups/binlogs" in archive
+    assert "--backup-dir" in run.stdout and "before-restore-20261205T141320Z" in run.stdout
+    assert not any("zr-backup.sh full" in c for c in _cmds(run))
+    assert "new full backup" in run.stdout
+
+
+def test_the_plan_warns_when_the_archive_ends_before_the_target(tmp_path: Path):
+    backups = _backups(tmp_path)
+    for f in (backups / "binlogs").iterdir():
+        os.utime(f, (DEC5_0231 + 3600, DEC5_0231 + 3600))  # last written 03:31
+
+    run = restore(tmp_path, "--to", "2026-12-05 14:30")
+
+    assert "archive ends at 2026-12-05 03:31:00 UTC" in run.stdout
+
+
+def test_writers_are_restarted_when_the_database_cannot_be_stopped(tmp_path: Path):
+    rule_list = [[r"^stop radius-db", "", 1]] + rules()
+
+    run = restore(tmp_path, "--yes", rule_list=rule_list)
+
+    assert run.returncode == 2
+    cmds = _cmds(run)
+    assert _index(cmds, "start radius-backend") > _index(cmds, "stop radius-db")
+    assert not any("ZR_STEP=copy-back" in c for c in cmds)
+
+
+def test_a_writer_that_does_not_stop_aborts_the_restore(tmp_path: Path):
+    rule_list = [[r"^stop radius-server", "", 1]] + rules()
+
+    run = restore(tmp_path, "--yes", rule_list=rule_list)
+
+    assert run.returncode == 1
+    assert "radius-server" in run.stderr
+    cmds = _cmds(run)
+    assert not any(c.startswith("stop radius-db") for c in cmds)
+    assert any(c.startswith("start radius-backup") for c in cmds)
