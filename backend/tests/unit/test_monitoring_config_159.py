@@ -4,6 +4,7 @@ promtool/amtool/Grafana are not run here; these tests pin the config contract
 (S3 metric names, alert thresholds, secrets handling, pinned images).
 """
 import json
+import os
 import re
 from pathlib import Path
 
@@ -164,3 +165,68 @@ def test_compose_pinned_and_ui_bound_local_by_default():
         port = c["services"][name]["ports"][0]
         assert "127.0.0.1" in port
     assert c["volumes"]
+
+
+# --- verifier probes (#159 review) -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "username",
+    ["DOMAIN\\user", 'a" , x: "b', "user|with&specials"],
+)
+def test_alertmanager_render_keeps_smtp_values_intact(tmp_path, username):
+    import subprocess
+
+    out = tmp_path / "alertmanager.yml"
+    env = {
+        "PATH": os.environ["PATH"],
+        "SMTP_SMARTHOST": "smtp.example.net:587",
+        "SMTP_FROM": "alerts@example.net",
+        "SMTP_TO": "ops@example.net",
+        "SMTP_AUTH_USERNAME": username,
+        "SMTP_AUTH_PASSWORD": "s3cret",
+        "SMTP_REQUIRE_TLS": "true",
+        "ZR_AM_TEMPLATE": str(MON / "alertmanager" / "alertmanager.tmpl.yml"),
+        "ZR_AM_OUTPUT": str(out),
+        "ZR_AM_PASSWORD_FILE": str(tmp_path / "smtp_auth_password"),
+        "ZR_AM_RENDER_ONLY": "1",
+    }
+    result = subprocess.run(
+        ["sh", str(MON / "alertmanager" / "entrypoint.sh")],
+        env=env, capture_output=True, text=True, timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    config = yaml.safe_load(out.read_text())
+    assert config["global"]["smtp_auth_username"] == username
+    assert "x" not in config["global"]
+    assert "s3cret" not in out.read_text()
+
+
+def test_alertmanager_render_refuses_multiline_values(tmp_path):
+    import subprocess
+
+    env = {
+        "PATH": os.environ["PATH"],
+        "SMTP_SMARTHOST": "smtp.example.net:587",
+        "SMTP_FROM": "alerts@example.net",
+        "SMTP_TO": "ops@example.net\nbcc: evil@example.net",
+        "ZR_AM_TEMPLATE": str(MON / "alertmanager" / "alertmanager.tmpl.yml"),
+        "ZR_AM_OUTPUT": str(tmp_path / "out.yml"),
+        "ZR_AM_PASSWORD_FILE": str(tmp_path / "pw"),
+        "ZR_AM_RENDER_ONLY": "1",
+    }
+    result = subprocess.run(
+        ["sh", str(MON / "alertmanager" / "entrypoint.sh")],
+        env=env, capture_output=True, text=True, timeout=30,
+    )
+
+    assert result.returncode == 1
+    assert "SMTP_TO" in result.stderr
+
+
+def test_grafana_admin_password_is_required():
+    compose = (MON / "docker-compose.yml").read_text()
+
+    assert "${GRAFANA_ADMIN_PASSWORD:?" in compose
+    assert "change-me" not in compose

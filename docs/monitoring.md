@@ -55,7 +55,7 @@ them with an SSH tunnel or change the bind address.
 | `ALERTMANAGER_BIND_ADDRESS` / `ALERTMANAGER_PORT` | `127.0.0.1` / `9093` | Where the Alertmanager UI is published |
 | `GRAFANA_BIND_ADDRESS` / `GRAFANA_PORT` | `127.0.0.1` / `3000` | Where Grafana is published (use `0.0.0.0` or a LAN address for remote access) |
 | `GRAFANA_ROOT_URL` | `http://localhost:3000` | Public URL of Grafana (links in the UI) |
-| `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` | `admin` / `change-me` | Grafana admin login; change the password |
+| `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` | `admin` / none | Grafana admin login; the stack refuses to start until the password is set |
 | `PROMETHEUS_RETENTION` | `30d` | How long metrics are kept |
 | `PANEL_TLS_INSECURE_SKIP_VERIFY` | `true` | `true` skips verification of the panel certificate (self-signed); set `false` when it is trusted |
 | `SMTP_SMARTHOST` | | SMTP server as `host:port` |
