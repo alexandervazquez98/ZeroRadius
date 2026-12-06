@@ -1,0 +1,165 @@
+# High availability guide: from one server to a multi-site system
+
+This guide takes you from a single ZeroRadius server to a system where every
+site keeps authenticating when the central server or the link to it fails, and
+where the database can be recovered after a failure or a human error. Follow
+it once, top to bottom, when you build the system; afterwards use the
+runbooks it links to for each operation.
+
+| You get | How |
+|---|---|
+| Sites keep authenticating when the primary or the WAN is down | a **replica node** per site, reading a local copy of the database |
+| No accounting, access log or syslog lost during an outage | each site queues writes on disk and sends them when the primary is back |
+| A replica can take over from a lost primary in minutes | `scripts/ha/promote.sh` + `repoint.sh` ([ha-runbook.md](ha-runbook.md)) |
+| Recovery from a wrong `DELETE` or a lost server, to the minute | nightly backups + binlog archive ([backup-runbook.md](backup-runbook.md)) |
+| Failures are visible | **NTP** and **Backup** indicators in the panel, `replication-status.sh` for monitoring |
+
+## 1. How the system works
+
+```
+                     ┌──────────────── primary (site A) ────────────────┐
+  admins ──HTTPS──▶  │ panel + backend   MariaDB (writable)   RADIUS     │ ──▶ BACKUP_DIR
+                     │ syslog (stores, hash chain)            backups    │     (NAS/file server)
+                     └───────▲───────────────▲──────────────────▲───────┘
+                 replication │   queued writes│     syslog (HTTPS)│
+                     ┌───────┴───────────────┴──────────────────┴───────┐
+  site NAS ──RADIUS▶ │ MariaDB (read-only replica)   RADIUS   syslog fwd │  replica (site B, C…)
+                     └──────────────────────────────────────────────────┘
+```
+
+| | Primary | Replica |
+|---|---|---|
+| Runs | everything | `db`, `radius`, `syslog` |
+| Configuration changes (users, NAS, policies) | made here, in the panel | none: they arrive by replication |
+| Authentication | from its database | from its local replica, also when the primary is down |
+| Accounting, access log | written locally | queued, written to the primary (waits while it is unreachable) |
+| Syslog | stored and hashed | forwarded to the primary (disk queue while unreachable) |
+| Backups | yes | no (a promoted replica starts them) |
+
+Each node's `.env` describes only that node. There is no central list of
+sites: a replica finds the primary through a **stable DNS name**, so a failover
+moves one DNS record instead of reconfiguring every site.
+
+## 2. Plan before installing
+
+Decide these once and write them down:
+
+| Item | Example | Notes |
+|---|---|---|
+| Node names (`NODE_NAME`) | `site-a`, `site-b`, `site-c` | unique per node; shown in Sessions and the access log |
+| Stable name of the primary's database (`DB_PRIMARY_HOST`) | `db-primary.example.net` | DNS record you control, short TTL (60 s). Not `/etc/hosts`: the containers do not read it |
+| Stable name of the panel | `zeroradius.example.net` | used by admins and by replica syslog (`SYSLOG_FORWARD_URL`) |
+| Backup directory | `/mnt/zr-backups` on the primary | mounted from another machine (NFS/SMB) |
+| Shared secrets | `MYSQL_*`, `MYSQL_ROOT_PASSWORD`, `DB_REPLICATION_PASSWORD`, `SYSLOG_API_KEY` | **same value on every node** |
+| Firewall | TCP 3306 on the primary from replica nodes only | replication and the replicas' queued writes use it |
+
+Every node needs the same ZeroRadius version and a synchronized clock (set
+`NTP_SERVER` to see it in the panel).
+
+## 3. Build it
+
+### Step 1: install the primary
+
+Install ZeroRadius as a normal server ([deployment.md](deployment.md) §3),
+then add to its `.env`:
+
+```bash
+NODE_ROLE=primary
+NODE_NAME=site-a
+DB_BIND_ADDRESS=10.0.0.5        # address the replicas connect to
+DB_LOCAL_HOST=10.0.0.5          # same value: FreeRADIUS on this node reads it
+DB_REPLICATION_PASSWORD=<long random value, same on every node>
+```
+
+Start it with `./scripts/start.sh up -d` and point both DNS names
+(`db-primary…`, `zeroradius…`) at it.
+
+### Step 2: turn on backups
+
+Mount the backup directory and set it in the primary's `.env`
+([backup-runbook.md](backup-runbook.md) "Set it up"):
+
+```bash
+BACKUP_DIR=/mnt/zr-backups
+```
+
+`./scripts/start.sh up -d backup` takes the first full backup right away. Check
+that the **Backup** indicator in the panel header is green.
+
+### Step 3: add each replica site
+
+On each site server, install ZeroRadius and write its `.env` with the same
+secrets as the primary, plus:
+
+```bash
+NODE_ROLE=replica
+NODE_NAME=site-b
+DB_PRIMARY_HOST=db-primary.example.net
+DB_REPLICATION_PASSWORD=<same as the primary>
+SYSLOG_FORWARD_URL=https://zeroradius.example.net/api/syslog/ingest
+# Only if the panel uses a self-signed certificate (copied to ./certs/primary.crt):
+# SYSLOG_FORWARD_TLS_VERIFY=/etc/zr-certs/primary.crt
+```
+
+Then start it and copy the database from the primary:
+
+```bash
+./scripts/start.sh up -d               # db, radius and syslog only
+./scripts/ha/join-replica.sh           # Replica joined: replicating from db-primary.example.net …
+./scripts/ha/replication-status.sh     # Status: OK, Lag 0 s
+```
+
+### Step 4: point each site's NAS at its local node
+
+- Register every NAS **in the primary's panel**, as usual; the replicas receive
+  it by replication within seconds. FreeRADIUS needs no restart: a new NAS
+  works from its first packet, and secret changes apply within
+  `RADIUS_CLIENT_LIFETIME` (60 s).
+- On each NAS, use its **site's node** as the first RADIUS server and,
+  optionally, another node as the next one. The NAS keeps authenticating
+  through the local node when the WAN is down.
+- Send each NAS's syslog to its site's node (UDP 514). The site forwards it to
+  the primary.
+
+### Step 5: check the whole system
+
+- [ ] Panel: **NTP** and **Backup** indicators green.
+- [ ] Every replica: `./scripts/ha/replication-status.sh` exits `0` (`Status: OK`).
+- [ ] A user created in the panel can log in on a NAS at each site.
+- [ ] Sessions and the access log show logins from each site, with its `NODE_NAME`.
+- [ ] Syslog from a NAS at each site appears in the panel's syslog view.
+- [ ] `BACKUP_DIR/full/` holds a backup and `BACKUP_DIR/binlogs/` fills over time.
+
+## 4. Run it day to day
+
+| Watch | How | Healthy |
+|---|---|---|
+| Replication on each replica | `./scripts/ha/replication-status.sh` from monitoring | exit `0`; `1` = not replicating, `2` = MariaDB unreachable |
+| Each RADIUS node | Status-Server, `RADIUS_STATUS_SECRET` ([deployment.md](deployment.md) §6.1) | Access-Accept with counters |
+| Backups | **Backup** indicator (tooltip says why when red) | green |
+| Clock | **NTP** indicator | green |
+| Queued writes on a replica | queue directory ([deployment.md](deployment.md) §6.3) | empty |
+
+Make every configuration change on the primary. Test a restore now and then
+(on a spare server, see "Restore on a new server" in the backup runbook): a
+backup you never restored is not proven.
+
+## 5. When something fails
+
+| What happened | What the system does | What you do |
+|---|---|---|
+| WAN to a site is down | the site authenticates from its replica; accounting, access log and syslog wait in its queues | nothing; they drain when the link is back. Check `replication-status.sh` catches up |
+| A replica node is down | that site's NAS use their next RADIUS server, if configured | fix and start it; it catches up by itself (`join-replica.sh --reseed` only if it diverged) |
+| The primary is down for long, or lost | sites keep authenticating; the panel is unavailable; writes wait in the queues | fail over: stop the old primary, `promote.sh` on the most up-to-date replica, move the DNS names, `repoint.sh` on the others ([ha-runbook.md](ha-runbook.md) "Fail over to a replica"). Then turn on backups on the new primary (Step 2) |
+| Wrong change or deleted data | it replicates to every site within seconds | `restore.sh --to "<minute before>"` on the primary, then `join-replica.sh --reseed` on each replica ([backup-runbook.md](backup-runbook.md)) |
+| The primary and its disk are lost, no replica | — | install a new server, restore from `BACKUP_DIR` ("Restore on a new server"), then re-join the replicas |
+| The old primary comes back after a failover | it must not return as primary on its own | rejoin it as a replica ([ha-runbook.md](ha-runbook.md) "Bring the old primary back") |
+
+## Reference
+
+| Topic | Document |
+|---|---|
+| Every setting, compose files, security notes | [deployment.md](deployment.md) (§2, §6.7, §7) |
+| Join, promote, repoint, bring a node back | [ha-runbook.md](ha-runbook.md) |
+| Backups, point-in-time restore, error messages | [backup-runbook.md](backup-runbook.md) |
+| Monitoring endpoints | [api-reference.md](api-reference.md) |

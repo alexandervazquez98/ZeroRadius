@@ -338,6 +338,9 @@ docker compose up -d backend              # rolling restart
 
 ### 6.7 HA: primary and replica nodes
 
+> Building a multi-site system for the first time? Follow the
+> [HA guide](ha-guide.md) end to end; this section is the reference.
+
 A site can run a **replica node**: MariaDB as an asynchronous, read-only GTID
 replica of the primary, and FreeRADIUS reading from it. NAS at that site keep
 authenticating when the primary or the link to it is down. Each node's `.env`

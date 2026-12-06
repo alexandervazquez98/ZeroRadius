@@ -3,7 +3,8 @@
 A replica is not a backup: a wrong `DELETE` or a corrupted table reaches every
 replica within seconds. The `backup` service keeps independent copies of the
 primary's database, and `scripts/backup/restore.sh` brings the database back
-to any minute those copies cover.
+to any minute those copies cover. How backups fit with replicas and failover:
+[HA guide](ha-guide.md).
 
 | What | Where | When |
 |---|---|---|
