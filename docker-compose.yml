@@ -204,6 +204,71 @@ services:
       db:
         condition: service_healthy
 
+  # --- Metrics exporters (#159), optional: COMPOSE_PROFILES=metrics -----------
+  # Run on every node (primary and replica). Prometheus runs on a separate
+  # monitoring host (docs/monitoring.md) and scrapes these ports. They publish
+  # on METRICS_BIND_ADDRESS (default loopback): set it to the address the
+  # monitoring host reaches and firewall it to that host.
+  # Run scripts/monitoring/create-exporter-user.sh once on the primary first.
+  mysqld-exporter:
+    profiles: ["metrics"]
+    restart: unless-stopped
+    logging: *default-logging
+    image: prom/mysqld-exporter:v0.21.0
+    container_name: radius-mysqld-exporter
+    command:
+      - "--mysqld.address=db:3306"
+      - "--mysqld.username=${METRICS_DB_USER:-zr_metrics}"
+      - "--web.listen-address=:9104"
+    environment:
+      TZ: UTC
+      # Read by the exporter itself, so it never shows on a command line.
+      MYSQLD_EXPORTER_PASSWORD: "${METRICS_DB_PASSWORD:-}"
+    ports:
+      - "${METRICS_BIND_ADDRESS:-127.0.0.1}:9104:9104"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # FreeRADIUS Status-Server exporter (requests, accepts/rejects, queues,
+  # latency). There is no official image: it is built here from the pinned
+  # upstream release binary (checksum verified; linux/amd64 only).
+  # Needs RADIUS_STATUS_SECRET. Bridge networking (this file) reaches the
+  # `radius` service by name, so the exporter's source address is its
+  # container address: set RADIUS_STATUS_CLIENT_NETWORK to the compose
+  # network's subnet (docker network inspect <project>_default) instead of the
+  # 127.0.0.1/32 default. On Linux the override runs it on the host network.
+  radius-exporter:
+    profiles: ["metrics"]
+    restart: unless-stopped
+    logging: *default-logging
+    build:
+      context: ./scripts/monitoring
+      dockerfile_inline: |
+        FROM alpine:3.20
+        ARG EXPORTER_VERSION=0.2.0
+        ARG EXPORTER_SHA256=47fb41c85ee3fe932d6923c9b2df7baf48540ea8188824075ec54c17860ca576
+        RUN wget -q -O /tmp/e.tgz "https://github.com/bvantagelimited/freeradius_exporter/releases/download/$${EXPORTER_VERSION}/freeradius_exporter-$${EXPORTER_VERSION}-amd64.tar.gz" \
+         && echo "$${EXPORTER_SHA256}  /tmp/e.tgz" | sha256sum -c - \
+         && tar -xzf /tmp/e.tgz -C /tmp \
+         && install -m 0755 "/tmp/freeradius_exporter-$${EXPORTER_VERSION}-amd64/freeradius_exporter" /usr/local/bin/freeradius_exporter \
+         && rm -rf /tmp/e.tgz /tmp/freeradius_exporter-*
+        USER nobody
+        ENTRYPOINT ["/usr/local/bin/freeradius_exporter"]
+    image: zeroradius/radius-exporter:0.2.0
+    container_name: radius-radius-exporter
+    command:
+      - "--radius.address=radius:${RADIUS_STATUS_PORT:-18121}"
+      - "--web.listen-address=:9812"
+    environment:
+      TZ: UTC
+      # Read by the exporter itself, so it never shows on a command line.
+      RADIUS_SECRET: "${RADIUS_STATUS_SECRET:-}"
+    ports:
+      - "${METRICS_BIND_ADDRESS:-127.0.0.1}:9812:9812"
+    depends_on:
+      - radius
+
 volumes:
   db_data:
   # Shared between radius (read-write, entrypoint generates) and backend

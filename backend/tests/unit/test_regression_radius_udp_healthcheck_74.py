@@ -23,6 +23,22 @@ import pytest
 import yaml
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """safe_load plus Compose's merge tags (!reset, !override): keeps the value."""
+
+
+def _tagged(loader, node):
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    return loader.construct_scalar(node)
+
+
+for _tag in ("!reset", "!override"):
+    _ComposeLoader.add_constructor(_tag, _tagged)
+
+
 REPO_ROOT = Path(__file__).resolve().parents[3]  # backend/tests/unit -> repo root
 
 
@@ -107,7 +123,7 @@ def test_radius_ports_are_udp(compose_filename, service_name):
     """
     compose_path = REPO_ROOT / compose_filename
     with compose_path.open() as fh:
-        data = yaml.safe_load(fh)
+        data = yaml.load(fh, Loader=_ComposeLoader)
     services = data.get("services", {})
     if service_name not in services:
         pytest.skip(f"{service_name} service not defined in {compose_filename}")

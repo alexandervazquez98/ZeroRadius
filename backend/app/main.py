@@ -20,6 +20,7 @@ from app.routers import (
     device_registry,
     circuits,
     nodes,
+    metrics,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -452,6 +453,7 @@ app.include_router(access_policies.router)
 app.include_router(device_registry.router)
 app.include_router(circuits.router)
 app.include_router(nodes.router)
+app.include_router(metrics.router)
 
 
 # ---------------------------------------------------------------------------
