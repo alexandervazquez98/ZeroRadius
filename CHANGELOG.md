@@ -95,6 +95,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only after the backend accepted it (a batch can be sent twice after a
   crash). `SYSLOG_MAX_BUFFER` keeps bounding it.
 
+### Fixed
+
+- **A demoted primary no longer comes back writable** (#179). After a
+  promotion the old primary's containers still say `NODE_ROLE=primary` and
+  restart on their own when its host returns. With the new optional
+  `HA_PRIMARY_NAME` (the stable DNS name of the primary, same on every node),
+  `radius-db` asks that name on every start of a primary which server
+  answers; if another server answers and accepts writes, the node starts
+  read-only and logs why. Its FreeRADIUS keeps accounting in the queue, which
+  reaches the new primary after the rejoin. If the name does not answer, the
+  node starts writable as before. The Nodes page shows two primaries that
+  report at the same time in red, and the new `MultiplePrimaries` alert
+  fires for each of them.
+
 ---
 
 ## [v1.8.1] - 2026-12-03

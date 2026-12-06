@@ -91,6 +91,7 @@ no authentication.
 | Alert | Fires when | What to do |
 |---|---|---|
 | `NodeDown` (critical) | A node's heartbeat is older than 180 s, or the primary panel cannot be scraped, for 2 min | Check the node and its stack; if the primary is lost see [docs/ha-runbook.md](ha-runbook.md) (promote a replica) |
+| `MultiplePrimaries` (critical) | More than one node with a fresh heartbeat reports the primary role, for 1 min | A demoted primary is back and writable: stop it and rejoin it as a replica, see [docs/ha-runbook.md](ha-runbook.md) "Bring the old primary back" |
 | `ReplicationLagHigh` (warning) | Replica lag over 60 s for 5 min | Check network and load on the replica; see [docs/ha-runbook.md](ha-runbook.md) |
 | `QueueGrowing` (warning) | Detail queue backlog over 100 for 10 min | The replica cannot forward details to the primary; check connectivity and the primary; see [docs/ha-runbook.md](ha-runbook.md) |
 | `BackupFailed` (critical) | Last backup run failed, no full backup in 26 h, or none recorded | See [docs/backup-runbook.md](backup-runbook.md) |

@@ -26,6 +26,7 @@ reports the current state and changes nothing.
 | `NODE_ROLE` | `primary` | `replica` |
 | `NODE_NAME` | unique per node | unique per node |
 | `DB_PRIMARY_HOST` | — | stable name of the primary (DNS) |
+| `HA_PRIMARY_NAME` | stable name of the primary (DNS) | same value |
 | `SYSLOG_FORWARD_URL` | — | primary's syslog ingest, by its stable panel name |
 | `DB_REPLICATION_PASSWORD` | same on every node | same on every node |
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_*` | same on every node | same on every node |
@@ -37,6 +38,10 @@ reports the current state and changes nothing.
   failover then moves that one record instead of editing every replica. Use
   DNS, not `/etc/hosts` on the host: the database container does not read the
   host's `/etc/hosts`.
+- **`HA_PRIMARY_NAME` on every node.** The same stable name. A node that starts
+  with `NODE_ROLE=primary` asks it which server answers; if another server
+  answers and accepts writes, the node was demoted while it was down and its
+  database starts read-only (see "Bring the old primary back").
 - **`DB_LOCAL_HOST` on the primary.** With the Linux override, FreeRADIUS reads
   the local database on `127.0.0.1`, but once `DB_BIND_ADDRESS` is set MariaDB
   is published only on that address. Set `DB_LOCAL_HOST` to the same address,
@@ -111,8 +116,17 @@ stop the old primary first, then promote.
 
 ## Bring the old primary back
 
-The old primary may hold changes that never reached the others. It never
-returns as primary on its own:
+The old primary may hold changes that never reached the others. Its
+containers still say `NODE_ROLE=primary`, and they restart on their own when
+its host comes back. With `HA_PRIMARY_NAME` set and the stable name already
+moved, its database starts read-only and logs `another primary … answers at
+<name> and accepts writes`: it takes no writes, and its FreeRADIUS keeps
+accounting in its queue, which reaches the new primary after the rejoin. If
+the stable name cannot be reached when it starts (link still down), it starts
+writable: the Nodes page shows both primaries in red and the
+`MultiplePrimaries` alert fires; stop it at once.
+
+To rejoin it:
 
 1. Before starting it, edit its `.env`: `NODE_ROLE=replica` and
    `DB_PRIMARY_HOST` = the stable name (which now points to the new primary).
@@ -128,6 +142,7 @@ returns as primary on its own:
 | `cannot connect to the primary … as root` | network, firewall, `DB_BIND_ADDRESS` or root password | check them on the primary |
 | `replication is already configured` | `join-replica.sh` on a configured replica | `repoint.sh` to change primary, or `--reseed` to copy again |
 | `still answers and accepts writes` | old primary is up | stop it; `--force` only if it cannot come back |
+| `radius-db` log: `another primary … answers at …` | this node was demoted while it was down; its database started read-only | rejoin it as a replica ("Bring the old primary back") |
 | `were not applied` | the replica stopped on an SQL error | fix the error, or `promote.sh --force` to promote without those changes |
 | `is read-only: it is not a primary` | the target is a replica | promote it first |
 | `has changes the new primary does not have` | replica diverged | `join-replica.sh --reseed` |

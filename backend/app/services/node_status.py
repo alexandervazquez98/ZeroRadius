@@ -9,6 +9,8 @@ default with a warning):
 - red: the last heartbeat was sent more than NODE_STALE_SECONDS ago (180).
   Staleness compares the heartbeat's own `sent_at` with now, so a heartbeat
   replayed late after an outage does not look fresh;
+- red: more than one fresh node reports the primary role (#179), so writes
+  may be split between them;
 - yellow: replication lag above NODE_LAG_WARN_SECONDS (60), queue backlog
   above NODE_BACKLOG_WARN (100), or Status-Server `failed`;
 - green otherwise.
@@ -89,9 +91,21 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
     """Rows -> status dicts, primary first, then by node name."""
     now = _utc(now) if now else datetime.now(timezone.utc)
     limits = get_thresholds()
+    rows = list(rows)
+    evaluated = [(row, *_evaluate(row, now, limits)) for row in rows]
+    # Primaries still reporting: a stale old primary is already red.
+    live_primaries = [
+        row.node_name
+        for row, status, _ in evaluated
+        if row.node_role == "primary"
+        and (now - _utc(row.sent_at)).total_seconds() <= limits["stale_seconds"]
+    ]
     nodes = []
-    for row in rows:
-        status, reasons = _evaluate(row, now, limits)
+    for row, status, reasons in evaluated:
+        if len(live_primaries) > 1 and row.node_name in live_primaries:
+            others = ", ".join(n for n in live_primaries if n != row.node_name)
+            status = "red"
+            reasons = [f"another primary is also reporting: {others}"] + reasons
         nodes.append(
             {
                 "node_name": row.node_name,

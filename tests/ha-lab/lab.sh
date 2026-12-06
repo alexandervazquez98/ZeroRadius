@@ -220,7 +220,10 @@ cmd_rejoin() {
     [[ $n != "$(primary_node)" ]] || die "node $n is the current primary"
     # `node-start` would revive the old containers with NODE_ROLE=primary:
     # change the role first, then recreate so the replica settings apply.
-    sed -i 's/^NODE_ROLE=.*/NODE_ROLE=replica/' "$LAB/$n/.env"
+    # promote.sh commented out DB_PRIMARY_HOST; a replica needs the stable name.
+    sed -i -e 's/^NODE_ROLE=.*/NODE_ROLE=replica/' \
+        -e 's/^# *DB_PRIMARY_HOST=\([^ ]*\).*/DB_PRIMARY_HOST=\1/' "$LAB/$n/.env"
+    grep -q '^DB_PRIMARY_HOST=' "$LAB/$n/.env" || echo 'DB_PRIMARY_HOST=db-primary' >>"$LAB/$n/.env"
     docker rm -f "$P$n-backend" >/dev/null 2>&1 || true
     c "$n" up -d --build --wait db syslog radius || die "node $n failed to start as a replica"
     (cd "$LAB/$n" && ./scripts/ha/join-replica.sh --reseed "$P$n-db") || die "join-replica.sh failed"
