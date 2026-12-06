@@ -60,6 +60,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `HEARTBEAT_PORT`, `NODE_STALE_SECONDS`, `NODE_LAG_WARN_SECONDS`,
   `NODE_BACKLOG_WARN`. New tables `node_heartbeats` and `ha_beacon`
   (migration `h0123d9`).
+- **Monitoring with Prometheus, Grafana and Alertmanager** (HA epic, #159).
+  A new `monitoring/` stack runs on a separate host: Prometheus scrapes every
+  node, Alertmanager emails alerts through SMTP (node down, replication lag,
+  queue growing, backup failure, database down) and Grafana ships overview,
+  RADIUS and database dashboards. Nodes run MariaDB and FreeRADIUS
+  (Status-Server) exporters with the optional `metrics` profile, and the
+  primary serves `GET /metrics` with `METRICS_TOKEN`. New settings:
+  `METRICS_BIND_ADDRESS`, `METRICS_DB_USER`, `METRICS_DB_PASSWORD`,
+  `METRICS_TOKEN`; `scripts/monitoring/create-exporter-user.sh` creates the
+  read-only monitoring account. See `docs/monitoring.md`.
 - **HA guide** (`docs/ha-guide.md`): builds a multi-site system end to end
   (primary, backups, replica sites, NAS, checks) and says what to do for
   each kind of failure, linking the HA and backup runbooks.
