@@ -1,0 +1,7 @@
+# Copy to radius.yml. One entry per node: address the monitoring host reaches (METRICS_BIND_ADDRESS), port 9812.
+- targets: ["10.0.0.11:9812"]
+  labels:
+    node: node-a
+- targets: ["10.0.0.12:9812"]
+  labels:
+    node: node-b

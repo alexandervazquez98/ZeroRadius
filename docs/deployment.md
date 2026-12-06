@@ -54,6 +54,9 @@ override is added when `NODE_ROLE=replica`.
 | `NODE_STALE_SECONDS` | Nodes page: a node whose last heartbeat is older is red (unreachable). Default `180`. | `app/services/node_status.py` |
 | `NODE_LAG_WARN_SECONDS` | Nodes page: yellow when a replica's replication lag is higher. Default `60`. | same |
 | `NODE_BACKLOG_WARN` | Nodes page: yellow when more records wait in a node's queue. Default `100`. | same |
+| `METRICS_BIND_ADDRESS` | Address the `metrics` profile exporters publish on (9104 MariaDB, 9812 RADIUS); set the address the monitoring host reaches and firewall it ([monitoring.md](monitoring.md)). Default `127.0.0.1`. | `docker-compose.yml` → `mysqld-exporter`, `radius-exporter` |
+| `METRICS_DB_USER` / `METRICS_DB_PASSWORD` | Read-only monitoring database account used by `mysqld-exporter`, created on the primary with `scripts/monitoring/create-exporter-user.sh`. Default user `zr_metrics`. | same, `scripts/monitoring/` |
+| `METRICS_TOKEN` | Primary only: bearer token Prometheus sends to `/api/metrics`. Unset: the endpoint is disabled (404). | `app/routers/metrics.py` |
 | `NODE_ROLE` | HA role of this node (§6.7): `primary` runs the whole stack; `replica` runs `db` (read-only replica), `radius` and `syslog` (forwarding to the primary), without panel or backend. Any other value stops `radius-db`, `radius-server` and `scripts/start.sh` with an error. Default `primary`. | `database/node-role.sh`, `radius/node-db.sh`, `scripts/start.sh` |
 | `DB_LOCAL_HOST` | Optional. Database FreeRADIUS reads from. Default: the compose `DB_HOST` (`db`, or `127.0.0.1` with the Linux override). | `radius/node-db.sh` |
 | `DB_PRIMARY_HOST` | Database that receives FreeRADIUS writes (accounting, authentication log) through the queue (§6.3). Default on a primary: `DB_LOCAL_HOST`. **Required on a replica.** Use a stable DNS name, not an IP, so a promotion only moves the name. | `radius/node-db.sh` |
@@ -402,6 +405,10 @@ Nodes appear after their first heartbeat; there is nothing to register. The
 replication lag is measured from a timestamp the primary writes every 10 s,
 so it has a resolution of about 10 s. Set `RADIUS_STATUS_SECRET` on every node
 to see the Status-Server result (otherwise `disabled`).
+
+For history, dashboards and email alerts (node down, replication lag, queue
+growing, backup failure), run the monitoring stack on a separate host and the
+`metrics` profile on every node: [monitoring.md](monitoring.md).
 
 Check replication and its lag on a node with:
 

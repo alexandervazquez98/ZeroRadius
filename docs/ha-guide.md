@@ -12,7 +12,7 @@ runbooks it links to for each operation.
 | No accounting, access log or syslog lost during an outage | each site queues writes on disk and sends them when the primary is back |
 | A replica can take over from a lost primary in minutes | `scripts/ha/promote.sh` + `repoint.sh` ([ha-runbook.md](ha-runbook.md)) |
 | Recovery from a wrong `DELETE` or a lost server, to the minute | nightly backups + binlog archive ([backup-runbook.md](backup-runbook.md)) |
-| Failures are visible | **Nodes** page, **NTP** and **Backup** indicators in the panel, `replication-status.sh` for monitoring |
+| Failures are visible | **Nodes** page, **NTP** and **Backup** indicators in the panel; email alerts and dashboards from a separate monitoring host ([monitoring.md](monitoring.md)) |
 
 ## 1. How the system works
 
@@ -134,6 +134,7 @@ Then start it and copy the database from the primary:
 
 | Watch | How | Healthy |
 |---|---|---|
+| Alerts by email, history | monitoring host ([monitoring.md](monitoring.md)) | no alert email; Grafana dashboards show every node |
 | Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green; yellow = lag, backlog or Status-Server; red = no heartbeat for `NODE_STALE_SECONDS` |
 | Replication on each replica | `./scripts/ha/replication-status.sh` from monitoring | exit `0`; `1` = not replicating, `2` = MariaDB unreachable |
 | Each RADIUS node | Status-Server, `RADIUS_STATUS_SECRET` ([deployment.md](deployment.md) §6.1) | Access-Accept with counters |
@@ -164,3 +165,4 @@ backup you never restored is not proven.
 | Join, promote, repoint, bring a node back | [ha-runbook.md](ha-runbook.md) |
 | Backups, point-in-time restore, error messages | [backup-runbook.md](backup-runbook.md) |
 | Monitoring endpoints | [api-reference.md](api-reference.md) |
+| Prometheus, Grafana, email alerts | [monitoring.md](monitoring.md) |

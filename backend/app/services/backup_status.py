@@ -66,6 +66,11 @@ def _parse_time(value: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def parse_time(value: Optional[str]) -> Optional[datetime]:
+    """ISO timestamp of a state file, or None (public for the metrics endpoint)."""
+    return _parse_time(value)
+
+
 def _read(path: Path) -> Optional[BackupRun]:
     if not path.exists():
         return None

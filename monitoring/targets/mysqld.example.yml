@@ -1,0 +1,7 @@
+# Copy to mysqld.yml. One entry per node: address the monitoring host reaches (METRICS_BIND_ADDRESS), port 9104.
+- targets: ["10.0.0.11:9104"]
+  labels:
+    node: node-a
+- targets: ["10.0.0.12:9104"]
+  labels:
+    node: node-b

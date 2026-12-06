@@ -1,0 +1,64 @@
+groups:
+  - name: zeroradius
+    rules:
+      - alert: NodeDown
+        # Heartbeat older than 3 min, or the primary panel itself unreachable.
+        expr: >-
+          zr_node_heartbeat_age_seconds > 180
+          or
+          label_replace(up{job="zr_panel"} == 0, "role", "primary", "", "")
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Node {{ $labels.node }} is down"
+          description: "No heartbeat from node {{ $labels.node }} for more than 3 minutes (or its panel metrics are unreachable). See docs/ha-runbook.md."
+
+      - alert: ReplicationLagHigh
+        expr: zr_node_replication_lag_seconds > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Replication lag on node {{ $labels.node }}"
+          description: "Node {{ $labels.node }} is {{ $value | humanizeDuration }} behind the primary. See docs/ha-runbook.md."
+
+      - alert: QueueGrowing
+        expr: zr_node_queue_backlog > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Detail queue growing on node {{ $labels.node }}"
+          description: "Node {{ $labels.node }} has {{ $value }} queued items for more than 10 minutes. See docs/ha-runbook.md."
+
+      - alert: BackupFailed
+        expr: >-
+          zr_backup_last_run_ok == 0
+          or
+          time() - zr_backup_last_success_timestamp_seconds{kind="full"} > 26*3600
+          or
+          zr_backup_recorded == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup problem on node {{ $labels.node }}"
+          description: "The last backup run failed, no full backup in the last 26 hours, or none recorded (node {{ $labels.node }}, kind {{ $labels.kind }}). See docs/backup-runbook.md."
+
+      - alert: MySQLDown
+        expr: mysql_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Database down on node {{ $labels.node }}"
+          description: "mysqld_exporter on node {{ $labels.node }} cannot reach MariaDB. See docs/ha-runbook.md."
+
+      - alert: PanelMetricsDown
+        expr: label_replace(up{job="zr_panel"} == 0, "role", "primary", "", "")
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Panel metrics unreachable (node {{ $labels.node }})"
+          description: "Prometheus cannot scrape /api/metrics of node {{ $labels.node }} (check the panel, METRICS_TOKEN and secrets/panel_token)."
