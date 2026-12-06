@@ -108,6 +108,8 @@ services:
       # Same named volume as the radius service — read-only here so the
       # backend can serve the CA cert via /nas without writing.
       - radius_certs:/app/radius-certs:ro
+      # Last backup results, for the panel's backup alert (#157).
+      - backup_state:/var/lib/zr-backup:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp:/tmp:ro
       - /etc/localtime:/etc/localtime:ro
@@ -173,6 +175,32 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ./certs:/etc/nginx/certs
 
+  # Nightly full backup + binlog archive for point-in-time recovery (#157).
+  # Point BACKUP_DIR at a directory mounted from another machine (NFS/SMB):
+  # a backup on the server's own disk is lost with the server.
+  # Restore: scripts/backup/restore.sh (docs/backup-runbook.md).
+  backup:
+    restart: unless-stopped
+    logging: *default-logging
+    # Same image as db: mariadb-backup must match the server version.
+    image: mariadb:10.11
+    container_name: radius-backup
+    entrypoint: ["bash", "/usr/local/bin/zr-backup.sh", "loop"]
+    env_file:
+      - .env
+    environment:
+      TZ: UTC
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    volumes:
+      - ./scripts/backup/zr-backup.sh:/usr/local/bin/zr-backup.sh:ro
+      # mariadb-backup copies the data files and the binlogs from here.
+      - db_data:/var/lib/mysql:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+      - backup_state:/var/lib/zr-backup
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   db_data:
   # Shared between radius (read-write, entrypoint generates) and backend
@@ -184,3 +212,5 @@ volumes:
   radius_buffer:
   # Disk queue of the syslog forwarder (#156)
   syslog_spool:
+  # Result of the last backup runs, read by the backend for the panel (#157)
+  backup_state:

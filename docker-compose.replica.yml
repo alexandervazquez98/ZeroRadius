@@ -16,6 +16,9 @@ services:
     profiles: ["primary-only"]
   frontend:
     profiles: ["primary-only"]
+  # Backups are taken on the primary (#157); a promoted replica starts it.
+  backup:
+    profiles: ["primary-only"]
   syslog:
     # No local backend to wait for.
     depends_on: !reset {}

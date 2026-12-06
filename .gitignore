@@ -116,5 +116,7 @@ scripts/test_groups_modal.py
 # ─── Local tracking (per-machine, not shared) ─────────────────────────────────
 # ODD feature logbooks, local backups and the auto-generated skill registry. Files already tracked stay tracked.
 _local_backup/
+# Default BACKUP_DIR of the backup service (#157)
+/backups/
 odd/tasks/
 .atl/skill-registry.md
