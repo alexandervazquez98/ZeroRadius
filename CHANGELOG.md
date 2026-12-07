@@ -118,6 +118,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   writable if it restarts before its containers are recreated with the
   primary role (`./scripts/start.sh up -d`, later); `join-replica.sh`
   removes it and makes the node read-only.
+- **HA docs reachable and runbook commands corrected.** The README and
+  `docs/architecture.md` now link the HA guide, HA and backup runbooks,
+  monitoring and failure tests. The runbooks and the hints printed by
+  `join-replica.sh` and `repoint.sh` said `./scripts/start.sh`, which without
+  arguments only prints the Compose help: they now say
+  `./scripts/start.sh up -d`. A replica runs `syslog` too.
 
 ---
 

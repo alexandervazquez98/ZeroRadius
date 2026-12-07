@@ -2,7 +2,7 @@
 #
 # ZeroRadius HA — join this node to the primary as a replica (#155)
 #
-# Run on the new replica node, with its stack up (./scripts/start.sh) and
+# Run on the new replica node, with its stack up (./scripts/start.sh up -d) and
 # NODE_ROLE=replica, DB_PRIMARY_HOST and DB_REPLICATION_PASSWORD in its .env.
 # It:
 #   1. creates (or updates) the replication user on the primary;
@@ -38,7 +38,7 @@ done
 
 zr_load_env
 [[ "$ZR_NODE_ROLE" == replica ]] \
-    || zr_die 1 "this node is NODE_ROLE=$ZR_NODE_ROLE: join-replica.sh runs only on a replica. Set NODE_ROLE=replica in .env and run ./scripts/start.sh first."
+    || zr_die 1 "this node is NODE_ROLE=$ZR_NODE_ROLE: join-replica.sh runs only on a replica. Set NODE_ROLE=replica in .env and run ./scripts/start.sh up -d first."
 [[ -n "${ZR_PRIMARY_HOST:-}" ]] \
     || zr_die 1 "DB_PRIMARY_HOST is not set in .env: set it to the stable name of the primary."
 [[ -n "${ZR_REPL_PASSWORD:-}" ]] \

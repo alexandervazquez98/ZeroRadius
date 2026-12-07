@@ -13,7 +13,7 @@ to any minute those copies cover. How backups fit with replicas and failover:
 | Result of the last runs | panel header, **Backup** indicator | after every run |
 
 The service runs only on the primary. A replica promoted with `promote.sh`
-starts it with `./scripts/start.sh` (see [ha-runbook.md](ha-runbook.md)).
+starts it with `./scripts/start.sh up -d --no-recreate` (see [ha-runbook.md](ha-runbook.md)).
 
 ## Set it up
 

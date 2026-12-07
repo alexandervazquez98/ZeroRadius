@@ -40,6 +40,13 @@ For a detailed component view, see [`docs/architecture.md`](docs/architecture.md
 - [**Testing**](docs/testing.md) — layered pyramid (Vitest + pytest + pyrad + Playwright)
 - [**Security Coverage**](docs/security-coverage.md) — A01–A10 threat catalog with test mapping
 
+### High Availability & Operations
+- [**HA Guide**](docs/ha-guide.md) — build a multi-site system end to end and what to do for each kind of failure
+- [**HA Runbook**](docs/ha-runbook.md) — join, promote and repoint replicas; bring an old primary back
+- [**Backup Runbook**](docs/backup-runbook.md) — scheduled backups and point-in-time recovery
+- [**Monitoring**](docs/monitoring.md) — Prometheus, Grafana and Alertmanager; alert reference
+- [**HA Failure Tests**](docs/ha-failure-tests.md) — recovery targets and measured results per failure scenario
+
 ### Feature Manuals
 - [**01. NAS Provisioning & Huntgroups**](docs/01-nas-provisioning.md) — onboard hardware and segment by category
 - [**02. ISO 27001 Privilege Map & RBAC**](docs/02-iso27001-privilege-map.md) — historical reference (deprecated; use Access Policies below)

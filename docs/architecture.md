@@ -251,6 +251,7 @@ For Alembic migration history, see [`docs/database.md`](database.md#alembic-migr
 | Database migration out of sync | Alembic chain vs runtime schema validator | [`docs/database.md`](database.md#alembic-migration-history) |
 | Syslog messages lost | Forwarder batch / `SYSLOG_API_KEY` mismatch | [`docs/deployment.md`](deployment.md) |
 | Container unhealthy | Depends_on chain / healthcheck | [`docs/deployment.md`](deployment.md#troubleshooting) |
+| Replica lagging, node red on the Nodes page, failover | HA replication / heartbeat (`NODE_ROLE`) | [`docs/ha-guide.md`](ha-guide.md), [`docs/ha-runbook.md`](ha-runbook.md) |
 
 ## 7. Cross-references
 
@@ -259,3 +260,4 @@ For Alembic migration history, see [`docs/database.md`](database.md#alembic-migr
 - **Database:** [`docs/database.md`](database.md)
 - **Security threats:** [`docs/security-coverage.md`](security-coverage.md)
 - **Quickstart (agent):** [`docs/00-agent-quickstart.md`](00-agent-quickstart.md)
+- **High availability (multi-site):** [`docs/ha-guide.md`](ha-guide.md), [`docs/ha-runbook.md`](ha-runbook.md), [`docs/backup-runbook.md`](backup-runbook.md), [`docs/monitoring.md`](monitoring.md)

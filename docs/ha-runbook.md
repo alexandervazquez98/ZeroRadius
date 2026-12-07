@@ -54,7 +54,7 @@ reports the current state and changes nothing.
 
 1. Install ZeroRadius on the new node and write its `.env` with
    `NODE_ROLE=replica` and the settings above.
-2. Start it: `./scripts/start.sh` (runs only `db` and `radius`).
+2. Start it: `./scripts/start.sh up -d` (runs only `db`, `radius` and `syslog`).
 3. Join it:
 
    ```bash
@@ -141,7 +141,7 @@ To rejoin it:
 
 1. Before starting it, edit its `.env`: `NODE_ROLE=replica` and
    `DB_PRIMARY_HOST` = the stable name (which now points to the new primary).
-2. `./scripts/start.sh`, then `./scripts/ha/join-replica.sh` (add `--reseed`
+2. `./scripts/start.sh up -d`, then `./scripts/ha/join-replica.sh` (add `--reseed`
    if it had been a replica before). Its database is replaced by a copy of the
    new primary's.
 
@@ -149,7 +149,7 @@ To rejoin it:
 
 | Message | Meaning | Do |
 |---|---|---|
-| `runs only on a replica` | `NODE_ROLE` of the running container is `primary` | set `NODE_ROLE=replica` in `.env`, `./scripts/start.sh` |
+| `runs only on a replica` | `NODE_ROLE` of the running container is `primary` | set `NODE_ROLE=replica` in `.env`, `./scripts/start.sh up -d` |
 | `cannot connect to the primary … as root` | network, firewall, `DB_BIND_ADDRESS` or root password | check them on the primary |
 | `replication is already configured` | `join-replica.sh` on a configured replica | `repoint.sh` to change primary, or `--reseed` to copy again |
 | `still answers and accepts writes` | old primary is up | stop it; `--force` only if it cannot come back |

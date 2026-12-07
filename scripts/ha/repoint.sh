@@ -77,7 +77,7 @@ echo "Repointing replication from $current to $target..."
 if zr_wait_replicating; then
     echo "Replica $ZR_NODE_NAME now follows $host."
     if [[ "$host" != "${ZR_PRIMARY_HOST:-}" ]]; then
-        echo "Update DB_PRIMARY_HOST in .env to $host and run ./scripts/start.sh, so the write queue follows too."
+        echo "Update DB_PRIMARY_HOST in .env to $host and run ./scripts/start.sh up -d, so the write queue follows too."
     fi
     exit 0
 fi
