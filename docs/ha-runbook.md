@@ -88,14 +88,20 @@ are written to whichever node `DB_PRIMARY_HOST` points to once it is back.
 
    ```bash
    ./scripts/ha/promote.sh
-   ./scripts/start.sh        # now starts the panel, backend, syslog and backups too
+   ./scripts/start.sh up -d --no-recreate   # adds the panel, backend and backups
    ```
 
    `promote.sh` first applies everything the replica received, then stops
    replication, makes the database writable, creates the replication user and
    sets `NODE_ROLE=primary` in `.env` (backup in `.env.bak-<time>`; it also
-   comments out `DB_PRIMARY_HOST`, so this node writes locally). Set
-   `DB_BIND_ADDRESS` and `DB_LOCAL_HOST` on it as for any primary.
+   comments out `DB_PRIMARY_HOST`, so this node writes locally after the
+   recreate below). `--no-recreate` leaves FreeRADIUS, syslog and the database
+   running, so the site keeps authenticating: its NAS's other server is the
+   failed primary. They keep working with the new role: the database is
+   already writable (a marker in its volume keeps it writable if it restarts),
+   FreeRADIUS writes through the stable name, which you move next, and syslog
+   forwards to the panel name. Until they are recreated the Nodes page lists
+   this node as `replica`.
 4. **Move the stable names**: point the `DB_PRIMARY_HOST` DNS record (and the
    panel name in `SYSLOG_FORWARD_URL`, if it is a different record) to the new
    primary. Syslog that replica sites queued meanwhile then reaches it.
@@ -110,6 +116,11 @@ are written to whichever node `DB_PRIMARY_HOST` points to once it is back.
    replica was ahead of the promoted node: run `join-replica.sh --reseed` there.
 6. Point the NAS and operators at the new primary's panel and RADIUS address
    if they used the old one directly.
+7. **Recreate the new primary's containers** once its site's NAS have another
+   RADIUS server again (the old primary rejoined, or another replica added):
+   set `DB_BIND_ADDRESS` and `DB_LOCAL_HOST` as for any primary, then
+   `./scripts/start.sh up -d`. FreeRADIUS is down for up to a minute while the
+   database restarts.
 
 A planned switchover (moving the primary on purpose) follows the same steps:
 stop the old primary first, then promote.

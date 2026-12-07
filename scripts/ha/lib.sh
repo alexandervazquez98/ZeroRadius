@@ -14,6 +14,9 @@ ZR_POLL_INTERVAL="${ZR_POLL_INTERVAL:-2}"
 ZR_CONNECT_RETRY=10
 ZR_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ZR_ENV_FILE="${ZR_ENV_FILE:-$ZR_ROOT/.env}"
+# In the database volume: a promoted replica whose containers were not
+# recreated yet still starts writable (database/node-role.sh, #180).
+ZR_PROMOTED_MARKER=/var/lib/mysql/zr-promoted-primary
 
 zr_die() {
     local code="$1"
