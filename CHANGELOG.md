@@ -108,6 +108,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   node starts writable as before. The Nodes page shows two primaries that
   report at the same time in red, and the new `MultiplePrimaries` alert
   fires for each of them.
+- **Promoting a replica no longer interrupts authentication at its site**
+  (#180). The promotion recreated the database and FreeRADIUS of the
+  promoted node while its NAS's other server was the failed primary: 43 s
+  without RADIUS on the lab. After `promote.sh` the runbook now runs
+  `./scripts/start.sh up -d --no-recreate`, which adds the panel, backend and
+  backups and leaves FreeRADIUS, syslog and the database running.
+  `promote.sh` leaves a marker in the database volume so that database stays
+  writable if it restarts before its containers are recreated with the
+  primary role (`./scripts/start.sh up -d`, later); `join-replica.sh`
+  removes it and makes the node read-only.
 
 ---
 

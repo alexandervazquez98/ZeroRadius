@@ -39,7 +39,7 @@ Version tested: tracker `feat/ha-phase-2` at 2824fdd (#154–#159), on
 | 1 | FreeRADIUS node down | NAS failover ≤ 30 s, RPO 0 | failover on every request, longest gap 2.1 s; 0 lost | Pass |
 | 2 | Replica node down, recovery and resync | NAS failover ≤ 30 s, RPO 0 | longest gap 2.1 s; accounting and access log 0 lost; replica resynced, lag 0 s; **syslog sent to the stopped node lost (59 lines in 2 min)** | Pass, with a gap (syslog) |
 | 3 | Link cut between sites for one hour, queue drain | no interruption, RPO 0 | longest gap 2.05 s at the cut site, all answered locally; 0 lost; syslog queue drained in < 40 s, RADIUS queue within 2.5 min | Pass |
-| 4 | Primary down plus promotion | no interruption at sites, panel back ≤ 15 min, RPO 0 | site c no gap; **site b (promoted node) 21 s without authentication while `promote` restarted its services**; panel back 110 s after the failure (promote itself 39 s); accounting and access log 0 lost; **14 syslog lines lost during the restart** | Pass, with gaps (promotion restart) |
+| 4 | Primary down plus promotion | no interruption at sites, panel back ≤ 15 min, RPO 0 | site c no gap; **site b (promoted node) 21 s without authentication while `promote` restarted its services**; panel back 110 s after the failure (promote itself 39 s); accounting and access log 0 lost; **14 syslog lines lost during the restart** | Pass, with gaps (promotion restart; fixed by #180, re-run passes) |
 | 5 | Old primary back as a replica | rejoins without data mixing | rejoined, lag 0 s; sites unaffected, 0 lost; no data mixed; **restarted with its old containers, node a ran writable as `primary` for 100 s before the rejoin** | Pass, with a gap (old primary boots writable; fenced by #179, re-run passes) |
 
 ### 1. FreeRADIUS node down
@@ -117,6 +117,14 @@ Version tested: tracker `feat/ha-phase-2` at 2824fdd (#154–#159), on
   site whose fallback server is the failed primary has no server for about
   20 s, within a 30 s NAS timeout budget but not zero. Syslog over UDP is
   lost during that restart, the same class of gap as scenario 2.
+- **Re-run with the fix (#180):** node a stopped, `promote b` now runs
+  `up -d --no-recreate`: node b's database, FreeRADIUS and syslog kept
+  running and only its panel backend started. Site b: longest gap 2.06 s
+  during the promotion, the same as the baseline; nothing lost. Restarting
+  node b's database afterwards brought it back writable (promotion marker),
+  with about 25 s without authentication while FreeRADIUS reconnected, as for
+  any database restart. Recreating node b with the primary role removed the
+  marker.
 
 ### 5. Old primary back as a replica
 

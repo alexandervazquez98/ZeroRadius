@@ -66,7 +66,11 @@ read_only="$(zr_remote_read_only "$primary")" \
 echo "Creating the replication user '$ZR_REPL_USER' on $primary..."
 zr_ensure_repl_user "$primary" || zr_die 1 "could not create the replication user on $primary."
 
-printf 'STOP SLAVE;\nRESET SLAVE ALL;\n' | zr_sql local \
+# A node promoted earlier without recreating its containers may still be
+# writable and carry the promotion marker (#180): it is a replica from now on.
+docker exec "$ZR_CONTAINER" rm -f "$ZR_PROMOTED_MARKER" \
+    || zr_die 2 "cannot remove the promotion marker in container '$ZR_CONTAINER'."
+printf 'STOP SLAVE;\nRESET SLAVE ALL;\nSET GLOBAL read_only=ON;\n' | zr_sql local \
     || zr_die 2 "cannot reset replication in container '$ZR_CONTAINER'."
 
 # Runs in the container: dump from the primary piped into the local server.

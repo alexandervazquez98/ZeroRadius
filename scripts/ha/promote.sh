@@ -10,8 +10,13 @@
 #   3. stops replication and makes the database writable;
 #   4. makes sure the replication user exists, for the other replicas;
 #   5. sets NODE_ROLE=primary in .env (backup in .env.bak-<time>) and comments
-#      out DB_PRIMARY_HOST/DB_PRIMARY_PORT, so this node writes locally.
-# Then run ./scripts/start.sh to start the whole stack on this node.
+#      out DB_PRIMARY_HOST/DB_PRIMARY_PORT, so this node writes locally;
+#   6. leaves a marker in the database volume so the running database stays
+#      writable if it restarts before its containers are recreated (#180).
+# Then run ./scripts/start.sh up -d --no-recreate: it starts the panel,
+# backend and backups and leaves FreeRADIUS, syslog and the database running,
+# so the site keeps authenticating. Recreate them later with
+# ./scripts/start.sh up -d, when the site's NAS have another server again.
 #
 # Usage:
 #   ./scripts/ha/promote.sh [--force] [container]   # default: radius-db
@@ -57,14 +62,25 @@ promote_env() {
     echo "Updated $ZR_ENV_FILE (backup: $backup)."
 }
 
+# The running containers still say NODE_ROLE=replica; the marker keeps the
+# database writable across a restart until they are recreated.
+mark_promoted() {
+    docker exec "$ZR_CONTAINER" touch "$ZR_PROMOTED_MARKER" >/dev/null 2>&1 && return 0
+    echo "WARNING: could not write $ZR_PROMOTED_MARKER in '$ZR_CONTAINER': if the database restarts before its containers are recreated it comes back read-only. Run ./scripts/start.sh up -d soon (FreeRADIUS restarts for about a minute)." >&2
+}
+
 next_steps() {
     cat <<EOF
 Next steps (docs/ha-runbook.md):
-  1. Set DB_BIND_ADDRESS (and DB_LOCAL_HOST to the same address) in .env so
-     replicas can reach this node, then:
-     ./scripts/start.sh   # restart this node as primary (panel, backend, syslog, backups)
+  1. Start the panel, backend and backups without restarting FreeRADIUS,
+     syslog or the database (the site keeps authenticating):
+     ./scripts/start.sh up -d --no-recreate
   2. Point the stable primary name (DB_PRIMARY_HOST of the replicas) to this node.
   3. On every other replica: ./scripts/ha/repoint.sh
+  4. Later, once the site's NAS have another RADIUS server again: set
+     DB_BIND_ADDRESS (and DB_LOCAL_HOST to the same address) in .env so
+     replicas can reach this node, then recreate the containers with the
+     primary role: ./scripts/start.sh up -d
 EOF
 }
 
@@ -99,6 +115,7 @@ if [[ -z "$master" ]]; then
         echo "This node ($ZR_NODE_NAME) was already promoted; finishing the remaining steps."
         # A first run may have stopped between read_only=OFF and this step.
         zr_ensure_repl_user local || zr_die 1 "could not create the replication user on this node."
+        mark_promoted
         promote_env
         next_steps
         exit 0
@@ -136,6 +153,7 @@ echo "Promoting $ZR_NODE_NAME..."
 printf 'STOP SLAVE;\nRESET SLAVE ALL;\nSET GLOBAL read_only=OFF;\n' | zr_sql local \
     || zr_die 1 "could not make this node writable."
 zr_ensure_repl_user local || zr_die 1 "could not create the replication user on this node."
+mark_promoted
 promote_env
 echo "Promoted $ZR_NODE_NAME to primary."
 next_steps

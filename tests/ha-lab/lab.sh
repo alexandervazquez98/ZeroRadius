@@ -207,7 +207,9 @@ cmd_promote() {
     # a stopped old primary must not come back holding the stable aliases
     docker network disconnect -f "$NET" "$P$old-db" 2>/dev/null
     docker network disconnect -f "$NET" "$P$old-backend" 2>/dev/null
-    c "$n" up -d --build --wait db backend syslog radius || die "node $n failed to restart as primary"
+    # As the runbook (#180): start the primary-only services, keep db, radius
+    # and syslog running so the site keeps authenticating.
+    c "$n" up -d --build --no-recreate --wait db backend syslog radius || die "node $n failed to start as primary"
     alias_to db-primary "$P$n-db" || die "alias move failed"
     alias_to panel "$P$n-backend" || die "alias move failed"
     echo "$n" >"$LAB/primary"
