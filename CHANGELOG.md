@@ -12,6 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Access Policies → Assignments: the selected user can be cleared (click it
+  again, Esc or the × control), the header **Add Policy** lets you pick any
+  user, and deleting a user's last policy returns the panel to its empty
+  state (#150).
+
 ---
 
 ## [v1.8.1] - 2026-12-03

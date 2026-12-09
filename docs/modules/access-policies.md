@@ -188,7 +188,7 @@ with three tabs (each a separate component under
 
 | Tab | Component | Purpose |
 |---|---|---|
-| Assignments | `AssignmentsTab.jsx` | Per-user view: CRUD plus multi-select bulk actions (group, privilege, review date, activate/deactivate, delete for superadmin) |
+| Assignments | `AssignmentsTab.jsx` | Per-user view: CRUD plus multi-select bulk actions (group, privilege, review date, activate/deactivate, delete for superadmin). Click the selected user again, press Esc or use × to clear the selection. The header **Add Policy** always starts with an empty username; the buttons in the user's panel preselect and lock that user |
 | Bandwidth Profiles | `BandwidthProfilesTab.jsx` | CRUD on bandwidth profiles |
 | Preview | `PreviewTab.jsx` | Live resolve against username + NAS IP |
 

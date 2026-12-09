@@ -78,6 +78,9 @@ const AssignmentsTab = () => {
     const [showModal,     setShowModal]     = useState(false);
     const [editItem,      setEditItem]      = useState(null);
     const [form,          setForm]          = useState(EMPTY_FORM);
+    // Username a create form is locked to (#150): only the detail panel
+    // buttons set it; the header Add Policy leaves the username free.
+    const [lockedUsername, setLockedUsername] = useState(null);
     const [deleteTarget,  setDeleteTarget]  = useState(null);
     const [nasSearchTerm, setNasSearchTerm] = useState('');
     // Bulk actions (#97): selection is scoped to the selected user.
@@ -139,6 +142,20 @@ const AssignmentsTab = () => {
             .sort(),
         [userGroups, userSearch]
     );
+
+    // A user leaves the list once their last policy is gone; drop the
+    // selection with it so the panel returns to its empty state (#150).
+    useEffect(() => {
+        if (selectedUser && !isLoading && !userGroups[selectedUser]) setSelectedUser(null);
+    }, [selectedUser, userGroups, isLoading]);
+
+    // Escape clears the selected user while no dialog is open (#150).
+    useEffect(() => {
+        if (!selectedUser || showModal || deleteTarget) return undefined;
+        const onKeyDown = (e) => { if (e.key === 'Escape') setSelectedUser(null); };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [selectedUser, showModal, deleteTarget]);
 
     const selectedMappings = useMemo(() =>
         selectedUser ? allMappings.filter(m => m.username === selectedUser) : [],
@@ -231,6 +248,7 @@ const AssignmentsTab = () => {
     const openCreate = (preselectedUser = null) => {
         setEditItem(null);
         setNasSearchTerm('');
+        setLockedUsername(preselectedUser);
         setForm({ ...EMPTY_FORM, nas_ips: [], username: preselectedUser || '', approved_by: user?.sub || '' });
         setShowModal(true);
     };
@@ -336,7 +354,7 @@ const AssignmentsTab = () => {
         });
     };
 
-    const isUsernameLocked = editItem !== null || (selectedUser !== null && form.username === selectedUser);
+    const isUsernameLocked = editItem !== null || lockedUsername !== null;
 
     // ── Render ────────────────────────────────────────────────────────────────
 
@@ -373,7 +391,7 @@ const AssignmentsTab = () => {
                     </div>
                     {canWrite && (
                         <button
-                            onClick={() => openCreate(selectedUser)}
+                            onClick={() => openCreate()}
                             className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 text-white rounded-xl font-black text-xs hover:bg-indigo-700 transition-colors shadow-sm"
                         >
                             <Plus size={16} /> Add Policy
@@ -418,7 +436,8 @@ const AssignmentsTab = () => {
                                 return (
                                     <button
                                         key={username}
-                                        onClick={() => setSelectedUser(username)}
+                                        onClick={() => setSelectedUser(current => (current === username ? null : username))}
+                                        aria-pressed={isSelected}
                                         className={`w-full flex items-center gap-3 px-4 py-3.5 text-left transition-all border-b border-slate-100 last:border-0 group ${
                                             isSelected
                                                 ? 'bg-indigo-600 text-white'
@@ -484,14 +503,24 @@ const AssignmentsTab = () => {
                                         </p>
                                     </div>
                                 </div>
-                                {canWrite && (
+                                <div className="flex items-center gap-2">
+                                    {canWrite && (
+                                        <button
+                                            onClick={() => openCreate(selectedUser)}
+                                            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl font-black text-xs hover:bg-indigo-700 transition-colors shadow-sm"
+                                        >
+                                            <Plus size={15} /> Add Policy
+                                        </button>
+                                    )}
                                     <button
-                                        onClick={() => openCreate(selectedUser)}
-                                        className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl font-black text-xs hover:bg-indigo-700 transition-colors shadow-sm"
+                                        onClick={() => setSelectedUser(null)}
+                                        aria-label="Clear selected user"
+                                        title="Clear selection (Esc)"
+                                        className="p-2.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
                                     >
-                                        <Plus size={15} /> Add Policy
+                                        <X size={16} />
                                     </button>
-                                )}
+                                </div>
                             </div>
 
                             {/* Bulk actions (#97) */}
