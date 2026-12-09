@@ -92,7 +92,7 @@ Query params:
 
 ```json
 {
-  "events": [{"id": 912, "received_at": "2026-11-25T17:52:31", "device_ip": "10.3.152.213", "...": "..."}],
+  "events": [{"id": 912, "received_at": "2026-11-25T17:52:31", "device_ip": "10.3.152.213", "nas_name": "core-sw-01", "...": "..."}],
   "has_more": true,
   "next_cursor": "MjAyNi0xMS0yNVQxNzo1MjozMXw5MTI",
   "start_date": "2026-11-25T10:00:00",
@@ -100,6 +100,11 @@ Query params:
   "max_range_hours": 8
 }
 ```
+
+Each event carries `nas_name`: the `shortname` of the registered NAS whose
+`nasname` equals `device_ip` exactly, or `null` when none does (unregistered
+device, CIDR or hostname NAS, or a NAS without a shortname). All names on a
+page are resolved with one extra query.
 
 **Failure modes:**
 
@@ -140,6 +145,23 @@ event arrived from it within the threshold (`SYSLOG_SILENT_HOURS`, default 24).
 
 The Syslog dashboard shows this as the "NAS not sending syslog" card
 (`frontend/src/components/NasSyslogStatusCard.jsx`), refreshed every 5 minutes.
+
+### 2.4 Dashboard table and event details
+
+The events table shows the NAS name next to the device IP ("Unregistered" when
+`nas_name` is `null`). Long messages are cut off in the table; the eye-icon **View details**
+button on each row opens a detail modal
+(`frontend/src/components/SyslogEventModal.jsx`) with:
+
+- the full message, line breaks preserved, with a **Copy** button;
+- the received time in local time and in UTC;
+- NAS name and device IP;
+- severity and facility with their names (for example `5 - Notice`, `16 - local0`);
+- program;
+- integrity status, `hash` and `previous_hash`.
+
+The modal uses the row already loaded, so it makes no request. It closes with
+the close button, Escape, or a click outside it.
 
 ## 3. Syslog integrity
 

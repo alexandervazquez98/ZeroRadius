@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import func, select
 
-from app.models.models import SyslogEvent
+from app.models.models import Nas, SyslogEvent
 
 _NET = "203.0.113."
 
@@ -189,3 +189,49 @@ class TestFilters:
 
     async def test_requires_authentication(self, async_client):
         assert (await async_client.get("/syslog")).status_code == 401
+
+
+class TestNasName:
+    """Each event carries the registered NAS shortname for its device IP (#187)."""
+
+    async def test_event_from_registered_nas_has_its_name(
+        self, async_client, superadmin_token, test_db
+    ):
+        test_db.add(Nas(nasname=_NET + "140", shortname="core-sw-40", secret="a" * 32, type="other"))
+        await test_db.commit()
+        await _add(test_db, _NET + "140", _now() - timedelta(minutes=5), "from nas")
+
+        resp = await _get(async_client, superadmin_token, device_ip=_NET + "140")
+        assert resp.status_code == 200
+        assert [(e["message"], e["nas_name"]) for e in resp.json()["events"]] == [
+            ("from nas", "core-sw-40")
+        ]
+
+    async def test_event_from_unregistered_ip_has_null_name(
+        self, async_client, superadmin_token, test_db
+    ):
+        await _add(test_db, _NET + "141", _now() - timedelta(minutes=5), "unknown device")
+
+        resp = await _get(async_client, superadmin_token, device_ip=_NET + "141")
+        assert [(e["message"], e["nas_name"]) for e in resp.json()["events"]] == [
+            ("unknown device", None)
+        ]
+
+    async def test_name_is_set_on_every_page(self, async_client, superadmin_token, test_db):
+        test_db.add(Nas(nasname=_NET + "142", shortname="ap-42", secret="a" * 32, type="other"))
+        await test_db.commit()
+        now = _now() - timedelta(minutes=5)
+        await _add(test_db, _NET + "142", now - timedelta(seconds=1), "older")
+        await _add(test_db, _NET + "142", now, "newer")
+
+        first = (await _get(async_client, superadmin_token, device_ip=_NET + "142", limit=1)).json()
+        second = (
+            await _get(
+                async_client, superadmin_token,
+                device_ip=_NET + "142", limit=1, cursor=first["next_cursor"],
+            )
+        ).json()
+        assert [(e["message"], e["nas_name"]) for e in first["events"] + second["events"]] == [
+            ("newer", "ap-42"),
+            ("older", "ap-42"),
+        ]

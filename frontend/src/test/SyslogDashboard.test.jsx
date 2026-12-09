@@ -3,7 +3,7 @@
  * Spec: odd/tasks/syslog-query-scale.md (S1, S2).
  */
 import React from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
@@ -104,5 +104,62 @@ describe('SyslogDashboard', () => {
       HttpResponse.json({ detail: [{ loc: ['query', 'limit'], msg: 'too big' }] }, { status: 422 })
     )
     expect(await screen.findByText(/request failed with status code 422/i)).toBeInTheDocument()
+  })
+
+  it('shows the NAS name, or a placeholder for unregistered devices', async () => {
+    renderPage(() =>
+      HttpResponse.json({
+        ...PAGE,
+        events: [
+          { ...event(2, 'named event'), nas_name: 'core-sw-01' },
+          { ...event(1, 'anonymous event'), nas_name: null },
+        ],
+        has_more: false,
+        next_cursor: null,
+      })
+    )
+    await screen.findByText('named event')
+    expect(screen.getByRole('columnheader', { name: /nas name/i })).toBeInTheDocument()
+    expect(screen.getByText('core-sw-01')).toBeInTheDocument()
+    expect(screen.getByText('Unregistered')).toBeInTheDocument()
+  })
+
+  it('opens a detail modal with the full message and closes it', async () => {
+    const longMessage = 'LINK DOWN ' + 'x'.repeat(400) + '\nsecond line'
+    renderPage(() =>
+      HttpResponse.json({
+        ...PAGE,
+        events: [{ ...event(7, longMessage), nas_name: 'core-sw-01', previous_hash: 'prevhash', hash: 'thishash' }],
+        has_more: false,
+        next_cursor: null,
+      })
+    )
+    await screen.findByRole('button', { name: /view details/i })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /view details/i }))
+    const dialog = screen.getByRole('dialog')
+    const d = within(dialog)
+    expect(d.getByTestId('syslog-full-message').textContent).toBe(longMessage)
+    expect(d.getByText('core-sw-01')).toBeInTheDocument()
+    expect(d.getByText('10.3.152.213')).toBeInTheDocument()
+    expect(d.getByText('2026-11-25 09:00:00')).toBeInTheDocument() // local (PST)
+    expect(d.getByText('2026-11-25 17:00:00 UTC')).toBeInTheDocument()
+    expect(d.getByText('5 - Notice')).toBeInTheDocument()
+    expect(d.getByText('16 - local0')).toBeInTheDocument()
+    expect(d.getByText('CANOPY')).toBeInTheDocument()
+    expect(d.getByText('thishash')).toBeInTheDocument()
+    expect(d.getByText('prevhash')).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /view details/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /close/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /view details/i }))
+    fireEvent.click(screen.getByTestId('syslog-modal-backdrop'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
