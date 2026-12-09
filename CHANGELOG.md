@@ -12,6 +12,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- RADIUS Policies: creating a policy no longer adds a
+  `Description := 'Created via UI'` reply attribute. A new policy stays in the
+  UI, marked unsaved, until its first attribute is saved (#151).
+- Migration `i0123da` removes existing `Description := 'Created via UI'` rows
+  from policies that have other attributes. A policy whose only row is that
+  placeholder keeps it, so it stays listed (#151).
+
 ---
 
 ## [v1.8.1] - 2026-12-03

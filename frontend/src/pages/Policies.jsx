@@ -277,6 +277,11 @@ const PoliciesPage = () => {
     // Create group modal state
     const [isCreateGroupModalOpen, setIsCreateGroupModalOpen] = useState(false);
     const [newGroupName, setNewGroupName] = useState('');
+    // A policy only exists in FreeRADIUS while it has rows in radgroupreply or
+    // radgroupcheck. A new policy stays here, client-side, until its first
+    // attribute is saved, so no placeholder attribute is written (#151).
+    const [pendingGroups, setPendingGroups] = useState([]);
+    const isPending = (name) => pendingGroups.includes(name);
 
     // Dictionary selector state
     const [selectedVendor, setSelectedVendor] = useState('');
@@ -344,8 +349,10 @@ const PoliciesPage = () => {
         mutationFn: (data) => data.type === 'reply' 
             ? GroupsService.createGroupReply(data) 
             : GroupsService.createGroupCheck(data),
-        onSuccess: () => {
-            queryClient.invalidateQueries(['groups', 'by-name', selectedGroup]);
+        onSuccess: (_data, variables) => {
+            setPendingGroups(names => names.filter(n => n !== variables.groupname));
+            queryClient.invalidateQueries({ queryKey: ['groups', 'list'] });
+            queryClient.invalidateQueries({ queryKey: ['groups', 'by-name', selectedGroup] });
             setIsAttributeModalOpen(false);
             setAttributeFormData({ type: 'reply', groupname: '', attribute: '', op: ':=', value: '', editId: null });
         },
@@ -364,23 +371,44 @@ const PoliciesPage = () => {
         onError: (err) => showToast(err.response?.data?.detail || 'Error al actualizar atributo', 'error')
     });
 
-    const createGroupMutation = useMutation({
-        mutationFn: async (groupname) => {
-            await GroupsService.createGroupReply({
-                groupname,
-                attribute: 'Description',
-                op: ':=',
-                value: 'Created via UI'
-            });
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['groups', 'list']);
-            setIsCreateGroupModalOpen(false);
-            setNewGroupName('');
-            showToast('Grupo creado', 'success');
-        },
-        onError: (err) => showToast(err.response?.data?.detail || 'Error al crear grupo', 'error')
-    });
+    const groupExists = (name) =>
+        isPending(name) || (rawGroups || []).some(g => g.groupname === name);
+
+    const createGroup = (groupname) => {
+        if (groupExists(groupname)) {
+            showToast('Ya existe una política con ese nombre', 'error');
+            return;
+        }
+        setPendingGroups(names => [...names, groupname]);
+        setSelectedGroup(groupname);
+        setIsCreateGroupModalOpen(false);
+        setNewGroupName('');
+        showToast('Política creada: agregá su primer atributo para guardarla', 'success');
+    };
+
+    const renameGroup = ({ oldName, newName }) => {
+        if (!isPending(oldName)) {
+            renameGroupMutation.mutate({ oldName, newName });
+            return;
+        }
+        if (newName !== oldName && groupExists(newName)) {
+            showToast('Ya existe una política con ese nombre', 'error');
+            return;
+        }
+        setPendingGroups(names => names.map(n => (n === oldName ? newName : n)));
+        if (selectedGroup === oldName) setSelectedGroup(newName);
+        setIsEditGroupModalOpen(false);
+        setGroupFormData({ oldName: '', newName: '' });
+    };
+
+    const deleteGroup = (groupname) => {
+        if (!isPending(groupname)) {
+            deleteEntireGroupMutation.mutate(groupname);
+            return;
+        }
+        setPendingGroups(names => names.filter(n => n !== groupname));
+        setSelectedGroup(null);
+    };
 
     const deleteEntireGroupMutation = useMutation({
         mutationFn: async (groupname) => {
@@ -394,7 +422,14 @@ const PoliciesPage = () => {
         onError: (err) => showToast(err.response?.data?.detail || 'Error al eliminar grupo', 'error')
     });
 
-    const filteredGroups = (rawGroups || []).filter(g => 
+    const allGroups = [
+        ...pendingGroups
+            .filter(name => !(rawGroups || []).some(g => g.groupname === name))
+            .map(groupname => ({ groupname })),
+        ...(rawGroups || []),
+    ];
+
+    const filteredGroups = allGroups.filter(g => 
         !groupSearchQuery || g.groupname.toLowerCase().includes(groupSearchQuery.toLowerCase())
     );
 
@@ -472,9 +507,14 @@ const PoliciesPage = () => {
                     ) : (
                         <>
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-black text-slate-800">{selectedGroup}</h3>
+                                <div>
+                                    <h3 className="text-lg font-black text-slate-800">{selectedGroup}</h3>
+                                    {isPending(selectedGroup) && (
+                                        <p className="text-xs text-amber-600 font-bold">Sin guardar: se guarda al agregar su primer atributo.</p>
+                                    )}
+                                </div>
                                 <button
-                                    onClick={() => { if(window.confirm(`¿Eliminar política "${selectedGroup}"?`)) deleteEntireGroupMutation.mutate(selectedGroup); }}
+                                    onClick={() => { if(window.confirm(`¿Eliminar política "${selectedGroup}"?`)) deleteGroup(selectedGroup); }}
                                     className="text-rose-500 hover:bg-rose-50 p-2 rounded"
                                     title="Eliminar Política"
                                 >
@@ -560,7 +600,7 @@ const PoliciesPage = () => {
                         </div>
                         <div className="flex gap-2 justify-end pt-4 border-t mt-4">
                             <button type="button" onClick={() => setIsEditGroupModalOpen(false)} className="px-4 py-2 text-gray-500 hover:bg-gray-100 rounded-lg font-bold">Cancelar</button>
-                            <button type="button" onClick={() => renameGroupMutation.mutate({ oldName: groupFormData.oldName, newName: groupFormData.newName })} className="px-6 py-2 bg-indigo-600 text-white font-black rounded-lg">Guardar</button>
+                            <button type="button" onClick={() => renameGroup({ oldName: groupFormData.oldName, newName: groupFormData.newName })} className="px-6 py-2 bg-indigo-600 text-white font-black rounded-lg">Guardar</button>
                         </div>
                     </div>
                 </div>
@@ -584,7 +624,7 @@ const PoliciesPage = () => {
                             <button type="button" onClick={() => { setIsCreateGroupModalOpen(false); setNewGroupName(''); }} className="px-4 py-2 text-gray-500 hover:bg-gray-100 rounded-lg font-bold">Cancelar</button>
                             <button
                                 type="button"
-                                onClick={() => createGroupMutation.mutate(newGroupName.trim())}
+                                onClick={() => createGroup(newGroupName.trim())}
                                 disabled={newGroupName.trim() === ''}
                                 className="px-6 py-2 bg-indigo-600 text-white font-black rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
                             >Crear</button>
