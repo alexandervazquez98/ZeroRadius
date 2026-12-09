@@ -2,33 +2,14 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api';
 import { parseServerTime, toServerTime } from '../utils/serverTime';
-import { Search, Filter, CheckCircle, Clock, AlertCircle } from 'lucide-react';
+import { Filter, CheckCircle, Clock, AlertCircle, Eye } from 'lucide-react';
 import NasSyslogStatusCard from '../components/NasSyslogStatusCard';
-
-const SEVERITY_LABELS = {
-    0: 'Emergency',
-    1: 'Alert',
-    2: 'Critical',
-    3: 'Error',
-    4: 'Warning',
-    5: 'Notice',
-    6: 'Info',
-    7: 'Debug',
-};
-
-const SEVERITY_COLORS = {
-    0: 'bg-red-600 text-white',
-    1: 'bg-red-500 text-white',
-    2: 'bg-orange-500 text-white',
-    3: 'bg-red-400 text-white',
-    4: 'bg-yellow-500 text-white',
-    5: 'bg-blue-500 text-white',
-    6: 'bg-slate-500 text-white',
-    7: 'bg-slate-300 text-slate-700',
-};
+import SyslogEventModal from '../components/SyslogEventModal';
+import { SEVERITY_LABELS, SEVERITY_COLORS, getHashStatus } from '../constants/syslog';
 
 const SyslogDashboard = () => {
     const [limit, setLimit] = useState(50);
+    const [selectedEvent, setSelectedEvent] = useState(null);
     // Keyset pagination: cursors[i] fetches page i + 1 (null = newest page).
     const [cursors, setCursors] = useState([null]);
     const cursor = cursors[cursors.length - 1];
@@ -74,12 +55,6 @@ const SyslogDashboard = () => {
     // FastAPI validation errors carry a list in `detail`; show only plain strings.
     const errorMessage = typeof detail === 'string' ? detail : error?.message;
     const formatWindow = (value) => parseServerTime(value).format('YYYY-MM-DD HH:mm');
-
-    const getHashStatus = (event) => {
-        if (!event.hash) return { status: 'pending', label: 'Pending', color: 'text-amber-500', bg: 'bg-amber-100' };
-        if (event.previous_hash) return { status: 'verified', label: 'Verified', color: 'text-emerald-600', bg: 'bg-emerald-100' };
-        return { status: 'pending', label: 'Pending', color: 'text-amber-500', bg: 'bg-amber-100' };
-    };
 
     return (
         <div className="space-y-6 pb-10">
@@ -182,11 +157,13 @@ const SyslogDashboard = () => {
                                     <tr>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Timestamp</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Device IP</th>
+                                        <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">NAS Name</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Facility</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Severity</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Program</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Message</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Hash Status</th>
+                                        <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
@@ -199,6 +176,11 @@ const SyslogDashboard = () => {
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap text-xs font-mono text-slate-700">
                                                     {event.device_ip}
+                                                </td>
+                                                <td className="px-4 py-3 whitespace-nowrap text-xs">
+                                                    {event.nas_name
+                                                        ? <span className="text-slate-700 font-medium">{event.nas_name}</span>
+                                                        : <span className="text-slate-400 italic">Unregistered</span>}
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-500">
                                                     {event.facility ?? '-'}
@@ -225,6 +207,16 @@ const SyslogDashboard = () => {
                                                         )}
                                                         {hashStatus.label}
                                                     </span>
+                                                </td>
+                                                <td className="px-4 py-3 whitespace-nowrap text-right">
+                                                    <button
+                                                        onClick={() => setSelectedEvent(event)}
+                                                        className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
+                                                        aria-label="View details"
+                                                        title="View details"
+                                                    >
+                                                        <Eye size={14} /> View
+                                                    </button>
                                                 </td>
                                             </tr>
                                         );
@@ -270,6 +262,10 @@ const SyslogDashboard = () => {
                         </div>
                     </div>
                 </>
+            )}
+
+            {selectedEvent && (
+                <SyslogEventModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />
             )}
         </div>
     );
