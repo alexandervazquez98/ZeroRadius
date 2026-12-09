@@ -149,7 +149,7 @@ The Syslog dashboard shows this as the "NAS not sending syslog" card
 ### 2.4 Dashboard table and event details
 
 The events table shows the NAS name next to the device IP ("Unregistered" when
-`nas_name` is `null`). Long messages are cut off in the table; the **View**
+`nas_name` is `null`). Long messages are cut off in the table; the eye-icon **View details**
 button on each row opens a detail modal
 (`frontend/src/components/SyslogEventModal.jsx`) with:
 
