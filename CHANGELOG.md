@@ -16,7 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **syslog:** the Syslog dashboard table shows the registered NAS name next to
   the device IP, and `GET /syslog` returns it as `nas_name` (#187).
-- **syslog:** a View button on each event opens a detail modal with the full
+- **syslog:** a View details button (eye icon) on each event opens a detail modal with the full
   message, local and UTC time, NAS, severity, facility, program and hash chain
   values (#187).
 

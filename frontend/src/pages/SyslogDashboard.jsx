@@ -163,7 +163,7 @@ const SyslogDashboard = () => {
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Program</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Message</th>
                                         <th className="px-4 py-3 text-left text-[9px] font-black text-slate-400 uppercase tracking-widest">Hash Status</th>
-                                        <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
+                                        <th className="px-2 py-3"><span className="sr-only">Actions</span></th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
@@ -208,14 +208,14 @@ const SyslogDashboard = () => {
                                                         {hashStatus.label}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3 whitespace-nowrap text-right">
+                                                <td className="px-2 py-3 whitespace-nowrap text-right">
                                                     <button
                                                         onClick={() => setSelectedEvent(event)}
-                                                        className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
+                                                        className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800"
                                                         aria-label="View details"
                                                         title="View details"
                                                     >
-                                                        <Eye size={14} /> View
+                                                        <Eye size={16} />
                                                     </button>
                                                 </td>
                                             </tr>
