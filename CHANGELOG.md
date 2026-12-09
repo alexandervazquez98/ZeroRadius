@@ -18,6 +18,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   again, Esc or the × control), the header **Add Policy** lets you pick any
   user, and deleting a user's last policy returns the panel to its empty
   state (#150).
+- RADIUS Policies: creating a policy no longer adds a
+  `Description := 'Created via UI'` reply attribute. A new policy stays in the
+  UI, marked unsaved, until its first attribute is saved (#151).
+- Migration `i0123da` removes existing `Description := 'Created via UI'` rows
+  from policies that have other attributes. A policy whose only row is that
+  placeholder keeps it, so it stays listed (#151).
 
 ---
 
