@@ -12,6 +12,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.9.0] - 2026-12-09
+
+Syslog dashboard: NAS names and an event detail view.
+
+> **Upgrade note:** rebuild backend and frontend
+> (`docker compose up -d --build backend frontend`). No database migration.
+
 ### Added
 
 - **syslog:** the Syslog dashboard table shows the registered NAS name next to
@@ -626,7 +635,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.2...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.9.0...HEAD
+[v1.9.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.2...v1.9.0
 [v1.8.2]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.1...v1.8.2
 [v1.8.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.0...v1.8.1
 [v1.8.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.7.0...v1.8.0
