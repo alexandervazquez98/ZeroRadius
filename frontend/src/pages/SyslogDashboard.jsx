@@ -193,7 +193,7 @@ const SyslogDashboard = () => {
                                                 <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-500">
                                                     {event.program || '-'}
                                                 </td>
-                                                <td className="px-4 py-3 text-xs text-slate-600 max-w-md truncate" title={event.message}>
+                                                <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={event.message}>
                                                     {event.message}
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap">
