@@ -9,7 +9,7 @@ inputs:
   - certs/ at the project root for TLS
   - host bind ports: 3009, 443, 1812/udp, 1813/udp, 514/udp, **8000 (backend API, loopback only)**
 outputs:
-  - All 5 containers `healthy`
+  - All 6 containers `healthy` (db, radius, backend, syslog, frontend, backup)
   - GET http://localhost:8000/health → 200
   - GET http://localhost:8000/docs → 200 (Swagger UI)
 ---
@@ -116,7 +116,7 @@ docker exec -it radius-backend python -m scripts.seed_admin \
 ### 3.2 Stack variants
 
 ```bash
-# Production-style main stack (5 containers, persistent volume)
+# Production-style main stack (6 containers, persistent volume)
 docker compose up -d --build
 
 # Linux networking override (host net on radius)
@@ -305,19 +305,144 @@ docker exec radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb-dump 
 
 ### 6.5 Upgrades
 
+Use the same compose files the server runs today. `scripts/start.sh` adds
+`docker-compose.linux.yml` on Linux (host networking for `radius`), so do not
+switch a server started with plain `docker compose` to `start.sh` during an
+upgrade: that also changes its networking. Below, `$DC` stands for that
+command, for example:
+
 ```bash
-git pull
-docker compose build --pull              # rebuild with latest base images
-docker compose up -d                     # rolling restart
-docker exec radius-backend python -m scripts.alembic upgrade head   # apply pending migrations
-docker exec radius-backend python -m scripts.alembic stamp head    # only on first deploy from init.sql
-docker exec radius-backend python -m scripts.seed_admin --check   # confirm admin still exists
+DC="docker compose"                      # plain docker-compose.yml
+DC="bash scripts/start.sh"               # servers started with start.sh
 ```
 
-When a release adds columns that FreeRADIUS writes (for example
-`node_name`), run `docker compose up -d backend` before the full
-`docker compose up -d`: the backend applies migrations on startup, and
-FreeRADIUS must not write a column that does not exist yet.
+General procedure:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z  # or: git pull --ff-only on main
+$DC build --pull                         # rebuild with latest base images
+$DC up -d backend                        # applies migrations at start
+$DC up -d                                # everything else
+docker exec radius-backend python -m scripts.alembic current   # check the revision
+```
+
+- The backend runs `alembic upgrade head` itself at start (log line
+  `Alembic migrations applied successfully`). Do **not** also run it by hand
+  right after `up`: the two runs can collide. Check with `current` instead.
+- When a release adds columns or tables that FreeRADIUS writes (for example
+  `node_name`, `node_heartbeats`), `up -d backend` must come before the full
+  `up -d`: FreeRADIUS must not write a column that does not exist yet.
+- `up -d backend` also recreates `radius-db` when its configuration changed
+  (it is a dependency), and so does any edit to `.env` (`radius-db` reads it
+  with `env_file`). Either briefly cuts FreeRADIUS off from the database: do
+  it in a maintenance window.
+
+#### Upgrading an existing server to v1.10.0
+
+v1.10.0 brings the HA work. A single server keeps working as before
+(`NODE_ROLE` defaults to `primary`; replicas and monitoring are opt-in), but
+the upgrade restarts the database and adds a backup service. Plan about
+15 minutes of maintenance; RADIUS is cut off from the database for a few
+seconds while `radius-db` restarts.
+
+1. **Back up and keep rollback images** (the tags let you go back without
+   rebuilding):
+
+   ```bash
+   docker exec radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb-dump -uroot \
+       --single-transaction --routines --triggers "$MYSQL_DATABASE"' \
+       | gzip > ~/zr-before-v1.10.0-$(date +%F).sql.gz
+   cp .env ~/zr-env-before-v1.10.0
+   for c in radius-backend radius-frontend radius-server radius-syslog; do
+       img=$(docker inspect -f '{{.Config.Image}}' "$c")
+       docker tag "$img" "${img%%:*}:rollback-v1.9.0"
+   done
+   docker exec radius-backend python -m scripts.alembic current   # i0123da on v1.9.0
+   ```
+
+   On a large `syslog_events` table, add
+   `--ignore-table="$MYSQL_DATABASE".syslog_events` to the dump to keep it
+   fast; syslog then cannot be restored from this dump.
+
+2. **Get the release:**
+
+   ```bash
+   git fetch --tags && git checkout v1.10.0
+   ```
+
+3. **Complete `.env`.** List the settings `.env.example` has and your `.env`
+   lacks:
+
+   ```bash
+   comm -13 <(grep -oE '^[A-Z][A-Z0-9_]*=' .env | sort -u) \
+            <(grep -oE '^#? ?[A-Z][A-Z0-9_]*=' .env.example | tr -d '# ' | sort -u)
+   ```
+
+   Every new setting has a working default; set at least these on a single
+   server:
+
+   | Setting | Why |
+   |---|---|
+   | `BACKUP_DIR` | the new `backup` service writes there; default `./backups` is the server's own disk. Mount a directory from another machine first ([backup-runbook.md](backup-runbook.md) "Set it up") |
+   | `SYSLOG_API_KEY` | if unset, the syslog ingest is not checked (`openssl rand -hex 16`) |
+   | `RADIUS_STATUS_SECRET` | if unset, the Nodes page shows Status-Server `disabled` (`openssl rand -hex 16`) |
+   | `NTP_SERVER` | if unset, the NTP indicator shows "not configured" |
+
+   Keep `NODE_NAME` as it is: it is already stored in Sessions and the access
+   log, and it derives the MariaDB `server_id`.
+
+4. **Build and start the backend first:**
+
+   ```bash
+   $DC build --pull
+   $DC up -d backend
+   docker logs radius-backend 2>&1 | grep -E "Alembic migrations applied|ERROR"
+   docker exec radius-backend python -m scripts.alembic current   # j0123db (head)
+   ```
+
+   This restarts `radius-db` with binary logging on (GTID, kept
+   `DB_BINLOG_EXPIRE_DAYS`, default 7 days: plan the disk space) and applies
+   migrations `h0123d9` (tables `node_heartbeats`, `ha_beacon`) and `j0123db`
+   (merge, no changes).
+
+5. **Start the rest:**
+
+   ```bash
+   $DC up -d
+   $DC ps            # radius-backup is new; all services Up / healthy
+   ```
+
+   `radius-server` and `radius-syslog` are recreated (heartbeat, disk queue on
+   the new `syslog_spool` volume) and `radius-backup` takes the first full
+   backup right away.
+
+6. **Check:**
+
+   - [ ] The sidebar shows `v1.10.0`; you can log in.
+   - [ ] **Nodes** page: one node, `primary`, green (after up to
+         `HEARTBEAT_INTERVAL`, 60 s).
+   - [ ] **Backup** indicator green; `docker logs radius-backup` shows
+         `Full backup done` and `BACKUP_DIR/full/` holds the file.
+   - [ ] A NAS user can log in; Sessions and the access log show it.
+   - [ ] Syslog from a NAS keeps arriving in the Syslog view.
+
+**Rolling back to v1.9.0.** v1.9.0 does not know revision `j0123db` and its
+backend refuses to start on it, so undo the migrations first, while the
+v1.10.0 backend still runs:
+
+```bash
+docker exec radius-backend python -m scripts.alembic downgrade g0123d8
+git checkout v1.9.0
+for c in radius-backend radius-frontend radius-server radius-syslog; do
+    img=$(docker inspect -f '{{.Config.Image}}' "$c"); img=${img%%:*}
+    docker tag "$img:rollback-v1.9.0" "$img:latest"
+done
+$DC up -d --remove-orphans      # removes radius-backup; v1.9.0 re-applies i0123da (no change)
+```
+
+`downgrade g0123d8` drops `node_heartbeats` and `ha_beacon`; nothing else
+loses data. If the backend cannot start at all, restore the dump from step 1
+instead.
 
 `scripts.alembic` is a thin wrapper that forwards every argument to
 `alembic.command.<subcommand>`, so `python -m scripts.alembic current`,
@@ -327,7 +452,7 @@ the Alembic surface also work.
 **First-deploy note (issue #75):** on a brand-new database initialized
 from `database/init.sql`, the backend startup hook automatically detects
 that `alembic_version` is empty / missing and stamps at head instead of
-running the chain. The explicit `stamp head` shown above is only needed
+running the chain. Run `python -m scripts.alembic stamp head` by hand only
 if you bypass the backend startup (e.g. when the container is stopped).
 
 The Alembic chain is idempotent; **never** edit migrations that have been

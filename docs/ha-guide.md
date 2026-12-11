@@ -60,8 +60,10 @@ Every node needs the same ZeroRadius version and a synchronized clock (set
 
 ### Step 1: install the primary
 
-Install ZeroRadius as a normal server ([deployment.md](deployment.md) §3),
-then add to its `.env`:
+Install ZeroRadius as a normal server ([deployment.md](deployment.md) §3)
+or, if a server already runs an older version, upgrade it first
+([deployment.md](deployment.md) §6.5, "Upgrading an existing server to
+v1.10.0"). Then add to its `.env`:
 
 ```bash
 NODE_ROLE=primary
