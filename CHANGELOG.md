@@ -12,6 +12,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.10.0] - 2026-12-10
+
+High availability (HA epic #162, phases 2-4): per-site read-only replicas,
+scripts to join, promote and repoint them, scheduled backups with
+point-in-time recovery, node heartbeat and Nodes page, and optional
+Prometheus/Grafana/Alertmanager monitoring.
+
+> **Upgrade note:** a single server keeps working as before: `NODE_ROLE`
+> defaults to `primary`, and replicas and monitoring are opt-in.
+> Rebuild and restart everything (`docker compose up -d --build`).
+> - The backend applies migrations `h0123d9` (tables `node_heartbeats` and
+>   `ha_beacon`) and `j0123db` (merge, no changes) at start.
+> - `radius-db` restarts with binary logging on, which briefly cuts
+>   FreeRADIUS off from the database; plan for a week of binary logs on disk.
+> - The new `backup` service starts by default and writes to `BACKUP_DIR`
+>   (`./backups` if unset); point it at storage on another machine.
+> - The new `syslog_spool` volume is created automatically.
+
 ### Added
 
 - **Replica nodes for high availability** (HA epic, #154). The new
@@ -756,7 +776,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.0...HEAD
+[v1.10.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.9.0...v1.10.0
 [v1.9.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.2...v1.9.0
 [v1.8.2]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.1...v1.8.2
 [v1.8.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.0...v1.8.1
