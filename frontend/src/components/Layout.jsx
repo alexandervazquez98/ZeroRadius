@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import NTPIndicator from './NTPIndicator';
 import LogViewer from './LogViewer';
 import SessionManager from './SessionManager';
+import { version } from '../../package.json';
 
 const Layout = () => {
     const location = useLocation();
@@ -77,7 +78,7 @@ const Layout = () => {
                         <span>Logout</span>
                     </button>
                     <div className="mt-4 text-xs text-slate-500 text-center">
-                        v1.0.0
+                        v{version}
                     </div>
                 </div>
             </aside>
