@@ -12,6 +12,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.10.1] - 2026-12-11
+
+Documentation for upgrading to v1.10.0, from the first real upgrade.
+
+> **Upgrade note:** no application changes (docs, `.env.example` and the
+> executable bit of `scripts/start.sh`). A server on v1.10.0 needs nothing; the
+> sidebar keeps showing `v1.10.0` until the frontend is rebuilt. Servers on
+> v1.9.0 or older: follow `docs/deployment.md` §6.5 "Upgrading an existing
+> server to v1.10.0" with this tag.
+
 ### Changed
 
 - **`.env.example` lists every setting a server needs.** It adds
@@ -802,7 +814,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.1...HEAD
+[v1.10.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.0...v1.10.1
 [v1.10.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.9.0...v1.10.0
 [v1.9.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.2...v1.9.0
 [v1.8.2]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.1...v1.8.2
