@@ -97,6 +97,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Migrations run again after merging v1.9.0 into the HA work.** The HA
+  migration `h0123d9` and the v1.8.2 migration `i0123da` both followed
+  `g0123d8`, which left two Alembic heads and stopped the backend from
+  migrating at start. The empty merge migration `j0123db` joins them; it
+  changes no schema or data.
 - **A demoted primary no longer comes back writable** (#179). After a
   promotion the old primary's containers still say `NODE_ROLE=primary` and
   restart on their own when its host returns. With the new optional
