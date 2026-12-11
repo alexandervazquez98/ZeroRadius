@@ -1,0 +1,121 @@
+# -*- text -*-
+#
+# Node heartbeat (HA epic, #158). Two virtual servers:
+#
+#   heartbeat           receives the local Accounting-Request that
+#                       heartbeat.sh sends every HEARTBEAT_INTERVAL seconds and
+#                       queues it in buffer/heartbeat (mods/buffer).
+#   buffered-heartbeat  replays that queue into node_heartbeats on the primary,
+#                       retrying until the primary answers, so a cut link
+#                       loses no heartbeat (the page shows it red by its
+#                       sent_at, not by when it arrives).
+#
+# Isolation from accounting: the heartbeat server never writes the acct or
+# postauth queues, buffered-heartbeat owns only the buffer/heartbeat files, and
+# no query was added to the sql module. The write is one `%{sql_primary:...}`
+# expansion on the existing sql_primary connection, so buffered-acct and
+# buffered-postauth keep exactly their queries.
+#
+# Packet attributes (see heartbeat.sh):
+#   Event-Timestamp     send time (sent_at)
+#   Acct-Input-Packets  queue backlog
+#   Connect-Info        Status-Server probe: ok | failed | disabled
+#   Acct-Output-Packets replication lag in seconds, added by the heartbeat
+#                       server on a replica (absent = unknown/primary = NULL)
+#
+# Values reach SQL only as integers or as fixed literals chosen below, never
+# as raw packet strings.
+
+server heartbeat {
+	listen {
+		type = acct
+		ipv4addr = 127.0.0.1
+		port = $ENV{HEARTBEAT_PORT}
+	}
+
+	# Only this container: a per-start random secret known to heartbeat.sh.
+	client heartbeat {
+		ipaddr = 127.0.0.1
+		secret = $ENV{HEARTBEAT_SECRET}
+		require_message_authenticator = yes
+	}
+
+	accounting {
+		update control {
+			Tmp-String-1 := "$ENV{NODE_ROLE}"
+		}
+
+		# A replica reads its lag from the local database: seconds since the
+		# primary's last ha_beacon beat, which replication brings here. If
+		# the table or row is missing the lag stays unknown.
+		if (&control:Tmp-String-1 == "replica") {
+			update control {
+				Tmp-String-0 := "%{sql:SELECT GREATEST(0, TIMESTAMPDIFF(SECOND, beat_at, UTC_TIMESTAMP(6))) FROM ha_beacon WHERE id = 1}"
+			}
+			if (&control:Tmp-String-0 =~ /^[0-9]+$/) {
+				update request {
+					Acct-Output-Packets := "%{control:Tmp-String-0}"
+				}
+			}
+		}
+
+		buffer_heartbeat
+	}
+}
+
+server buffered-heartbeat {
+	listen {
+		type = detail
+		filename = "${radacctdir}/buffer/heartbeat/detail-*"
+		load_factor = 10
+		poll_interval = 1
+		retry_interval = 10
+	}
+
+	accounting {
+		# Fixed literals for the optional and free-text fields.
+		update control {
+			Tmp-String-2 := "failed"
+			Tmp-String-3 := "NULL"
+			Tmp-String-4 := "NULL"
+		}
+		if (&Connect-Info == "ok") {
+			update control {
+				Tmp-String-2 := "ok"
+			}
+		}
+		elsif (&Connect-Info == "disabled") {
+			update control {
+				Tmp-String-2 := "disabled"
+			}
+		}
+		if (&Acct-Output-Packets) {
+			update control {
+				Tmp-String-3 := "%{integer:Acct-Output-Packets}"
+			}
+		}
+		if (&Acct-Input-Packets) {
+			update control {
+				Tmp-String-4 := "%{integer:Acct-Input-Packets}"
+			}
+		}
+
+		# Upsert by node. first_seen_at is set only on insert. A heartbeat
+		# older than the stored one (a late replay) keeps every stored
+		# column; sent_at is assigned last because MariaDB evaluates the
+		# assignments left to right and later ones see the earlier results.
+		# The result is the number of affected rows (0 when nothing changed).
+		update control {
+			Tmp-String-0 := "%{sql_primary:INSERT INTO node_heartbeats (node_name, node_role, sent_at, received_at, first_seen_at, replication_lag_seconds, queue_backlog, status_server) VALUES ('$ENV{NODE_NAME}', '$ENV{NODE_ROLE}', TIMESTAMPADD(SECOND, %{%{integer:Event-Timestamp}:-%l}, '1970-01-01 00:00:00'), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), %{control:Tmp-String-3}, %{control:Tmp-String-4}, '%{control:Tmp-String-2}') ON DUPLICATE KEY UPDATE node_role = IF(VALUES(sent_at) >= sent_at, VALUES(node_role), node_role), received_at = IF(VALUES(sent_at) >= sent_at, VALUES(received_at), received_at), replication_lag_seconds = IF(VALUES(sent_at) >= sent_at, VALUES(replication_lag_seconds), replication_lag_seconds), queue_backlog = IF(VALUES(sent_at) >= sent_at, VALUES(queue_backlog), queue_backlog), status_server = IF(VALUES(sent_at) >= sent_at, VALUES(status_server), status_server), sent_at = IF(VALUES(sent_at) >= sent_at, VALUES(sent_at), sent_at)}"
+		}
+
+		# A failed write expands to nothing: fail keeps the record queued and
+		# the detail reader retries it after retry_interval.
+		if (&control:Tmp-String-0 =~ /^[0-9]+$/) {
+			ok
+		}
+		else {
+			fail
+		}
+	}
+}

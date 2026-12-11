@@ -1,0 +1,34 @@
+# Replica node override (HA #154)
+#
+# A replica site runs `db` (read-only GTID replica), `radius` (authenticates
+# from the local replica, queues writes for the primary) and `syslog`, which
+# forwards the site's syslog to the primary's ingest (#156) and keeps it in a
+# disk queue while the primary is unreachable. The admin panel and backend run
+# only on the primary, so they are moved behind a profile that is never
+# enabled.
+#
+# Applied automatically by scripts/start.sh when NODE_ROLE=replica.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.linux.yml \
+#          -f docker-compose.replica.yml up -d
+
+services:
+  backend:
+    profiles: ["primary-only"]
+  frontend:
+    profiles: ["primary-only"]
+  # Backups are taken on the primary (#157); a promoted replica starts it.
+  backup:
+    profiles: ["primary-only"]
+  syslog:
+    # No local backend to wait for.
+    depends_on: !reset {}
+    environment:
+      # The primary's ingest through its panel, e.g.
+      # https://zeroradius.example.net/api/syslog/ingest (same SYSLOG_API_KEY).
+      BACKEND_URL: "${SYSLOG_FORWARD_URL:?set SYSLOG_FORWARD_URL on a replica (docs/deployment.md 6.7)}"
+      # true (system CAs), false, or a CA file such as /etc/zr-certs/primary.crt
+      TLS_VERIFY: "${SYSLOG_FORWARD_TLS_VERIFY:-true}"
+      # Room for a long link cut (events, oldest dropped first).
+      MAX_BUFFER: "${SYSLOG_MAX_BUFFER:-1000000}"
+    volumes:
+      - ./certs:/etc/zr-certs:ro

@@ -612,3 +612,41 @@ class SyslogEvent(Base):
         Index("idx_syslog_device_received", "device_ip", "received_at"),
         Index("idx_syslog_hash_pending", "hash", mysql_length={"hash": 1}),
     )
+
+
+# HA node heartbeat (#158): one row per node, written by the primary's
+# heartbeat replay (radius/), read by GET /nodes.
+class NodeHeartbeat(Base):
+    __tablename__ = "node_heartbeats"
+
+    node_name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    node_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Node clock, UTC.
+    sent_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    # Primary clock when written, UTC.
+    received_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    first_seen_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    replication_lag_seconds: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
+    queue_backlog: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # ok | failed | disabled
+    status_server: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+# HA replication-lag beacon (#158): the primary's backend rewrites row 1 every
+# 10 s; replication carries it to the replicas, which read their lag from it.
+class HaBeacon(Base):
+    __tablename__ = "ha_beacon"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    # Primary clock, UTC.
+    beat_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )

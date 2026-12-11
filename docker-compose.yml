@@ -14,10 +14,16 @@ services:
     # The image default (128M) is too small for a large syslog_events table;
     # raise MARIADB_INNODB_BUFFER_POOL_SIZE in .env on hosts with spare RAM.
     command: --innodb-buffer-pool-size=${MARIADB_INNODB_BUFFER_POOL_SIZE:-128M}
+    # Writes the HA role options (binlog/GTID, read_only on replicas), then
+    # runs the image entrypoint with the command above.
+    entrypoint: ["sh", "/usr/local/bin/zr-node-role.sh"]
     env_file:
       - .env
     environment:
       TZ: UTC
+      NODE_ROLE: "${NODE_ROLE:-primary}"
+      NODE_NAME: "${NODE_NAME:-node-1}"
+      DB_BINLOG_EXPIRE_DAYS: "${DB_BINLOG_EXPIRE_DAYS:-7}"
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       MYSQL_USER: ${MYSQL_USER}
@@ -25,6 +31,7 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./database/node-role.sh:/usr/local/bin/zr-node-role.sh:ro
       - db_data:/var/lib/mysql
     healthcheck:
       test: [ "CMD-SHELL", "mysqladmin ping -h localhost -u root -p${MYSQL_ROOT_PASSWORD} || exit 1" ]
@@ -50,6 +57,12 @@ services:
       DB_USER: ${MYSQL_USER}
       DB_PASS: ${MYSQL_PASSWORD}
       DB_NAME: ${MYSQL_DATABASE}
+      # HA topology (#154): reads from DB_LOCAL_HOST (default DB_HOST), queued
+      # writes to DB_PRIMARY_HOST (default: local; required on a replica)
+      NODE_ROLE: "${NODE_ROLE:-primary}"
+      DB_LOCAL_HOST: "${DB_LOCAL_HOST:-}"
+      DB_PRIMARY_HOST: "${DB_PRIMARY_HOST:-}"
+      DB_PRIMARY_PORT: "${DB_PRIMARY_PORT:-}"
       # yes = run freeradius -X (logs decrypted PAP passwords; troubleshooting only)
       RADIUS_DEBUG: "${RADIUS_DEBUG:-no}"
       # NAS client cache (s): NAS secret changes/deletes apply within this time
@@ -62,6 +75,9 @@ services:
       RADIUS_STATUS_SECRET: "${RADIUS_STATUS_SECRET:-}"
       RADIUS_STATUS_PORT: "${RADIUS_STATUS_PORT:-18121}"
       RADIUS_STATUS_CLIENT_NETWORK: "${RADIUS_STATUS_CLIENT_NETWORK:-127.0.0.1/32}"
+      # Node heartbeat (#158): seconds between heartbeats, local listener port
+      HEARTBEAT_INTERVAL: "${HEARTBEAT_INTERVAL:-60}"
+      HEARTBEAT_PORT: "${HEARTBEAT_PORT:-18122}"
       TZ: UTC
     volumes:
       - /etc/localtime:/etc/localtime:ro
@@ -95,6 +111,8 @@ services:
       # Same named volume as the radius service — read-only here so the
       # backend can serve the CA cert via /nas without writing.
       - radius_certs:/app/radius-certs:ro
+      # Last backup results, for the panel's backup alert (#157).
+      - backup_state:/var/lib/zr-backup:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp:/tmp:ro
       - /etc/localtime:/etc/localtime:ro
@@ -131,12 +149,16 @@ services:
       API_KEY: ${SYSLOG_API_KEY:-syslog-secret-key}
       BATCH_SIZE: "${SYSLOG_BATCH_SIZE:-200}"
       BATCH_TIMEOUT: "${SYSLOG_BATCH_TIMEOUT:-2}"
-      # Events kept in memory while the backend is down (oldest dropped first)
+      # Events queued while the backend is down (oldest dropped first)
       MAX_BUFFER: "${SYSLOG_MAX_BUFFER:-50000}"
       # Optional safety net, e.g. "notice" drops info/debug. Empty = keep all.
       SYSLOG_MIN_SEVERITY: "${SYSLOG_MIN_SEVERITY:-}"
+      # Disk queue (#156): events wait here, across restarts, while the
+      # backend (or, on a replica, the primary) is unreachable.
+      SPOOL_PATH: /var/spool/zr-syslog/queue.db
     volumes:
       - /etc/localtime:/etc/localtime:ro
+      - syslog_spool:/var/spool/zr-syslog
     depends_on:
       backend:
         condition: service_healthy
@@ -156,6 +178,97 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ./certs:/etc/nginx/certs
 
+  # Nightly full backup + binlog archive for point-in-time recovery (#157).
+  # Point BACKUP_DIR at a directory mounted from another machine (NFS/SMB):
+  # a backup on the server's own disk is lost with the server.
+  # Restore: scripts/backup/restore.sh (docs/backup-runbook.md).
+  backup:
+    restart: unless-stopped
+    logging: *default-logging
+    # Same image as db: mariadb-backup must match the server version.
+    image: mariadb:10.11
+    container_name: radius-backup
+    entrypoint: ["bash", "/usr/local/bin/zr-backup.sh", "loop"]
+    env_file:
+      - .env
+    environment:
+      TZ: UTC
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    volumes:
+      - ./scripts/backup/zr-backup.sh:/usr/local/bin/zr-backup.sh:ro
+      # mariadb-backup copies the data files and the binlogs from here.
+      - db_data:/var/lib/mysql:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+      - backup_state:/var/lib/zr-backup
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # --- Metrics exporters (#159), optional: COMPOSE_PROFILES=metrics -----------
+  # Run on every node (primary and replica). Prometheus runs on a separate
+  # monitoring host (docs/monitoring.md) and scrapes these ports. They publish
+  # on METRICS_BIND_ADDRESS (default loopback): set it to the address the
+  # monitoring host reaches and firewall it to that host.
+  # Run scripts/monitoring/create-exporter-user.sh once on the primary first.
+  mysqld-exporter:
+    profiles: ["metrics"]
+    restart: unless-stopped
+    logging: *default-logging
+    image: prom/mysqld-exporter:v0.21.0
+    container_name: radius-mysqld-exporter
+    command:
+      - "--mysqld.address=db:3306"
+      - "--mysqld.username=${METRICS_DB_USER:-zr_metrics}"
+      - "--web.listen-address=:9104"
+    environment:
+      TZ: UTC
+      # Read by the exporter itself, so it never shows on a command line.
+      MYSQLD_EXPORTER_PASSWORD: "${METRICS_DB_PASSWORD:-}"
+    ports:
+      - "${METRICS_BIND_ADDRESS:-127.0.0.1}:9104:9104"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # FreeRADIUS Status-Server exporter (requests, accepts/rejects, queues,
+  # latency). There is no official image: it is built here from the pinned
+  # upstream release binary (checksum verified; linux/amd64 only).
+  # Needs RADIUS_STATUS_SECRET. Bridge networking (this file) reaches the
+  # `radius` service by name, so the exporter's source address is its
+  # container address: set RADIUS_STATUS_CLIENT_NETWORK to the compose
+  # network's subnet (docker network inspect <project>_default) instead of the
+  # 127.0.0.1/32 default. On Linux the override runs it on the host network.
+  radius-exporter:
+    profiles: ["metrics"]
+    restart: unless-stopped
+    logging: *default-logging
+    build:
+      context: ./scripts/monitoring
+      dockerfile_inline: |
+        FROM alpine:3.20
+        ARG EXPORTER_VERSION=0.2.0
+        ARG EXPORTER_SHA256=47fb41c85ee3fe932d6923c9b2df7baf48540ea8188824075ec54c17860ca576
+        RUN wget -q -O /tmp/e.tgz "https://github.com/bvantagelimited/freeradius_exporter/releases/download/$${EXPORTER_VERSION}/freeradius_exporter-$${EXPORTER_VERSION}-amd64.tar.gz" \
+         && echo "$${EXPORTER_SHA256}  /tmp/e.tgz" | sha256sum -c - \
+         && tar -xzf /tmp/e.tgz -C /tmp \
+         && install -m 0755 "/tmp/freeradius_exporter-$${EXPORTER_VERSION}-amd64/freeradius_exporter" /usr/local/bin/freeradius_exporter \
+         && rm -rf /tmp/e.tgz /tmp/freeradius_exporter-*
+        USER nobody
+        ENTRYPOINT ["/usr/local/bin/freeradius_exporter"]
+    image: zeroradius/radius-exporter:0.2.0
+    container_name: radius-radius-exporter
+    command:
+      - "--radius.address=radius:${RADIUS_STATUS_PORT:-18121}"
+      - "--web.listen-address=:9812"
+    environment:
+      TZ: UTC
+      # Read by the exporter itself, so it never shows on a command line.
+      RADIUS_SECRET: "${RADIUS_STATUS_SECRET:-}"
+    ports:
+      - "${METRICS_BIND_ADDRESS:-127.0.0.1}:9812:9812"
+    depends_on:
+      - radius
+
 volumes:
   db_data:
   # Shared between radius (read-write, entrypoint generates) and backend
@@ -165,3 +278,7 @@ volumes:
   radius_certs:
   # Store-and-forward queue of radius (#152)
   radius_buffer:
+  # Disk queue of the syslog forwarder (#156)
+  syslog_spool:
+  # Result of the last backup runs, read by the backend for the panel (#157)
+  backup_state:

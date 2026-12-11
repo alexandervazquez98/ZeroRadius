@@ -10,9 +10,21 @@
 
 services:
   db:
-    # Expose MariaDB on host loopback so radius (host network) can reach it
+    # Expose MariaDB on host loopback so radius (host network) can reach it.
+    # On an HA primary set DB_BIND_ADDRESS to the address replicas use (#154).
     ports:
-      - "127.0.0.1:3306:3306"
+      - "${DB_BIND_ADDRESS:-127.0.0.1}:3306:3306"
+
+  # Metrics exporter (#159): Status-Server listens on the radius container's
+  # host network, so the exporter joins it and queries 127.0.0.1. Host
+  # networking ignores `ports`, so it binds METRICS_BIND_ADDRESS itself.
+  # The default RADIUS_STATUS_CLIENT_NETWORK (127.0.0.1/32) is correct here.
+  radius-exporter:
+    network_mode: host
+    ports: !reset []
+    command:
+      - "--radius.address=127.0.0.1:${RADIUS_STATUS_PORT:-18121}"
+      - "--web.listen-address=${METRICS_BIND_ADDRESS:-127.0.0.1}:9812"
 
   radius:
     # Host networking — only works on Linux

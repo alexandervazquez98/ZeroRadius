@@ -821,6 +821,45 @@ class NTPStatusResponse(BaseModel):
     configured: bool = True
 
 
+class BackupRunResponse(BaseModel):
+    ok: bool
+    last_attempt: Optional[str] = None
+    last_success: Optional[str] = None
+    file: Optional[str] = None
+    error: Optional[str] = None
+
+
+class BackupStatusResponse(BaseModel):
+    alert: bool
+    reasons: List[str]
+    full: Optional[BackupRunResponse] = None
+    binlogs: Optional[BackupRunResponse] = None
+
+
+class NodeStatusResponse(BaseModel):
+    node_name: str
+    node_role: str
+    status: str  # green | yellow | red
+    reasons: List[str]
+    sent_at: Optional[str] = None
+    received_at: Optional[str] = None
+    first_seen_at: Optional[str] = None
+    replication_lag_seconds: Optional[int] = None
+    queue_backlog: Optional[int] = None
+    status_server: str
+
+
+class NodeThresholdsResponse(BaseModel):
+    stale_seconds: int
+    lag_warn_seconds: int
+    backlog_warn: int
+
+
+class NodesResponse(BaseModel):
+    nodes: List[NodeStatusResponse]
+    thresholds: NodeThresholdsResponse
+
+
 class ContainerStatsResponse(BaseModel):
     id: str
     name: str

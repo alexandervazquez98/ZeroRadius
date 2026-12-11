@@ -19,6 +19,8 @@ from app.routers import (
     network_segments,
     device_registry,
     circuits,
+    nodes,
+    metrics,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -450,6 +452,8 @@ app.include_router(network_segments.router)
 app.include_router(access_policies.router)
 app.include_router(device_registry.router)
 app.include_router(circuits.router)
+app.include_router(nodes.router)
+app.include_router(metrics.router)
 
 
 # ---------------------------------------------------------------------------
@@ -508,6 +512,8 @@ async def _syslog_integrity_loop() -> None:
 
 
 _syslog_partition_task: asyncio.Task | None = None
+_ha_beacon_task: asyncio.Task | None = None
+HA_BEACON_INTERVAL_SECONDS = 10
 SYSLOG_PARTITION_INTERVAL_SECONDS = 24 * 60 * 60
 
 
@@ -526,15 +532,42 @@ async def _syslog_partition_loop() -> None:
         await asyncio.sleep(SYSLOG_PARTITION_INTERVAL_SECONDS)
 
 
+async def _ha_beacon_loop() -> None:
+    """Primary only: rewrite ha_beacon every 10 s so replicas can measure lag (#158)."""
+    from app.db.session import SessionLocal  # type: ignore[attr-defined]
+    from app.services.node_status import write_beacon
+
+    while True:
+        try:
+            async with SessionLocal() as db:  # type: ignore[attr-defined]
+                await write_beacon(db)
+        except Exception as exc:  # pragma: no cover
+            logger.error("HA beacon job error: %s", exc)
+
+        await asyncio.sleep(HA_BEACON_INTERVAL_SECONDS)
+
+
 @app.on_event("startup")
 async def start_background_jobs() -> None:
     """Start the integrity hash background loop on application startup."""
     global _integrity_task, _syslog_integrity_task, _syslog_partition_task
+    global _ha_beacon_task
     _integrity_task = asyncio.create_task(_integrity_hash_loop())
-    _syslog_integrity_task = asyncio.create_task(_syslog_integrity_loop())
-    _syslog_partition_task = asyncio.create_task(_syslog_partition_loop())
     logger.info("Background integrity hash job started.")
-    logger.info("Background syslog integrity hash job started.")
+    # The syslog hash chain has one writer: the primary (#156). A backend
+    # started on a replica by mistake must never append to it.
+    if os.getenv("NODE_ROLE", "primary") == "primary":
+        _syslog_integrity_task = asyncio.create_task(_syslog_integrity_loop())
+        logger.info("Background syslog integrity hash job started.")
+        # Replicas measure their replication lag against this row (#158).
+        _ha_beacon_task = asyncio.create_task(_ha_beacon_loop())
+        logger.info("Background HA beacon job started.")
+    else:
+        logger.warning(
+            "NODE_ROLE=%s: syslog hash chain job not started (only the primary appends to it).",
+            os.getenv("NODE_ROLE"),
+        )
+    _syslog_partition_task = asyncio.create_task(_syslog_partition_loop())
     logger.info("Background syslog partition job started.")
 
 
@@ -542,6 +575,7 @@ async def start_background_jobs() -> None:
 async def stop_background_jobs() -> None:
     """Cancel background tasks gracefully on shutdown."""
     global _integrity_task, _syslog_integrity_task, _syslog_partition_task
+    global _ha_beacon_task
     if _integrity_task and not _integrity_task.done():
         _integrity_task.cancel()
         try:
@@ -557,6 +591,15 @@ async def stop_background_jobs() -> None:
         except asyncio.CancelledError:
             pass
     logger.info("Background syslog integrity hash job stopped.")
+
+    if _ha_beacon_task and not _ha_beacon_task.done():
+        _ha_beacon_task.cancel()
+        try:
+            await _ha_beacon_task
+        except asyncio.CancelledError:
+            pass
+    _ha_beacon_task = None
+    logger.info("Background HA beacon job stopped.")
 
     if _syslog_partition_task and not _syslog_partition_task.done():
         _syslog_partition_task.cancel()

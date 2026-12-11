@@ -12,11 +12,126 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Replica nodes for high availability** (HA epic, #154). The new
+  `NODE_ROLE` setting (`primary`, the default, or `replica`) selects what a
+  node runs. A replica runs only MariaDB, as a read-only GTID replica, and
+  FreeRADIUS, which authenticates from it and sends accounting and the
+  authentication log to `DB_PRIMARY_HOST` through the store-and-forward
+  queue, so a site keeps authenticating while the primary is unreachable.
+  `scripts/start.sh` leaves out the panel, backend and syslog on a replica.
+  New optional settings: `DB_LOCAL_HOST`, `DB_PRIMARY_PORT`,
+  `DB_BIND_ADDRESS` and `DB_BINLOG_EXPIRE_DAYS`.
+  `scripts/ha/replication-status.sh` shows replication and its lag. See
+  `docs/deployment.md` §6.7.
+- **Scripts to join, promote and repoint replicas** (HA epic, #155).
+  `scripts/ha/join-replica.sh` copies the database from the primary and
+  starts GTID replication in one run; `promote.sh` turns a replica into the
+  primary (and refuses while the old primary still accepts writes);
+  `repoint.sh` makes the other replicas follow the new primary. The new
+  `docs/ha-runbook.md` gives the failover order, including moving the stable
+  primary name. New settings: `DB_REPLICATION_PASSWORD` (required for these
+  scripts) and `DB_REPLICATION_USER` (default `zr_repl`).
+- **Syslog from replica sites** (HA epic, #156). A replica now runs the
+  syslog forwarder, which posts its site's syslog to the primary
+  (`SYSLOG_FORWARD_URL`, `SYSLOG_FORWARD_TLS_VERIFY`); only the primary stores
+  and hashes syslog, so the hash chain keeps one writer. Ingest commits one
+  batch at a time, so the chain stays valid when several sites forward at
+  once, and the hashing job starts only on `NODE_ROLE=primary`.
+- **Scheduled backups and point-in-time recovery** (HA epic, #157). A new
+  `backup` service on the primary takes a nightly `mariadb-backup` full
+  backup and copies the binary logs every few minutes to `BACKUP_DIR`, a
+  directory the operator mounts from another machine, and keeps
+  `BACKUP_RETENTION_DAYS` of them. `scripts/backup/restore.sh --to
+  "YYYY-MM-DD HH:MM"` restores the database to that minute (UTC). A
+  **Backup** indicator in the panel header turns red when a backup fails or
+  is too old (`GET /system/backup-status`). New optional settings:
+  `BACKUP_DIR`, `BACKUP_TIME`, `BACKUP_RETENTION_DAYS`,
+  `BACKUP_BINLOG_INTERVAL`, `BACKUP_MAX_AGE_HOURS` and
+  `BACKUP_BINLOG_MAX_AGE_MINUTES`. See `docs/backup-runbook.md`.
+- **Node heartbeat and Nodes page** (HA epic, #158). Every RADIUS node sends
+  a heartbeat every `HEARTBEAT_INTERVAL` seconds (default 60) through its
+  write queue to the primary, with its role, replication lag, queue backlog
+  and Status-Server result. The new **Nodes** page (admin, `GET /nodes`)
+  shows each node green, yellow or red; a node without a heartbeat for
+  `NODE_STALE_SECONDS` (default 180) is shown as unreachable. Nodes appear
+  after their first heartbeat. New optional settings: `HEARTBEAT_INTERVAL`,
+  `HEARTBEAT_PORT`, `NODE_STALE_SECONDS`, `NODE_LAG_WARN_SECONDS`,
+  `NODE_BACKLOG_WARN`. New tables `node_heartbeats` and `ha_beacon`
+  (migration `h0123d9`).
+- **Monitoring with Prometheus, Grafana and Alertmanager** (HA epic, #159).
+  A new `monitoring/` stack runs on a separate host: Prometheus scrapes every
+  node, Alertmanager emails alerts through SMTP (node down, replication lag,
+  queue growing, backup failure, database down) and Grafana ships overview,
+  RADIUS and database dashboards. Nodes run MariaDB and FreeRADIUS
+  (Status-Server) exporters with the optional `metrics` profile, and the
+  primary serves `GET /metrics` with `METRICS_TOKEN`. New settings:
+  `METRICS_BIND_ADDRESS`, `METRICS_DB_USER`, `METRICS_DB_PASSWORD`,
+  `METRICS_TOKEN`; `scripts/monitoring/create-exporter-user.sh` creates the
+  read-only monitoring account. See `docs/monitoring.md`.
+- **HA guide** (`docs/ha-guide.md`): builds a multi-site system end to end
+  (primary, backups, replica sites, NAS, checks) and says what to do for
+  each kind of failure, linking the HA and backup runbooks.
+- **HA failure tests** (HA epic, #160). `docs/ha-failure-tests.md` sets the
+  recovery targets and records the procedure, expected and observed result
+  of five failure scenarios: FreeRADIUS node down, replica down and resync,
+  a one-hour link cut with queue drain, primary down plus promotion, and the
+  old primary back as a replica. All pass with no acknowledged record lost;
+  the gaps found are tracked in #179 and #180. `tests/ha-lab/lab.sh` builds
+  the three-node lab with NAS simulators and reports failover time and data
+  loss exactly.
+
+### Changed
+
+- **MariaDB keeps a binary log** on every node (GTID, row format, 7 days by
+  default), with a `server_id` derived from `NODE_NAME`. **Upgrade:** the
+  next `docker compose up -d` restarts `radius-db` with these options, which
+  briefly cuts FreeRADIUS off from the database; plan for the extra disk
+  space of a week of binary logs.
+- **The syslog forwarder queues on disk** (#156): events waiting for the
+  backend (or the primary) are kept in a SQLite file on the new
+  `syslog_spool` volume, so they survive restarts, and a batch is removed
+  only after the backend accepted it (a batch can be sent twice after a
+  crash). `SYSLOG_MAX_BUFFER` keeps bounding it.
+
 ### Fixed
 
 - **The sidebar shows the real version.** It always said `v1.0.0`; it now
   reads the version from `frontend/package.json` at build time, so it
   follows every release.
+- **Migrations run again after merging v1.9.0 into the HA work.** The HA
+  migration `h0123d9` and the v1.8.2 migration `i0123da` both followed
+  `g0123d8`, which left two Alembic heads and stopped the backend from
+  migrating at start. The empty merge migration `j0123db` joins them; it
+  changes no schema or data.
+- **A demoted primary no longer comes back writable** (#179). After a
+  promotion the old primary's containers still say `NODE_ROLE=primary` and
+  restart on their own when its host returns. With the new optional
+  `HA_PRIMARY_NAME` (the stable DNS name of the primary, same on every node),
+  `radius-db` asks that name on every start of a primary which server
+  answers; if another server answers and accepts writes, the node starts
+  read-only and logs why. Its FreeRADIUS keeps accounting in the queue, which
+  reaches the new primary after the rejoin. If the name does not answer, the
+  node starts writable as before. The Nodes page shows two primaries that
+  report at the same time in red, and the new `MultiplePrimaries` alert
+  fires for each of them.
+- **Promoting a replica no longer interrupts authentication at its site**
+  (#180). The promotion recreated the database and FreeRADIUS of the
+  promoted node while its NAS's other server was the failed primary: 43 s
+  without RADIUS on the lab. After `promote.sh` the runbook now runs
+  `./scripts/start.sh up -d --no-recreate`, which adds the panel, backend and
+  backups and leaves FreeRADIUS, syslog and the database running.
+  `promote.sh` leaves a marker in the database volume so that database stays
+  writable if it restarts before its containers are recreated with the
+  primary role (`./scripts/start.sh up -d`, later); `join-replica.sh`
+  removes it and makes the node read-only.
+- **HA docs reachable and runbook commands corrected.** The README and
+  `docs/architecture.md` now link the HA guide, HA and backup runbooks,
+  monitoring and failure tests. The runbooks and the hints printed by
+  `join-replica.sh` and `repoint.sh` said `./scripts/start.sh`, which without
+  arguments only prints the Compose help: they now say
+  `./scripts/start.sh up -d`. A replica runs `syslog` too.
 
 ---
 

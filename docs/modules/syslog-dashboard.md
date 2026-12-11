@@ -184,11 +184,12 @@ A background job in `main.py` runs `backfill_syslog_hashes` every 60 s.
   old segments. The oldest event checked is only checked against its own
   content, because retention drops old partitions. Use a dedicated session:
   the verifier expunges it between batches.
-- **Assumption:** ingest has one sequential writer (the `radius-syslog`
-  forwarder sends one batch at a time) and the backend runs one uvicorn
-  worker, so ids are committed in increasing order and only one backfill
-  runs at a time. A second writer or worker could fork the chain or make the
-  verifier report a false break.
+- **One writer (#156):** only the primary's backend ingests and hashes. The
+  ingest endpoint commits one batch at a time, so ids are committed in
+  increasing order even when several sites forward syslog at once, and the
+  hashing job starts only with `NODE_ROLE=primary`. Both rely on the backend
+  running one uvicorn worker (one process): a second worker could fork the
+  chain or make the verifier report a false break.
 
 Tampering alerts are out of scope for this version.
 

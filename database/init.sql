@@ -305,6 +305,26 @@ CREATE INDEX idx_syslog_received_id ON syslog_events(received_at, id);
 CREATE INDEX idx_syslog_device_received ON syslog_events(device_ip, received_at);
 CREATE INDEX idx_syslog_hash_pending ON syslog_events(hash(1));
 
+-- HA node heartbeat (#158): one row per node, written by the primary's
+-- heartbeat replay and read by GET /nodes.
+CREATE TABLE IF NOT EXISTS node_heartbeats (
+    node_name VARCHAR(64) NOT NULL PRIMARY KEY,
+    node_role VARCHAR(16) NOT NULL,
+    sent_at DATETIME(6) NOT NULL,           -- node clock, UTC
+    received_at DATETIME(6) NOT NULL,       -- primary clock when written, UTC
+    first_seen_at DATETIME(6) NOT NULL,
+    replication_lag_seconds INT NULL,       -- NULL on the primary or unknown
+    queue_backlog INT NULL,                 -- records waiting in the node's detail queues
+    status_server VARCHAR(16) NOT NULL      -- ok | failed | disabled
+) ENGINE=InnoDB;
+
+-- The primary's backend rewrites row 1 every 10 s; replication carries it to
+-- the replicas, which compute their lag from it.
+CREATE TABLE IF NOT EXISTS ha_beacon (
+    id TINYINT NOT NULL PRIMARY KEY,        -- always 1
+    beat_at DATETIME(6) NOT NULL            -- primary clock, UTC
+) ENGINE=InnoDB;
+
 -- IAM & NAC RBAC tables
 
 CREATE TABLE IF NOT EXISTS network_segments (

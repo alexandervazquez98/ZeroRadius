@@ -1,0 +1,126 @@
+"""
+Backup status (#157): result of the last backup runs, for the panel alert.
+
+The `backup` service (scripts/backup/zr-backup.sh) writes full.json and
+binlogs.json to the shared `backup_state` volume after every run. This module
+reads them and decides whether the panel shows an alert:
+
+- no backup recorded, or a status file that cannot be read;
+- the last full backup failed, or the last successful one is older than
+  BACKUP_MAX_AGE_HOURS (default 26);
+- the last binlog copy failed, or the last successful one is older than
+  BACKUP_BINLOG_MAX_AGE_MINUTES (default 30).
+"""
+
+import json
+import logging
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_STATE_DIR = "/var/lib/zr-backup"
+DEFAULT_MAX_AGE_HOURS = 26
+DEFAULT_BINLOG_MAX_AGE_MINUTES = 30
+
+
+@dataclass
+class BackupRun:
+    ok: bool
+    last_attempt: Optional[str]
+    last_success: Optional[str]
+    file: Optional[str] = None
+    error: Optional[str] = None
+
+
+@dataclass
+class BackupStatus:
+    alert: bool
+    reasons: list[str] = field(default_factory=list)
+    full: Optional[BackupRun] = None
+    binlogs: Optional[BackupRun] = None
+
+
+class _Unreadable(Exception):
+    pass
+
+
+def _positive_int(name: str, default: int) -> int:
+    value = os.getenv(name, "").strip()
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    if value:
+        logger.warning("%s=%r is invalid; using %d", name, value, default)
+    return default
+
+
+def _parse_time(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def parse_time(value: Optional[str]) -> Optional[datetime]:
+    """ISO timestamp of a state file, or None (public for the metrics endpoint)."""
+    return _parse_time(value)
+
+
+def _read(path: Path) -> Optional[BackupRun]:
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        return BackupRun(
+            ok=bool(data["ok"]),
+            last_attempt=data.get("last_attempt"),
+            last_success=data.get("last_success"),
+            file=data.get("file"),
+            error=data.get("error"),
+        )
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        logger.warning("Cannot read backup status %s: %s", path, e)
+        raise _Unreadable(path.name) from e
+
+
+def _too_old(run: BackupRun, limit: timedelta, now: datetime) -> bool:
+    last = _parse_time(run.last_success)
+    return last is None or now - last > limit
+
+
+def get_backup_status(state_dir: Optional[Path] = None, now: Optional[datetime] = None) -> BackupStatus:
+    """Current backup status read from the state directory."""
+    directory = Path(state_dir or os.getenv("BACKUP_STATE_DIR", DEFAULT_STATE_DIR))
+    now = now or datetime.now(timezone.utc)
+    max_age_hours = _positive_int("BACKUP_MAX_AGE_HOURS", DEFAULT_MAX_AGE_HOURS)
+    binlog_max_minutes = _positive_int("BACKUP_BINLOG_MAX_AGE_MINUTES", DEFAULT_BINLOG_MAX_AGE_MINUTES)
+
+    runs: dict[str, Optional[BackupRun]] = {}
+    for kind in ("full", "binlogs"):
+        try:
+            runs[kind] = _read(directory / f"{kind}.json")
+        except _Unreadable as e:
+            return BackupStatus(alert=True, reasons=[f"backup status unreadable ({e})"])
+    full, binlogs = runs["full"], runs["binlogs"]
+
+    if full is None:
+        return BackupStatus(alert=True, reasons=["no backup recorded"], binlogs=binlogs)
+
+    reasons: list[str] = []
+    if not full.ok:
+        reasons.append(f"last full backup failed: {full.error or 'unknown error'}")
+    if _too_old(full, timedelta(hours=max_age_hours), now):
+        reasons.append(f"last successful full backup is older than {max_age_hours} h")
+    if binlogs is None:
+        reasons.append("no binlog copy recorded")
+    else:
+        if not binlogs.ok:
+            reasons.append(f"binlog copy failed: {binlogs.error or 'unknown error'}")
+        elif _too_old(binlogs, timedelta(minutes=binlog_max_minutes), now):
+            reasons.append(f"binlogs not copied for more than {binlog_max_minutes} min")
+    return BackupStatus(alert=bool(reasons), reasons=reasons, full=full, binlogs=binlogs)

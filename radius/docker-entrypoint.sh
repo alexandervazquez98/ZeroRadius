@@ -7,6 +7,15 @@ set -e
 # ============================================================================
 DB_HOST="${DB_HOST:-db}"
 DB_PORT="${DB_PORT:-3306}"
+
+# --- Database topology (HA #154) ---
+# Reads go to the local database (DB_LOCAL_HOST, exported as DB_HOST); writes
+# go to DB_PRIMARY_HOST through the queue. Only the local database is waited
+# for: a replica must start while the primary is unreachable.
+. /usr/local/lib/zr/node-db.sh
+zr_resolve_db_role || exit 1
+echo "RADIUS node role: $NODE_ROLE (reads ${DB_LOCAL_HOST}:${DB_PORT}, writes ${DB_PRIMARY_HOST}:${DB_PRIMARY_PORT})"
+
 DB_USER="${DB_USER:-radius}"
 DB_PASS="${DB_PASS:-secure_radius_password}"
 MAX_RETRIES=30
@@ -116,6 +125,11 @@ do
     fi
 done
 
+# Write instance for the queue replay (sites/buffered-sql), on the primary.
+zr_write_sql_primary /etc/raddb/mods-available/sql /etc/raddb/mods-enabled/sql_primary
+chmod 640 /etc/raddb/mods-enabled/sql_primary
+chown freerad:freerad /etc/raddb/mods-enabled/sql_primary 2>/dev/null || true
+
 # Fix symlink for certificates (some configs reference /etc/freeradius/certs)
 # No longer needed - volume mounts directly to /etc/freeradius/certs
 
@@ -189,9 +203,9 @@ echo "RADIUS node name: $NODE_NAME"
 # them to SQL. A named volume is mounted on it; Docker creates it root-owned,
 # and FreeRADIUS runs as freerad.
 BUFFER_DIR=/var/log/freeradius/radacct/buffer
-mkdir -p "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+mkdir -p "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth" "$BUFFER_DIR/heartbeat"
 chown -R freerad:freerad /var/log/freeradius/radacct
-chmod 700 "$BUFFER_DIR" "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth"
+chmod 700 "$BUFFER_DIR" "$BUFFER_DIR/acct" "$BUFFER_DIR/postauth" "$BUFFER_DIR/heartbeat"
 
 # --- Status-Server health checks (#153, sites-enabled/status) ---
 # Enabled only with a secret, so the stock "adminsecret" never applies.
@@ -210,6 +224,18 @@ else
     rm -f "$STATUS_SITE"
     echo "Status-Server disabled: set RADIUS_STATUS_SECRET to enable it"
 fi
+
+# --- Node heartbeat (#158, sites-enabled/heartbeat) ---
+# heartbeat.sh sends one local Accounting-Request every HEARTBEAT_INTERVAL
+# seconds; the `heartbeat` virtual server listens on 127.0.0.1 only, with a
+# secret generated at each start and shared only with the sender.
+HEARTBEAT_INTERVAL="${HEARTBEAT_INTERVAL-60}"
+HEARTBEAT_PORT="${HEARTBEAT_PORT-18122}"
+HEARTBEAT_SECRET=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+export HEARTBEAT_INTERVAL HEARTBEAT_PORT HEARTBEAT_SECRET
+/usr/local/lib/zr/heartbeat.sh --validate || exit 1
+/usr/local/lib/zr/heartbeat.sh &
+echo "Node heartbeat every ${HEARTBEAT_INTERVAL}s (local UDP $HEARTBEAT_PORT)"
 
 # --- Start FreeRADIUS ---
 # Production runs without -X: debug mode prints every decoded request,
