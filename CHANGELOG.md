@@ -12,6 +12,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`.env.example` lists every setting a server needs.** It adds
+  `SYSLOG_API_KEY`, `RADIUS_STATUS_SECRET`, `NTP_SERVER` and `RADIUS_DEBUG`,
+  shows the optional RADIUS, MariaDB, syslog and replica settings commented
+  with their defaults, and drops the duplicated `SESSION_MAX_HOURS` and the
+  unused `RADIUS_SECRET` (also removed from `docs/deployment.md` §2).
+
 ---
 
 ## [v1.10.0] - 2026-12-10
