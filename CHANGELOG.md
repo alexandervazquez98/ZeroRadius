@@ -97,6 +97,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The sidebar shows the real version.** It always said `v1.0.0`; it now
+  reads the version from `frontend/package.json` at build time, so it
+  follows every release.
 - **Migrations run again after merging v1.9.0 into the HA work.** The HA
   migration `h0123d9` and the v1.8.2 migration `i0123da` both followed
   `g0123d8`, which left two Alembic heads and stopped the backend from
