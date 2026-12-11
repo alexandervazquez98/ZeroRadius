@@ -349,6 +349,7 @@ seconds while `radius-db` restarts.
    rebuilding):
 
    ```bash
+   umask 077         # the dump and the .env copy hold password hashes and secrets
    docker exec radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb-dump -uroot \
        --single-transaction --routines --triggers "$MYSQL_DATABASE"' \
        | gzip > ~/zr-before-v1.10.0-$(date +%F).sql.gz
@@ -364,10 +365,13 @@ seconds while `radius-db` restarts.
    `--ignore-table="$MYSQL_DATABASE".syslog_events` to the dump to keep it
    fast; syslog then cannot be restored from this dump.
 
-2. **Get the release:**
+2. **Get the release:** the latest `v1.10.x` tag (`git tag -l 'v1.10.*'`).
+   The `v1.10.0` tag itself still has the old `.env.example`, which lacks
+   `SYSLOG_API_KEY` and `RADIUS_STATUS_SECRET`; on it, compare step 3 against
+   `git show origin/main:.env.example` instead.
 
    ```bash
-   git fetch --tags && git checkout v1.10.0
+   git fetch --tags && git checkout v1.10.1
    ```
 
 3. **Complete `.env`.** List the settings `.env.example` has and your `.env`
@@ -387,6 +391,7 @@ seconds while `radius-db` restarts.
    | `SYSLOG_API_KEY` | if unset, the syslog ingest is not checked (`openssl rand -hex 16`) |
    | `RADIUS_STATUS_SECRET` | if unset, the Nodes page shows Status-Server `disabled` (`openssl rand -hex 16`) |
    | `NTP_SERVER` | if unset, the NTP indicator shows "not configured" |
+   | `BACKUP_TIME` | optional: the daily full backup runs at this time **in UTC** (default `02:30`); it uses one CPU core for several minutes on a large database, so pick a quiet hour in local time |
 
    Keep `NODE_NAME` as it is: it is already stored in Sessions and the access
    log, and it derives the MariaDB `server_id`.
@@ -395,7 +400,7 @@ seconds while `radius-db` restarts.
 
    ```bash
    $DC build --pull
-   $DC up -d backend
+   $DC up -d backend              # or: $DC up -d backend syslog (see below)
    docker logs radius-backend 2>&1 | grep -E "Alembic migrations applied|ERROR"
    docker exec radius-backend python -m scripts.alembic current   # j0123db (head)
    ```
@@ -404,6 +409,12 @@ seconds while `radius-db` restarts.
    `DB_BINLOG_EXPIRE_DAYS`, default 7 days: plan the disk space) and applies
    migrations `h0123d9` (tables `node_heartbeats`, `ha_beacon`) and `j0123db`
    (merge, no changes).
+
+   If step 3 set `SYSLOG_API_KEY` for the first time, start `syslog` together
+   with the backend (`$DC up -d backend syslog`): the new backend checks the
+   key at once, while the v1.9.0 forwarder keeps sending the default one and
+   holds rejected events only in memory, so they are lost when step 5
+   recreates it. The new forwarder sends the right key and queues on disk.
 
 5. **Start the rest:**
 
@@ -414,7 +425,9 @@ seconds while `radius-db` restarts.
 
    `radius-server` and `radius-syslog` are recreated (heartbeat, disk queue on
    the new `syslog_spool` volume) and `radius-backup` takes the first full
-   backup right away.
+   backup right away. It can take several minutes on a large database: the
+   file stays `BACKUP_DIR/full/*.mbstream.gz.partial` until
+   `docker logs radius-backup` shows `Full backup done`.
 
 6. **Check:**
 
