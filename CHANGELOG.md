@@ -12,6 +12,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The sidebar shows the real version.** It always said `v1.0.0`; it now
+  reads the version from `frontend/package.json` at build time, so it
+  follows every release.
+
 ---
 
 ## [v1.9.0] - 2026-12-09
