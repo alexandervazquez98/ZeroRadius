@@ -27,6 +27,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Upgrade guide fixes from the first v1.10.0 upgrade** (`docs/deployment.md`
+  §6.5): the backup step sets `umask 077` so the dump and `.env` copy are
+  private; step 2 explains that the `v1.10.0` tag still has the old
+  `.env.example`; step 4 starts `syslog` with the backend when
+  `SYSLOG_API_KEY` is new, so no syslog is lost; `BACKUP_TIME` is UTC; and the
+  first full backup can take minutes.
 - **`scripts/start.sh` is executable again**, so `./scripts/start.sh` works
   in a fresh clone as the docs say.
 - **`docs/deployment.md` no longer shows `seed_admin --check`**, an option the
