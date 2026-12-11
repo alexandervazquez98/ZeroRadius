@@ -19,6 +19,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shows the optional RADIUS, MariaDB, syslog and replica settings commented
   with their defaults, and drops the duplicated `SESSION_MAX_HOURS` and the
   unused `RADIUS_SECRET` (also removed from `docs/deployment.md` §2).
+- **Upgrade guide for v1.10.0** (`docs/deployment.md` §6.5): backup and
+  rollback images, completing `.env`, backend first, checks, and a tested
+  rollback (`alembic downgrade g0123d8`). The general procedure now says to
+  keep the server's compose files and no longer runs `alembic upgrade head`
+  by hand, which can collide with the backend's own run at start.
+
+### Fixed
+
+- **`scripts/start.sh` is executable again**, so `./scripts/start.sh` works
+  in a fresh clone as the docs say.
+- **`docs/deployment.md` no longer shows `seed_admin --check`**, an option the
+  script does not have, and counts six containers (with `backup`).
 
 ---
 
