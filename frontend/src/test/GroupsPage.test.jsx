@@ -64,3 +64,62 @@ describe('GroupsPage — rendering', () => {
     })
   })
 })
+
+import { fireEvent } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { server } from './mocks/server'
+
+describe('GroupsPage — new policy without placeholder (#151)', () => {
+  function trackReplies() {
+    const posted = []
+    let groups = [{ groupname: 'existing_policy' }]
+    server.use(
+      http.get('/api/groups/list', () => HttpResponse.json(groups)),
+      http.get('/api/groups/by-name/:name', ({ params }) =>
+        HttpResponse.json({ groupname: params.name, replies: [], checks: [] })
+      ),
+      http.post('/api/groups/reply', async ({ request }) => {
+        const body = await request.json()
+        posted.push(body)
+        if (!groups.some(g => g.groupname === body.groupname)) groups = [...groups, { groupname: body.groupname }]
+        return HttpResponse.json({ id: posted.length, ...body })
+      })
+    )
+    return posted
+  }
+
+  async function createPolicy(name) {
+    fireEvent.click(await screen.findByText('Nueva Política'))
+    fireEvent.change(screen.getByPlaceholderText('Ej: mi_nueva_politica'), { target: { value: name } })
+    fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
+    await screen.findByText(name, { selector: 'h3' })
+  }
+
+  it('test_regression_creating_a_policy_adds_no_description_attribute', async () => {
+    const posted = trackReplies()
+    renderGroups()
+    await screen.findByText('existing_policy')
+    await createPolicy('nueva_pol')
+    expect(screen.getByText('nueva_pol', { selector: 'div' })).toBeInTheDocument()
+    await new Promise(r => setTimeout(r, 50))
+    expect(posted).toEqual([])
+    expect(screen.queryByText('Description')).not.toBeInTheDocument()
+  })
+
+  it('test_regression_new_policy_receives_its_first_attribute', async () => {
+    const posted = trackReplies()
+    renderGroups()
+    await screen.findByText('existing_policy')
+    await createPolicy('nueva_pol')
+    fireEvent.click(screen.getByRole('button', { name: /Agregar Atributo/ }))
+    fireEvent.click(await screen.findByText('Seleccionar atributo...'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Service-Type' }))
+    fireEvent.change(screen.getByPlaceholderText('Valor'), { target: { value: 'Administrative-User' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar' }))
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).toMatchObject({
+      groupname: 'nueva_pol', attribute: 'Service-Type', op: ':=', value: 'Administrative-User',
+    })
+    expect(await screen.findByText('nueva_pol', { selector: 'div' })).toBeInTheDocument()
+  })
+})

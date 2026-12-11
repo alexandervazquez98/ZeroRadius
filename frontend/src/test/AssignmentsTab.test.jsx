@@ -231,3 +231,79 @@ describe('AssignmentsTab — selection stays consistent (verifier B1)', () => {
     confirm.mockRestore()
   })
 })
+
+describe('AssignmentsTab — clearing the selected user (#150)', () => {
+  const emptyState = () => screen.findByText('Select a user')
+
+  it('test_regression_deselect_by_clicking_the_selected_user_again', async () => {
+    useApi()
+    renderTab()
+    await selectUser('alice')
+    fireEvent.click(screen.getByText('alice', { selector: 'button *' }))
+    expect(await emptyState()).toBeInTheDocument()
+    expect(screen.queryByText('alice', { selector: 'h3' })).not.toBeInTheDocument()
+  })
+
+  it('test_regression_deselect_with_escape', async () => {
+    useApi()
+    renderTab()
+    await selectUser('alice')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(await emptyState()).toBeInTheDocument()
+  })
+
+  it('test_regression_deselect_with_the_clear_control', async () => {
+    useApi()
+    renderTab()
+    await selectUser('alice')
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selected user' }))
+    expect(await emptyState()).toBeInTheDocument()
+  })
+
+  it('test_regression_header_add_policy_lets_you_pick_any_user', async () => {
+    useApi()
+    renderTab()
+    await selectUser('alice')
+    const [headerAdd] = screen.getAllByRole('button', { name: /Add Policy/ })
+    fireEvent.click(headerAdd)
+    const username = await screen.findByLabelText('Username *')
+    expect(username).toHaveValue('')
+    expect(username).not.toBeDisabled()
+    await screen.findByRole('option', { name: 'jperez' })
+    fireEvent.change(username, { target: { value: 'jperez' } })
+    expect(username).toHaveValue('jperez')
+    expect(username).not.toBeDisabled()
+  })
+
+  it('keeps the detail panel Add Policy preselecting and locking the user', async () => {
+    useApi({ assignments: [...ASSIGNMENTS, row({ id: 31, username: 'jperez', nas_ip: '10.0.0.7' })] })
+    renderTab()
+    await selectUser('jperez')
+    const [, panelAdd] = screen.getAllByRole('button', { name: /Add Policy/ })
+    fireEvent.click(panelAdd)
+    const username = await screen.findByLabelText('Username *')
+    await screen.findByRole('option', { name: 'jperez' })
+    expect(username).toHaveValue('jperez')
+    expect(username).toBeDisabled()
+  })
+
+  it('test_regression_deleting_the_last_policy_returns_to_the_empty_state', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    let assignments = ASSIGNMENTS
+    useApi()
+    server.use(
+      http.get('/api/access-policies/assignments', () => HttpResponse.json(assignments)),
+      http.delete('/api/access-policies/assignments/:id', ({ params }) => {
+        assignments = assignments.filter(a => a.id !== Number(params.id))
+        return HttpResponse.json({ ok: true })
+      })
+    )
+    renderTab('superadmin')
+    await selectUser('bob')
+    fireEvent.click(within(screen.getByText('10.0.0.9').closest('tr')).getByTitle('Delete'))
+    expect(await emptyState()).toBeInTheDocument()
+    expect(screen.queryByText('bob', { selector: 'button *' })).not.toBeInTheDocument()
+    expect(screen.queryByText('No policies for this user')).not.toBeInTheDocument()
+    confirm.mockRestore()
+  })
+})

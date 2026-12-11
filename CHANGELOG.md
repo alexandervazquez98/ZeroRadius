@@ -127,6 +127,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [v1.9.0] - 2026-12-09
+
+Syslog dashboard: NAS names and an event detail view.
+
+> **Upgrade note:** rebuild backend and frontend
+> (`docker compose up -d --build backend frontend`). No database migration.
+
+### Added
+
+- **syslog:** the Syslog dashboard table shows the registered NAS name next to
+  the device IP, and `GET /syslog` returns it as `nas_name` (#187).
+- **syslog:** a View details button (eye icon) on each event opens a detail modal with the full
+  message, local and UTC time, NAS, severity, facility, program and hash chain
+  values (#187).
+
+---
+
+## [v1.8.2] - 2026-12-09
+
+Fixes two policy screens in the UI.
+
+> **Upgrade note:** rebuild backend and frontend
+> (`docker compose up -d --build backend frontend`). The backend runs migration
+> `i0123da` at start; it only deletes the `Description := 'Created via UI'`
+> placeholder from policies that have other attributes.
+
+### Fixed
+
+- Access Policies → Assignments: the selected user can be cleared (click it
+  again, Esc or the × control), the header **Add Policy** lets you pick any
+  user, and deleting a user's last policy returns the panel to its empty
+  state (#150).
+- RADIUS Policies: creating a policy no longer adds a
+  `Description := 'Created via UI'` reply attribute. A new policy stays in the
+  UI, marked unsaved, until its first attribute is saved (#151).
+- Migration `i0123da` removes existing `Description := 'Created via UI'` rows
+  from policies that have other attributes. A policy whose only row is that
+  placeholder keeps it, so it stays listed (#151).
+
+---
+
 ## [v1.8.1] - 2026-12-03
 
 Fixes accounting stopping after a NAS reboot (store-and-forward queue from
@@ -707,7 +748,9 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.9.0...HEAD
+[v1.9.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.2...v1.9.0
+[v1.8.2]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.1...v1.8.2
 [v1.8.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.0...v1.8.1
 [v1.8.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.7.0...v1.8.0
 [v1.7.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.6.1...v1.7.0

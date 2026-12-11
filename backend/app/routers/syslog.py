@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_
 from app.db.session import get_db
-from app.models.models import SyslogEvent
+from app.models.models import Nas, SyslogEvent
 from app.core.security import get_current_active_user
 from app.models.models import AdminUser
 from typing import Optional, List
@@ -64,6 +64,20 @@ def decode_cursor(cursor: str):
         raise HTTPException(status_code=422, detail="Invalid cursor.")
 
 
+async def _nas_names(db: AsyncSession, ips) -> dict:
+    """Map each device IP to its registered NAS shortname, in one query."""
+    if not ips:
+        return {}
+    rows = await db.execute(
+        select(Nas.nasname, Nas.shortname).where(Nas.nasname.in_(ips)).order_by(Nas.id)
+    )
+    names = {}
+    for nasname, shortname in rows:
+        if shortname:
+            names.setdefault(nasname, shortname)
+    return names
+
+
 def _like_literal(text: str) -> str:
     """Escape LIKE wildcards so user input matches literally."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -88,6 +102,8 @@ class SyslogEventOut(BaseModel):
     message: str
     previous_hash: Optional[str]
     hash: Optional[str]
+    # Shortname of the registered NAS whose nasname equals device_ip (#187).
+    nas_name: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -230,9 +246,15 @@ async def get_syslog_events(
     rows = (await db.execute(stmt)).scalars().all()
     has_more = len(rows) > limit
     events = rows[:limit]
+    names = await _nas_names(db, {e.device_ip for e in events})
+    out = []
+    for e in events:
+        item = SyslogEventOut.model_validate(e)
+        item.nas_name = names.get(e.device_ip)
+        out.append(item)
 
     return {
-        "events": events,
+        "events": out,
         "has_more": has_more,
         "next_cursor": encode_cursor(events[-1]) if has_more else None,
         "start_date": start,
