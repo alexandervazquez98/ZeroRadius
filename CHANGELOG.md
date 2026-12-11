@@ -12,6 +12,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- HA setup gaps found while adding the first replica: publishing MariaDB on a
+  primary started with plain `docker compose` (`docker-compose.override.yml`,
+  now git-ignored, with `DB_LOCAL_HOST` unset), filtering 3306 in Docker's
+  `DOCKER-USER` chain because ufw does not filter published ports, the
+  `radius-server` restart loop on a node's first start, and Docker address
+  pools that overlap site routes.
+
 ---
 
 ## [v1.10.1] - 2026-12-11

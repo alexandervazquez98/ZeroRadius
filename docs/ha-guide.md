@@ -74,6 +74,15 @@ DB_REPLICATION_PASSWORD=<long random value, same on every node>
 HA_PRIMARY_NAME=db-primary.example.net   # same on every node: a demoted primary starts read-only
 ```
 
+Before setting `DB_BIND_ADDRESS`, restrict TCP 3306 to the replica nodes
+([deployment.md](deployment.md) §7): Docker publishes the port around ufw, so
+a ufw rule alone does not protect it.
+
+If this server runs plain `docker compose` instead of `./scripts/start.sh`
+(no Linux override), `DB_BIND_ADDRESS` publishes nothing: publish MariaDB with
+a `docker-compose.override.yml` and leave `DB_LOCAL_HOST` unset
+([deployment.md](deployment.md) §6.7).
+
 Start it with `./scripts/start.sh up -d` and point both DNS names
 (`db-primary…`, `zeroradius…`) at it.
 

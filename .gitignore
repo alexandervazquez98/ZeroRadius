@@ -6,6 +6,8 @@
 .env.*
 !.env.example
 !.env.test.example
+# Host-specific compose overrides (e.g. an HA primary publishing MariaDB)
+docker-compose.override.yml
 
 # ─── TLS / certificates ───────────────────────────────────────────────────────
 certs/
