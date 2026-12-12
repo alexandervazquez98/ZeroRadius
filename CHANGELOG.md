@@ -12,6 +12,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Syslog: the 7-day range no longer applies to partial IP prefixes** (#205).
+  A 7-day query with a prefix such as `10.` could not use the date part of the
+  `(device_ip, received_at)` index and scanned every retained month (minutes on
+  a large table). The wider range now needs a full device IP, or a NAS name
+  that matches at most 50 NAS; otherwise the 8-hour limit applies.
+- **Syslog: a full device IP matches that device exactly** (#205). Before,
+  `10.3.1.1` also matched `10.3.1.10`-`10.3.1.199`. Partial prefixes such as
+  `192.168` still match every address that starts with them.
+
 ---
 
 ## [v1.10.3] - 2026-12-11
