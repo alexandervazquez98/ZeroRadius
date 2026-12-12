@@ -110,6 +110,40 @@ describe('SyslogDashboard', () => {
     expect(requests.at(-1).has('cursor')).toBe(false)
   })
 
+  it('filters by NAS name in the list and the export (#205)', async () => {
+    const requests = renderPage(twoPages)
+    await screen.findByText('newest event')
+    fireEvent.click(screen.getByRole('button', { name: /older/i }))
+    await screen.findByText('older event')
+
+    fireEvent.change(screen.getByPlaceholderText('tower-north'), { target: { value: 'tower' } })
+    await waitFor(() => expect(requests.at(-1).get('nas_name')).toBe('tower'))
+    expect(requests.at(-1).has('cursor')).toBe(false)
+
+    await screen.findByText('newest event')
+    fireEvent.click(screen.getByRole('button', { name: /export csv/i }))
+    await waitFor(() => expect(requests.exports).toHaveLength(1))
+    expect(requests.exports[0].get('nas_name')).toBe('tower')
+  })
+
+  it('tells how far back a device or NAS filter can search (#205)', async () => {
+    renderPage(() =>
+      HttpResponse.json({
+        ...PAGE,
+        default_range_hours: 8,
+        max_range_hours: 8,
+        filtered_max_range_hours: 168,
+        events: [event(2, 'newest event')],
+        has_more: false,
+        next_cursor: null,
+      })
+    )
+    await screen.findByText('newest event')
+    expect(
+      screen.getByText(/up to 8 hours \(168 with a device IP or NAS name filter\); leave dates empty for the last 8 hours/i)
+    ).toBeInTheDocument()
+  })
+
   it('shows the backend reason when the range is too long', async () => {
     renderPage(() =>
       HttpResponse.json({ detail: 'The time range cannot exceed 8 hours.' }, { status: 422 })

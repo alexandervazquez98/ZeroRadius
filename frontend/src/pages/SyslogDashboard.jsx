@@ -25,6 +25,7 @@ const SyslogDashboard = () => {
         start_date: '',
         end_date: '',
         device_ip: '',
+        nas_name: '',
         message: '',
         severity: '',
     });
@@ -38,6 +39,7 @@ const SyslogDashboard = () => {
         if (filters.start_date) params.start_date = toServerTime(filters.start_date);
         if (filters.end_date) params.end_date = toServerTime(filters.end_date);
         if (filters.device_ip) params.device_ip = filters.device_ip;
+        if (filters.nas_name) params.nas_name = filters.nas_name;
         if (filters.message) params.message = filters.message;
         if (filters.severity !== '') params.severity = parseInt(filters.severity, 10);
         return params;
@@ -61,7 +63,7 @@ const SyslogDashboard = () => {
     };
 
     const clearFilters = () => {
-        setFilters({ start_date: '', end_date: '', device_ip: '', message: '', severity: '' });
+        setFilters({ start_date: '', end_date: '', device_ip: '', nas_name: '', message: '', severity: '' });
         setCursors([null]);
     };
 
@@ -73,6 +75,9 @@ const SyslogDashboard = () => {
     // FastAPI validation errors carry a list in `detail`; show only plain strings.
     const errorMessage = typeof detail === 'string' ? detail : error?.message;
     const formatWindow = (value) => parseServerTime(value).format('YYYY-MM-DD HH:mm');
+    // A device IP or NAS name filter allows a longer range (#205).
+    const baseRangeHours = data?.default_range_hours ?? 8;
+    const filteredRangeHours = data?.filtered_max_range_hours ?? baseRangeHours;
 
     const exportCsv = async () => {
         setExporting(true);
@@ -153,10 +158,12 @@ const SyslogDashboard = () => {
                     <Filter size={16} className="text-slate-400" />
                     <h3 className="text-xs font-black text-slate-600 uppercase tracking-widest">Filters</h3>
                     <span className="text-xs text-slate-400">
-                        Time range up to {data?.max_range_hours ?? 8} hours; leave dates empty for the last {data?.max_range_hours ?? 8} hours.
+                        Time range up to {baseRangeHours} hours
+                        {filteredRangeHours > baseRangeHours && ` (${filteredRangeHours} with a device IP or NAS name filter)`}
+                        ; leave dates empty for the last {baseRangeHours} hours.
                     </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div>
                         <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">Start Date</label>
                         <input
@@ -183,6 +190,16 @@ const SyslogDashboard = () => {
                             placeholder="192.168"
                             value={filters.device_ip}
                             onChange={e => handleFilterChange('device_ip', e.target.value)}
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">NAS Name (partial)</label>
+                        <input
+                            type="text"
+                            className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                            placeholder="tower-north"
+                            value={filters.nas_name}
+                            onChange={e => handleFilterChange('nas_name', e.target.value)}
                         />
                     </div>
                     <div>

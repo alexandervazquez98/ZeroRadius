@@ -25,6 +25,10 @@ _INGEST_LOCK = asyncio.Lock()
 # The list endpoint never reads more than this window, so a query stays
 # bounded however large syslog_events grows (#136).
 SYSLOG_QUERY_MAX_HOURS = int(os.getenv("SYSLOG_QUERY_MAX_HOURS", "8"))
+# A device_ip or nas_name filter narrows the scan to a few devices through the
+# (device_ip, received_at) index, so it may cover a wider window (#205). The
+# message filter (ILIKE '%text%') cannot use an index and keeps the 8 h limit.
+SYSLOG_QUERY_FILTERED_MAX_HOURS = int(os.getenv("SYSLOG_QUERY_FILTERED_MAX_HOURS", "168"))
 # Upper bound on rows in one CSV export; the file is built in memory.
 SYSLOG_EXPORT_MAX_ROWS = int(os.getenv("SYSLOG_EXPORT_MAX_ROWS", "50000"))
 EXPORT_COLUMNS = [
@@ -40,9 +44,26 @@ def _utc_naive(value: Optional[datetime]) -> Optional[datetime]:
     return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def resolve_window(start: Optional[datetime], end: Optional[datetime], now: datetime):
-    """Return the (start, end) window to query, at most SYSLOG_QUERY_MAX_HOURS long."""
+def max_range_hours(device_filtered: bool) -> int:
+    """Longest window allowed: wider when the query is narrowed to some devices."""
+    if device_filtered:
+        return max(SYSLOG_QUERY_MAX_HOURS, SYSLOG_QUERY_FILTERED_MAX_HOURS)
+    return SYSLOG_QUERY_MAX_HOURS
+
+
+def resolve_window(
+    start: Optional[datetime],
+    end: Optional[datetime],
+    now: datetime,
+    device_filtered: bool = False,
+):
+    """Return the (start, end) window to query.
+
+    Omitted dates default to a SYSLOG_QUERY_MAX_HOURS span; an explicit range may
+    be up to max_range_hours(device_filtered) long.
+    """
     span = timedelta(hours=SYSLOG_QUERY_MAX_HOURS)
+    limit = max_range_hours(device_filtered)
     if start is None and end is None:
         end = now
     if start is None:
@@ -51,10 +72,11 @@ def resolve_window(start: Optional[datetime], end: Optional[datetime], now: date
         end = start + span
     if end < start:
         raise HTTPException(status_code=422, detail="end_date must be after start_date.")
-    if end - start > span:
+    if end - start > timedelta(hours=limit):
+        suffix = " when filtering by device IP or NAS name" if device_filtered else ""
         raise HTTPException(
             status_code=422,
-            detail=f"The time range cannot exceed {SYSLOG_QUERY_MAX_HOURS} hours.",
+            detail=f"The time range cannot exceed {limit} hours{suffix}.",
         )
     return start, end
 
@@ -87,18 +109,37 @@ async def _nas_names(db: AsyncSession, ips) -> dict:
     return names
 
 
+async def _nas_ips(db: AsyncSession, nas_name: Optional[str]) -> Optional[List[str]]:
+    """IPs (nasname) of the NAS whose shortname contains nas_name, or None if unset.
+
+    Syslog events do not store the NAS name; it is resolved from the nas table,
+    so only events from registered NAS can match a name filter.
+    """
+    if not nas_name:
+        return None
+    rows = await db.execute(
+        select(Nas.nasname).where(
+            Nas.shortname.ilike(f"%{_like_literal(nas_name)}%", escape="\\")
+        )
+    )
+    return sorted({ip for (ip,) in rows})
+
+
 def _like_literal(text: str) -> str:
     """Escape LIKE wildcards so user input matches literally."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _event_filters(start, end, device_ip, message, severity, facility) -> list:
+def _event_filters(start, end, device_ip, message, severity, facility, nas_ips=None) -> list:
     """WHERE clauses shared by the list and the export, so both match the same rows."""
     filters = [SyslogEvent.received_at >= start, SyslogEvent.received_at <= end]
     if device_ip:
         # Prefix match ("192.168" matches "192.168.1.50"); can use the
         # (device_ip, received_at) index, unlike ILIKE, which wraps LOWER().
         filters.append(SyslogEvent.device_ip.like(f"{_like_literal(device_ip)}%", escape="\\"))
+    if nas_ips is not None:
+        # An empty list means no NAS matched: in_([]) is always false.
+        filters.append(SyslogEvent.device_ip.in_(nas_ips))
     if message:
         filters.append(SyslogEvent.message.ilike(f"%{_like_literal(message)}%", escape="\\"))
     if severity is not None:
@@ -149,7 +190,12 @@ class SyslogListResponse(BaseModel):
     next_cursor: Optional[str]
     start_date: datetime
     end_date: datetime
+    # Span used when start_date and end_date are omitted.
+    default_range_hours: int
+    # Longest window allowed for this request's filters.
     max_range_hours: int
+    # Longest window allowed with a device_ip or nas_name filter (#205).
+    filtered_max_range_hours: int
 
 
 class NasSyslogStatusOut(BaseModel):
@@ -235,6 +281,7 @@ async def get_syslog_events(
     start_date: Optional[datetime] = Query(default=None, alias="start_date"),
     end_date: Optional[datetime] = Query(default=None, alias="end_date"),
     device_ip: Optional[str] = Query(default=None, max_length=45),
+    nas_name: Optional[str] = Query(default=None, max_length=64),
     message: Optional[str] = Query(default=None, max_length=500),
     severity: Optional[int] = Query(default=None, ge=0, le=7),
     facility: Optional[int] = Query(default=None, ge=0, le=23),
@@ -245,14 +292,18 @@ async def get_syslog_events(
     List syslog events newest first within a time window.
 
     The window defaults to the last SYSLOG_QUERY_MAX_HOURS (8) hours and can
-    never be longer. Pages are keyset-paginated: pass `next_cursor` from the
+    never be longer, unless `device_ip` or `nas_name` is set: then it may be up
+    to SYSLOG_QUERY_FILTERED_MAX_HOURS (168) hours (#205). `nas_name` matches
+    registered NAS shortnames (case-insensitive substring). Pages are keyset-paginated: pass `next_cursor` from the
     previous response as `cursor`. `total` counts the matching events in the
     window; the bounded window keeps that count cheap (#136).
     """
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    start, end = resolve_window(_utc_naive(start_date), _utc_naive(end_date), now)
+    device_filtered = bool(device_ip or nas_name)
+    start, end = resolve_window(_utc_naive(start_date), _utc_naive(end_date), now, device_filtered)
+    nas_ips = await _nas_ips(db, nas_name)
 
-    filters = _event_filters(start, end, device_ip, message, severity, facility)
+    filters = _event_filters(start, end, device_ip, message, severity, facility, nas_ips)
     total = (
         await db.execute(select(func.count()).select_from(SyslogEvent).where(and_(*filters)))
     ).scalar_one()
@@ -288,7 +339,9 @@ async def get_syslog_events(
         "next_cursor": encode_cursor(events[-1]) if has_more else None,
         "start_date": start,
         "end_date": end,
-        "max_range_hours": SYSLOG_QUERY_MAX_HOURS,
+        "default_range_hours": SYSLOG_QUERY_MAX_HOURS,
+        "max_range_hours": max_range_hours(device_filtered),
+        "filtered_max_range_hours": max_range_hours(True),
     }
 
 
@@ -297,6 +350,7 @@ async def export_syslog_events(
     start_date: Optional[datetime] = Query(default=None),
     end_date: Optional[datetime] = Query(default=None),
     device_ip: Optional[str] = Query(default=None, max_length=45),
+    nas_name: Optional[str] = Query(default=None, max_length=64),
     message: Optional[str] = Query(default=None, max_length=500),
     severity: Optional[int] = Query(default=None, ge=0, le=7),
     facility: Optional[int] = Query(default=None, ge=0, le=23),
@@ -309,8 +363,10 @@ async def export_syslog_events(
     match, the file holds the newest ones and `X-Export-Truncated` is `true`.
     """
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    start, end = resolve_window(_utc_naive(start_date), _utc_naive(end_date), now)
-    filters = _event_filters(start, end, device_ip, message, severity, facility)
+    device_filtered = bool(device_ip or nas_name)
+    start, end = resolve_window(_utc_naive(start_date), _utc_naive(end_date), now, device_filtered)
+    nas_ips = await _nas_ips(db, nas_name)
+    filters = _event_filters(start, end, device_ip, message, severity, facility, nas_ips)
 
     stmt = (
         select(SyslogEvent)

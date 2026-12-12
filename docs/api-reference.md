@@ -92,9 +92,11 @@ All Pydantic schemas are in `backend/app/schemas/`.
   `/syslog`.
 - `offset`: zero-based; combine with `limit` to iterate.
 - `response.model=list[T]`: a plain array (no envelope). `GET /syslog` is
-  the exception — it returns `{ events, has_more, next_cursor, start_date,
-  end_date, max_range_hours }`, takes `cursor` instead of `offset`, and only
-  reads an 8-hour window (see `docs/modules/syslog-dashboard.md`).
+  the exception — it returns `{ events, has_more, total, next_cursor,
+  start_date, end_date, default_range_hours, max_range_hours,
+  filtered_max_range_hours }`, takes `cursor` instead of `offset`, and only
+  reads an 8-hour window, or up to 7 days with a `device_ip` / `nas_name`
+  filter (see `docs/modules/syslog-dashboard.md`).
 - `GET /audit/export`: when JSON and ≥ 1000 results, the response is a
   streaming `Transfer-Encoding: chunked` JSON array.
 
