@@ -7,6 +7,8 @@ scanned the whole table on every page. The session-scoped test DB is shared
 with other tests, so every query filters on this module's 203.0.113.0/24 IPs.
 """
 
+import csv
+import io
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -126,7 +128,7 @@ class TestKeysetPagination:
             if cursor:
                 params["cursor"] = cursor
             body = (await _get(async_client, superadmin_token, **params)).json()
-            assert "total" not in body
+            assert body["total"] == 5
             seen += [e["message"] for e in body["events"]]
             pages += 1
             cursor = body["next_cursor"]
@@ -235,3 +237,92 @@ class TestNasName:
             ("newer", "ap-42"),
             ("older", "ap-42"),
         ]
+
+
+class TestTotal:
+    async def test_total_counts_the_filtered_window_not_the_page(
+        self, async_client, superadmin_token, test_db
+    ):
+        now = _now()
+        for n in range(3):
+            await _add(test_db, _NET + "40", now - timedelta(minutes=n + 1), f"t{n}", severity=3)
+        await _add(test_db, _NET + "40", now - timedelta(minutes=5), "other sev", severity=6)
+        await _add(test_db, _NET + "40", now - timedelta(hours=9), "outside window", severity=3)
+
+        body = (await _get(
+            async_client, superadmin_token, device_ip=_NET + "40", severity=3, limit=1
+        )).json()
+        assert body["total"] == 3
+        assert len(body["events"]) == 1
+
+        second = (await _get(
+            async_client, superadmin_token, device_ip=_NET + "40", severity=3, limit=1,
+            cursor=body["next_cursor"],
+        )).json()
+        assert second["total"] == 3
+
+
+async def _export(client, token, **params):
+    return await client.get("/syslog/export", params=params, headers=_auth(token))
+
+
+def _rows(resp):
+    return list(csv.DictReader(io.StringIO(resp.text)))
+
+
+class TestExport:
+    async def test_exports_every_filtered_event_as_csv(self, async_client, superadmin_token, test_db):
+        now = _now()
+        test_db.add(Nas(nasname=_NET + "50", shortname="export-sw", secret="a" * 32, type="other"))
+        await test_db.commit()
+        for n in range(3):
+            await _add(test_db, _NET + "50", now - timedelta(minutes=n + 1), f"e{n}", severity=4)
+        await _add(test_db, _NET + "50", now - timedelta(minutes=2), "skip sev", severity=6)
+        await _add(test_db, _NET + "51", now - timedelta(minutes=2), "skip ip", severity=4)
+
+        resp = await _export(async_client, superadmin_token, device_ip=_NET + "50", severity=4)
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("text/csv")
+        assert "attachment; filename=syslog_" in resp.headers["content-disposition"]
+        assert resp.headers["x-export-truncated"] == "false"
+        assert resp.headers["x-export-row-count"] == "3"
+        rows = _rows(resp)
+        assert [r["message"] for r in rows] == ["e0", "e1", "e2"]
+        assert rows[0]["nas_name"] == "export-sw"
+        assert rows[0]["severity"] == "4"
+        assert list(rows[0].keys()) == [
+            "received_at_utc", "device_ip", "nas_name", "facility", "severity",
+            "program", "message", "hash",
+        ]
+
+    async def test_export_respects_the_window_limit(self, async_client, superadmin_token):
+        now = _now()
+        resp = await _export(
+            async_client, superadmin_token,
+            start_date=_iso(now - timedelta(hours=9)), end_date=_iso(now),
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "The time range cannot exceed 8 hours."
+
+    async def test_export_marks_truncation(self, async_client, superadmin_token, test_db, monkeypatch):
+        from app.routers import syslog as syslog_router
+
+        monkeypatch.setattr(syslog_router, "SYSLOG_EXPORT_MAX_ROWS", 2)
+        now = _now()
+        for n in range(3):
+            await _add(test_db, _NET + "52", now - timedelta(minutes=n + 1), f"x{n}")
+
+        resp = await _export(async_client, superadmin_token, device_ip=_NET + "52")
+        assert resp.headers["x-export-truncated"] == "true"
+        assert [r["message"] for r in _rows(resp)] == ["x0", "x1"]
+
+    async def test_export_neutralizes_spreadsheet_formulas(
+        self, async_client, superadmin_token, test_db
+    ):
+        await _add(test_db, _NET + "53", _now() - timedelta(minutes=1), "=HYPERLINK(\"x\")")
+        resp = await _export(async_client, superadmin_token, device_ip=_NET + "53")
+        assert _rows(resp)[0]["message"] == "'=HYPERLINK(\"x\")"
+
+    async def test_export_requires_authentication(self, async_client):
+        resp = await async_client.get("/syslog/export")
+        assert resp.status_code == 401

@@ -2,10 +2,18 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api';
 import { parseServerTime, toServerTime } from '../utils/serverTime';
-import { Filter, CheckCircle, Clock, AlertCircle, Eye } from 'lucide-react';
+import { Filter, CheckCircle, Clock, AlertCircle, Eye, Download } from 'lucide-react';
 import NasSyslogStatusCard from '../components/NasSyslogStatusCard';
 import SyslogEventModal from '../components/SyslogEventModal';
 import { SEVERITY_LABELS, SEVERITY_COLORS, getHashStatus } from '../constants/syslog';
+
+// FileReader works in every browser (and jsdom), unlike Blob.text() in older engines.
+const readBlobText = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+});
 
 const SyslogDashboard = () => {
     const [limit, setLimit] = useState(50);
@@ -21,14 +29,23 @@ const SyslogDashboard = () => {
         severity: '',
     });
 
-    const buildQueryParams = () => {
-        const params = { limit };
-        if (cursor) params.cursor = cursor;
+    const [exporting, setExporting] = useState(false);
+    const [exportNotice, setExportNotice] = useState(null);
+
+    // Filters only: shared by the list and the CSV export.
+    const buildFilterParams = () => {
+        const params = {};
         if (filters.start_date) params.start_date = toServerTime(filters.start_date);
         if (filters.end_date) params.end_date = toServerTime(filters.end_date);
         if (filters.device_ip) params.device_ip = filters.device_ip;
         if (filters.message) params.message = filters.message;
         if (filters.severity !== '') params.severity = parseInt(filters.severity, 10);
+        return params;
+    };
+
+    const buildQueryParams = () => {
+        const params = { limit, ...buildFilterParams() };
+        if (cursor) params.cursor = cursor;
         return params;
     };
 
@@ -49,6 +66,7 @@ const SyslogDashboard = () => {
     };
 
     const currentPage = cursors.length;
+    const totalPages = data ? Math.max(1, Math.ceil((data.total ?? 0) / limit)) : null;
     const goOlder = () => data?.next_cursor && setCursors(c => [...c, data.next_cursor]);
     const goNewer = () => setCursors(c => (c.length > 1 ? c.slice(0, -1) : c));
     const detail = error?.response?.data?.detail;
@@ -56,16 +74,77 @@ const SyslogDashboard = () => {
     const errorMessage = typeof detail === 'string' ? detail : error?.message;
     const formatWindow = (value) => parseServerTime(value).format('YYYY-MM-DD HH:mm');
 
+    const exportCsv = async () => {
+        setExporting(true);
+        setExportNotice(null);
+        try {
+            const response = await api.get('/syslog/export', {
+                params: buildFilterParams(),
+                responseType: 'blob',
+            });
+            const url = window.URL.createObjectURL(new Blob([response.data], { type: 'text/csv;charset=utf-8;' }));
+            const match = /filename=([^;]+)/.exec(response.headers?.['content-disposition'] || '');
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = match ? match[1].trim() : 'syslog_export.csv';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.URL.revokeObjectURL(url);
+            if (response.headers?.['x-export-truncated'] === 'true') {
+                setExportNotice({
+                    type: 'warning',
+                    text: `Export limited to the newest ${response.headers['x-export-row-count']} events. Narrow the filters to get the rest.`,
+                });
+            }
+        } catch (err) {
+            // A blob response hides the JSON error body; read it back.
+            let message = err?.message || 'Export failed';
+            try {
+                const data = err?.response?.data;
+                const raw = data instanceof Blob ? await readBlobText(data) : data;
+                const body = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                if (typeof body.detail === 'string') message = body.detail;
+            } catch {
+                // Keep the generic message.
+            }
+            setExportNotice({ type: 'error', text: `Export failed: ${message}` });
+        } finally {
+            setExporting(false);
+        }
+    };
+
     return (
         <div className="space-y-6 pb-10">
             <div className="flex justify-between items-center">
                 <h2 className="text-2xl font-bold text-slate-800">Syslog Dashboard</h2>
-                {data?.start_date && (
-                    <span className="text-sm text-slate-500">
-                        Showing {formatWindow(data.start_date)} → {formatWindow(data.end_date)}
-                    </span>
-                )}
+                <div className="flex items-center gap-4">
+                    {data?.start_date && (
+                        <span className="text-sm text-slate-500">
+                            Showing {formatWindow(data.start_date)} → {formatWindow(data.end_date)}
+                        </span>
+                    )}
+                    <button
+                        onClick={exportCsv}
+                        disabled={exporting || !data?.total}
+                        className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        <Download size={16} />
+                        {exporting ? 'Exporting…' : 'Export CSV'}
+                    </button>
+                </div>
             </div>
+
+            {exportNotice && (
+                <div
+                    role="alert"
+                    className={`text-sm rounded-xl px-4 py-2 border ${exportNotice.type === 'error'
+                        ? 'bg-red-50 border-red-200 text-red-700'
+                        : 'bg-amber-50 border-amber-200 text-amber-700'}`}
+                >
+                    {exportNotice.text}
+                </div>
+            )}
 
             <NasSyslogStatusCard />
 
@@ -242,7 +321,9 @@ const SyslogDashboard = () => {
                         </div>
 
                         <div className="flex items-center gap-2">
-                            <span className="text-xs text-slate-500">Page {currentPage}</span>
+                            <span className="text-xs text-slate-500">
+                                Page {currentPage} of {totalPages} · {data.total} events
+                            </span>
                             <div className="flex gap-1">
                                 <button
                                     onClick={goNewer}
