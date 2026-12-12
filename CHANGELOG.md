@@ -12,6 +12,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Syslog CSV export.** The Syslog dashboard has an **Export CSV** button that downloads every event matching the current filters (`GET /syslog/export`), up to `SYSLOG_EXPORT_MAX_ROWS` (default 50000) rows, with a warning when the file was truncated (#201).
+- **Syslog page count.** `GET /syslog` returns `total`, the matching events in the window, and the pager shows "Page N of M · T events" (#201).
+
 ---
 
 ## [v1.10.1] - 2026-12-11

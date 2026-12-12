@@ -46,6 +46,7 @@ Base path: `/syslog`
 |---|---|---|---|
 | `POST` | `/ingest` | `SYSLOG_API_KEY` header | Bulk insert; returns `{ "ingested": N }` |
 | `GET` | `` | any active user | List with filters + DataTables-friendly partial matching |
+| `GET` | `/export` | any active user | CSV of every event matching the list filters |
 | `GET` | `/nas-status` | any active user | Registered NAS that sent no syslog within the threshold |
 
 ### 2.1 `POST /ingest`
@@ -75,8 +76,10 @@ curl -sS -X POST http://radius-backend:8000/syslog/ingest \
 
 Lists events newest first inside a time window. The window defaults to the
 last 8 hours and can never be longer (`SYSLOG_QUERY_MAX_HOURS`, default 8),
-so a request stays bounded however large `syslog_events` grows. There is no
-total count; pages are keyset-paginated.
+so a request stays bounded however large `syslog_events` grows. Pages are
+keyset-paginated; `total` counts the events that match the filters in the whole
+window (ignoring `cursor`), so the dashboard can show "Page 2 of 7". The count
+only scans the bounded window, not the whole table.
 
 Query params:
 
@@ -94,6 +97,7 @@ Query params:
 {
   "events": [{"id": 912, "received_at": "2026-11-25T17:52:31", "device_ip": "10.3.152.213", "nas_name": "core-sw-01", "...": "..."}],
   "has_more": true,
+  "total": 312,
   "next_cursor": "MjAyNi0xMS0yNVQxNzo1MjozMXw5MTI",
   "start_date": "2026-11-25T10:00:00",
   "end_date": "2026-11-25T18:00:00",
@@ -114,7 +118,31 @@ page are resolved with one extra query.
 | `422 "end_date must be after start_date."` | Reversed range |
 | `422 "Invalid cursor."` | Cursor not produced by this endpoint |
 
-### 2.3 `GET /syslog/nas-status`
+### 2.3 `GET /syslog/export`
+
+Downloads, as CSV, every event that matches the same `start_date`, `end_date`,
+`device_ip`, `message`, `severity` and `facility` as `GET /syslog`, newest
+first, inside the same 8-hour window. `limit` and `cursor` do not apply.
+
+Columns: `received_at_utc, device_ip, nas_name, facility, severity, program, message, hash`.
+Cells that start with `=`, `+`, `-`, `@`, tab or carriage return get a leading
+`'` so a spreadsheet does not run device-supplied text as a formula.
+
+At most `SYSLOG_EXPORT_MAX_ROWS` rows (default 50000), built in memory. When
+more events match, the file holds the newest ones. Response headers:
+
+| Header | Value |
+|---|---|
+| `Content-Disposition` | `attachment; filename=syslog_<start>_<end>.csv` |
+| `X-Export-Truncated` | `true` when more events matched than the file holds |
+| `X-Export-Row-Count` | rows in the file |
+
+Failure modes are the same window errors as `GET /syslog` (`422`).
+
+The dashboard **Export CSV** button sends the current filters and warns when
+the file was truncated. It is disabled when no event matches.
+
+### 2.4 `GET /syslog/nas-status`
 
 Every registered NAS is expected to send syslog. A NAS is **silent** when no
 event arrived from it within the threshold (`SYSLOG_SILENT_HOURS`, default 24).
@@ -146,7 +174,10 @@ event arrived from it within the threshold (`SYSLOG_SILENT_HOURS`, default 24).
 The Syslog dashboard shows this as the "NAS not sending syslog" card
 (`frontend/src/components/NasSyslogStatusCard.jsx`), refreshed every 5 minutes.
 
-### 2.4 Dashboard table and event details
+### 2.5 Dashboard table and event details
+
+Below the table the pager shows "Page N of M · T events", where M is `total`
+divided by the rows per page, rounded up.
 
 The events table shows the NAS name next to the device IP ("Unregistered" when
 `nas_name` is `null`). Long messages are cut off in the table; the eye-icon **View details**

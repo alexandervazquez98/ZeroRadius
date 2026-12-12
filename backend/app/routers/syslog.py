@@ -1,7 +1,8 @@
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, Query, HTTPException, Header
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, func
 from app.db.session import get_db
 from app.models.models import Nas, SyslogEvent
 from app.core.security import get_current_active_user
@@ -11,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 import asyncio
 import base64
 import binascii
+import csv
+import io
 import logging
 import os
 
@@ -22,6 +25,12 @@ _INGEST_LOCK = asyncio.Lock()
 # The list endpoint never reads more than this window, so a query stays
 # bounded however large syslog_events grows (#136).
 SYSLOG_QUERY_MAX_HOURS = int(os.getenv("SYSLOG_QUERY_MAX_HOURS", "8"))
+# Upper bound on rows in one CSV export; the file is built in memory.
+SYSLOG_EXPORT_MAX_ROWS = int(os.getenv("SYSLOG_EXPORT_MAX_ROWS", "50000"))
+EXPORT_COLUMNS = [
+    "received_at_utc", "device_ip", "nas_name", "facility", "severity",
+    "program", "message", "hash",
+]
 
 
 def _utc_naive(value: Optional[datetime]) -> Optional[datetime]:
@@ -83,6 +92,29 @@ def _like_literal(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _event_filters(start, end, device_ip, message, severity, facility) -> list:
+    """WHERE clauses shared by the list and the export, so both match the same rows."""
+    filters = [SyslogEvent.received_at >= start, SyslogEvent.received_at <= end]
+    if device_ip:
+        # Prefix match ("192.168" matches "192.168.1.50"); can use the
+        # (device_ip, received_at) index, unlike ILIKE, which wraps LOWER().
+        filters.append(SyslogEvent.device_ip.like(f"{_like_literal(device_ip)}%", escape="\\"))
+    if message:
+        filters.append(SyslogEvent.message.ilike(f"%{_like_literal(message)}%", escape="\\"))
+    if severity is not None:
+        filters.append(SyslogEvent.severity == severity)
+    if facility is not None:
+        filters.append(SyslogEvent.facility == facility)
+    return filters
+
+
+def _csv_safe(value):
+    """Neutralize spreadsheet formulas: device messages are untrusted input."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 class SyslogEventIn(BaseModel):
     received_at: datetime
     device_ip: str
@@ -112,6 +144,8 @@ class SyslogEventOut(BaseModel):
 class SyslogListResponse(BaseModel):
     events: List[SyslogEventOut]
     has_more: bool
+    # Events matching the filters in the whole window (not just this page).
+    total: int
     next_cursor: Optional[str]
     start_date: datetime
     end_date: datetime
@@ -212,12 +246,16 @@ async def get_syslog_events(
 
     The window defaults to the last SYSLOG_QUERY_MAX_HOURS (8) hours and can
     never be longer. Pages are keyset-paginated: pass `next_cursor` from the
-    previous response as `cursor`. There is no total count.
+    previous response as `cursor`. `total` counts the matching events in the
+    window; the bounded window keeps that count cheap (#136).
     """
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     start, end = resolve_window(_utc_naive(start_date), _utc_naive(end_date), now)
 
-    filters = [SyslogEvent.received_at >= start, SyslogEvent.received_at <= end]
+    filters = _event_filters(start, end, device_ip, message, severity, facility)
+    total = (
+        await db.execute(select(func.count()).select_from(SyslogEvent).where(and_(*filters)))
+    ).scalar_one()
     if cursor:
         cursor_at, cursor_id = decode_cursor(cursor)
         filters.append(
@@ -226,16 +264,6 @@ async def get_syslog_events(
                 and_(SyslogEvent.received_at == cursor_at, SyslogEvent.id < cursor_id),
             )
         )
-    if device_ip:
-        # Prefix match ("192.168" matches "192.168.1.50"); can use the
-        # (device_ip, received_at) index, unlike ILIKE, which wraps LOWER().
-        filters.append(SyslogEvent.device_ip.like(f"{_like_literal(device_ip)}%", escape="\\"))
-    if message:
-        filters.append(SyslogEvent.message.ilike(f"%{_like_literal(message)}%", escape="\\"))
-    if severity is not None:
-        filters.append(SyslogEvent.severity == severity)
-    if facility is not None:
-        filters.append(SyslogEvent.facility == facility)
 
     stmt = (
         select(SyslogEvent)
@@ -256,8 +284,68 @@ async def get_syslog_events(
     return {
         "events": out,
         "has_more": has_more,
+        "total": total,
         "next_cursor": encode_cursor(events[-1]) if has_more else None,
         "start_date": start,
         "end_date": end,
         "max_range_hours": SYSLOG_QUERY_MAX_HOURS,
     }
+
+
+@router.get("/export")
+async def export_syslog_events(
+    start_date: Optional[datetime] = Query(default=None),
+    end_date: Optional[datetime] = Query(default=None),
+    device_ip: Optional[str] = Query(default=None, max_length=45),
+    message: Optional[str] = Query(default=None, max_length=500),
+    severity: Optional[int] = Query(default=None, ge=0, le=7),
+    facility: Optional[int] = Query(default=None, ge=0, le=23),
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = Depends(get_current_active_user),
+):
+    """
+    Download, as CSV, every event that matches the same filters and window as
+    GET /syslog, newest first. At most SYSLOG_EXPORT_MAX_ROWS rows; when more
+    match, the file holds the newest ones and `X-Export-Truncated` is `true`.
+    """
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    start, end = resolve_window(_utc_naive(start_date), _utc_naive(end_date), now)
+    filters = _event_filters(start, end, device_ip, message, severity, facility)
+
+    stmt = (
+        select(SyslogEvent)
+        .where(and_(*filters))
+        .order_by(SyslogEvent.received_at.desc(), SyslogEvent.id.desc())
+        .limit(SYSLOG_EXPORT_MAX_ROWS + 1)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    truncated = len(rows) > SYSLOG_EXPORT_MAX_ROWS
+    rows = rows[:SYSLOG_EXPORT_MAX_ROWS]
+    names = await _nas_names(db, {e.device_ip for e in rows})
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(EXPORT_COLUMNS)
+    for e in rows:
+        writer.writerow([
+            e.received_at.isoformat(),
+            e.device_ip,
+            _csv_safe(names.get(e.device_ip) or ""),
+            "" if e.facility is None else e.facility,
+            "" if e.severity is None else e.severity,
+            _csv_safe(e.program or ""),
+            _csv_safe(e.message),
+            e.hash or "",
+        ])
+
+    filename = f"syslog_{start:%Y%m%dT%H%M%S}_{end:%Y%m%dT%H%M%S}.csv"
+    # Starlette appends "; charset=utf-8" to text/* media types itself.
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "X-Export-Truncated": "true" if truncated else "false",
+            "X-Export-Row-Count": str(len(rows)),
+        },
+    )
