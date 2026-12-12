@@ -12,6 +12,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.10.4] - 2026-12-11
+
+Syslog: the 7-day range needs a selective device filter.
+
+> **Upgrade note:** no database migration. Rebuild `backend` and `frontend`.
+
 ### Fixed
 
 - **Syslog: the 7-day range no longer applies to partial IP prefixes** (#205).
