@@ -171,11 +171,19 @@ class TestFilters:
         await _add(test_db, _NET + "20", now, "a")
         await _add(test_db, _NET + "21", now, "b")
 
-        resp = await _get(async_client, superadmin_token, device_ip=_NET + "2")
+        resp = await _get(async_client, superadmin_token, device_ip="203.0.113")
         assert {"a", "b"} <= {e["message"] for e in resp.json()["events"]}
         # "_" and "%" are not wildcards: "203_0" must not match "203.0".
         resp = await _get(async_client, superadmin_token, device_ip="203_0.113.2")
         assert resp.json()["events"] == []
+
+    async def test_full_ip_matches_only_that_device(self, async_client, superadmin_token, test_db):
+        now = _now() - timedelta(minutes=5)
+        await _add(test_db, _NET + "9", now, "exact device")
+        await _add(test_db, _NET + "90", now, "longer ip")
+
+        resp = await _get(async_client, superadmin_token, device_ip=_NET + "9")
+        assert [e["message"] for e in resp.json()["events"]] == ["exact device"]
 
     async def test_message_filter_is_case_insensitive_substring(
         self, async_client, superadmin_token, test_db
@@ -477,3 +485,65 @@ class TestNasNameFilter:
 
         resp = await _export(async_client, superadmin_token, nas_name="export-name-77")
         assert [(r["message"], r["nas_name"]) for r in _rows(resp)] == [("wanted", "export-name-77")]
+
+
+class TestWideRangeNeedsNarrowFilter:
+    """The 7-day window only applies when the filter is selective (#205 hotfix).
+
+    A partial IP prefix ("10.") cannot bound the (device_ip, received_at) index by
+    date, so it scanned every retained month; a NAS name matching many NAS is
+    almost an unfiltered query.
+    """
+
+    async def test_partial_ip_prefix_keeps_the_8_hour_limit(self, async_client, superadmin_token):
+        now = _now()
+        resp = await _get(
+            async_client, superadmin_token, device_ip="203.0.113",
+            start_date=_iso(now - timedelta(hours=9)), end_date=_iso(now),
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "The time range cannot exceed 8 hours."
+
+    async def test_partial_ip_prefix_reports_the_8_hour_limit(self, async_client, superadmin_token):
+        body = (await _get(async_client, superadmin_token, device_ip="203.0.113")).json()
+        assert body["max_range_hours"] == 8
+
+    async def test_full_ipv6_allows_7_days(self, async_client, superadmin_token):
+        now = _now()
+        resp = await _get(
+            async_client, superadmin_token, device_ip="2001:db8::205",
+            start_date=_iso(now - timedelta(days=7)), end_date=_iso(now),
+        )
+        assert resp.status_code == 200
+        assert resp.json()["max_range_hours"] == 168
+
+    async def test_nas_name_matching_too_many_nas_keeps_the_8_hour_limit(
+        self, async_client, superadmin_token, test_db, monkeypatch
+    ):
+        from app.routers import syslog as syslog_router
+
+        monkeypatch.setattr(syslog_router, "SYSLOG_QUERY_FILTERED_MAX_NAS", 1)
+        for ip in ("80", "81"):
+            test_db.add(Nas(nasname=_NET + ip, shortname=f"many-{ip}", secret="a" * 32, type="other"))
+        await test_db.commit()
+        now = _now()
+
+        resp = await _get(
+            async_client, superadmin_token, nas_name="many-",
+            start_date=_iso(now - timedelta(hours=9)), end_date=_iso(now),
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "The time range cannot exceed 8 hours."
+        resp = await _get(
+            async_client, superadmin_token, nas_name="many-80",
+            start_date=_iso(now - timedelta(days=7)), end_date=_iso(now),
+        )
+        assert resp.status_code == 200
+
+    async def test_export_applies_the_same_rule(self, async_client, superadmin_token):
+        now = _now()
+        resp = await _export(
+            async_client, superadmin_token, device_ip="203.0.113",
+            start_date=_iso(now - timedelta(hours=9)), end_date=_iso(now),
+        )
+        assert resp.status_code == 422

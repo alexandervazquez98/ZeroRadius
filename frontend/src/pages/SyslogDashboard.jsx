@@ -75,7 +75,7 @@ const SyslogDashboard = () => {
     // FastAPI validation errors carry a list in `detail`; show only plain strings.
     const errorMessage = typeof detail === 'string' ? detail : error?.message;
     const formatWindow = (value) => parseServerTime(value).format('YYYY-MM-DD HH:mm');
-    // A device IP or NAS name filter allows a longer range (#205).
+    // A full device IP or a NAS name filter allows a longer range (#205).
     const baseRangeHours = data?.default_range_hours ?? 8;
     const filteredRangeHours = data?.filtered_max_range_hours ?? baseRangeHours;
 
@@ -159,7 +159,7 @@ const SyslogDashboard = () => {
                     <h3 className="text-xs font-black text-slate-600 uppercase tracking-widest">Filters</h3>
                     <span className="text-xs text-slate-400">
                         Time range up to {baseRangeHours} hours
-                        {filteredRangeHours > baseRangeHours && ` (${filteredRangeHours} with a device IP or NAS name filter)`}
+                        {filteredRangeHours > baseRangeHours && ` (${filteredRangeHours} with a full device IP or a NAS name filter)`}
                         ; leave dates empty for the last {baseRangeHours} hours.
                     </span>
                 </div>

@@ -140,7 +140,7 @@ describe('SyslogDashboard', () => {
     )
     await screen.findByText('newest event')
     expect(
-      screen.getByText(/up to 8 hours \(168 with a device IP or NAS name filter\); leave dates empty for the last 8 hours/i)
+      screen.getByText(/up to 8 hours \(168 with a full device IP or a NAS name filter\); leave dates empty for the last 8 hours/i)
     ).toBeInTheDocument()
   })
 

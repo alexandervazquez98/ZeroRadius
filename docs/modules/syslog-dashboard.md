@@ -78,9 +78,14 @@ Lists events newest first inside a time window. The window defaults to the
 last 8 hours and can never be longer (`SYSLOG_QUERY_MAX_HOURS`, default 8),
 so a request stays bounded however large `syslog_events` grows.
 
-With a `device_ip` or `nas_name` filter the explicit range may be longer, up
-to `SYSLOG_QUERY_FILTERED_MAX_HOURS` (default 168, 7 days) (#205). Both filters
-narrow the scan to a few devices through the `(device_ip, received_at)` index.
+With a selective device filter the explicit range may be longer, up to
+`SYSLOG_QUERY_FILTERED_MAX_HOURS` (default 168, 7 days) (#205). Selective means
+`device_ip` is a full IP address (`10.3.152.213`, matched exactly), or
+`nas_name` matches at most 50 registered NAS. Both narrow the scan to a few
+devices through the `(device_ip, received_at)` index. A partial prefix such as
+`10.` keeps the 8-hour limit: the index cannot bound a prefix range by date, so
+a 7-day query scanned every retained month (minutes on a production-size
+table).
 The `message` filter (`ILIKE '%text%'`) cannot use an index, so on its own it
 keeps the 8-hour limit. Omitted dates still default to an 8-hour span. Pages are
 keyset-paginated; `total` counts the events that match the filters in the whole
@@ -94,7 +99,7 @@ Query params:
 | `limit` | int 1-500 | default 50 |
 | `cursor` | str | `next_cursor` from the previous page; omit for the first page |
 | `start_date`, `end_date` | ISO datetime (UTC) | both omitted: last 8 h; only `start_date`: the next 8 h; only `end_date`: the previous 8 h |
-| `device_ip` | str | prefix match (`192.168` matches `192.168.1.50`); `%` and `_` are literal |
+| `device_ip` | str | a full IP address matches that device exactly; anything else is a prefix match (`192.168` matches `192.168.1.50`); `%` and `_` are literal |
 | `nas_name` | str | case-insensitive substring of a registered NAS `shortname`; matches events whose `device_ip` equals that NAS's `nasname`. Events from unregistered IPs never match. `%` and `_` are literal |
 | `message` | str | case-insensitive substring match; `%` and `_` are literal |
 | `severity` | int 0-7 | exact match |
@@ -121,15 +126,15 @@ page are resolved with one extra query.
 
 `default_range_hours` is the span used when both dates are omitted,
 `max_range_hours` the longest range allowed for this request's filters, and
-`filtered_max_range_hours` the longest range allowed with a `device_ip` or
-`nas_name` filter.
+`filtered_max_range_hours` the longest range allowed with a selective device
+filter.
 
 **Failure modes:**
 
 | Output | Cause |
 |---|---|
-| `422 "The time range cannot exceed 8 hours."` | `end_date - start_date` > 8 h without a `device_ip` / `nas_name` filter |
-| `422 "The time range cannot exceed 168 hours when filtering by device IP or NAS name."` | `end_date - start_date` > 168 h with one of those filters |
+| `422 "The time range cannot exceed 8 hours."` | `end_date - start_date` > 8 h without a selective device filter (full IP, or a NAS name matching at most 50 NAS) |
+| `422 "The time range cannot exceed 168 hours when filtering by device IP or NAS name."` | `end_date - start_date` > 168 h with a selective device filter |
 | `422 "end_date must be after start_date."` | Reversed range |
 | `422 "Invalid cursor."` | Cursor not produced by this endpoint |
 
