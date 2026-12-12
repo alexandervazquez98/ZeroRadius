@@ -1,7 +1,8 @@
 """
 Integration tests: GET /syslog list (#136).
 
-The list is limited to a time window (default the last 8 h, at most 8 h) and
+The list is limited to a time window (default the last 8 h, at most 8 h, or
+7 days with a device_ip / nas_name filter, #205) and
 paginates with a keyset cursor instead of OFFSET + an exact COUNT(*), which
 scanned the whole table on every page. The session-scoped test DB is shared
 with other tests, so every query filters on this module's 203.0.113.0/24 IPs.
@@ -63,7 +64,8 @@ class TestTimeWindow:
         assert resp.status_code == 200
         body = resp.json()
         assert [e["message"] for e in body["events"]] == ["recent"]
-        assert body["max_range_hours"] == 8
+        # A device_ip filter allows a wider explicit range (#205); the default stays 8 h.
+        assert body["max_range_hours"] == 168
         start = datetime.fromisoformat(body["start_date"])
         end = datetime.fromisoformat(body["end_date"])
         assert end - start == timedelta(hours=8)
@@ -326,3 +328,152 @@ class TestExport:
     async def test_export_requires_authentication(self, async_client):
         resp = await async_client.get("/syslog/export")
         assert resp.status_code == 401
+
+
+class TestFilteredRange:
+    """A device_ip or nas_name filter allows a wider window (#205)."""
+
+    async def test_device_ip_filter_allows_up_to_7_days(
+        self, async_client, superadmin_token, test_db
+    ):
+        end = _now() - timedelta(minutes=1)
+        await _add(test_db, _NET + "60", end - timedelta(days=6), "six days ago")
+        await _add(test_db, _NET + "60", end - timedelta(hours=1), "recent")
+
+        resp = await _get(
+            async_client, superadmin_token, device_ip=_NET + "60",
+            start_date=_iso(end - timedelta(days=7)), end_date=_iso(end),
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert [e["message"] for e in body["events"]] == ["recent", "six days ago"]
+        assert body["total"] == 2
+        assert body["max_range_hours"] == 168
+
+    async def test_device_ip_filter_rejects_more_than_7_days(self, async_client, superadmin_token):
+        now = _now()
+        resp = await _get(
+            async_client, superadmin_token, device_ip=_NET + "60",
+            start_date=_iso(now - timedelta(hours=169)), end_date=_iso(now),
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == (
+            "The time range cannot exceed 168 hours when filtering by device IP or NAS name."
+        )
+
+    async def test_message_filter_alone_keeps_the_8_hour_limit(self, async_client, superadmin_token):
+        now = _now()
+        resp = await _get(
+            async_client, superadmin_token, message="down",
+            start_date=_iso(now - timedelta(hours=9)), end_date=_iso(now),
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "The time range cannot exceed 8 hours."
+
+    async def test_default_window_stays_8_hours_with_a_device_filter(
+        self, async_client, superadmin_token
+    ):
+        body = (await _get(async_client, superadmin_token, device_ip=_NET + "60")).json()
+        start = datetime.fromisoformat(body["start_date"])
+        end = datetime.fromisoformat(body["end_date"])
+        assert end - start == timedelta(hours=8)
+
+    async def test_unfiltered_response_reports_both_limits(self, async_client, superadmin_token):
+        body = (await _get(async_client, superadmin_token)).json()
+        assert body["default_range_hours"] == 8
+        assert body["max_range_hours"] == 8
+        assert body["filtered_max_range_hours"] == 168
+
+    async def test_export_allows_7_days_with_a_device_filter(
+        self, async_client, superadmin_token, test_db
+    ):
+        end = _now() - timedelta(minutes=1)
+        await _add(test_db, _NET + "61", end - timedelta(days=5), "five days ago")
+
+        resp = await _export(
+            async_client, superadmin_token, device_ip=_NET + "61",
+            start_date=_iso(end - timedelta(days=7)), end_date=_iso(end),
+        )
+        assert resp.status_code == 200
+        assert [r["message"] for r in _rows(resp)] == ["five days ago"]
+
+
+class TestNasNameFilter:
+    """nas_name matches registered NAS shortnames, then filters by their IPs (#205)."""
+
+    async def _nas(self, db, ip, name):
+        db.add(Nas(nasname=ip, shortname=name, secret="a" * 32, type="other"))
+        await db.commit()
+
+    async def test_matches_one_nas_case_insensitive_substring(
+        self, async_client, superadmin_token, test_db
+    ):
+        await self._nas(test_db, _NET + "70", "Tower-North-70")
+        await self._nas(test_db, _NET + "71", "Tower-South-71")
+        now = _now() - timedelta(minutes=5)
+        await _add(test_db, _NET + "70", now, "north event")
+        await _add(test_db, _NET + "71", now, "south event")
+
+        resp = await _get(async_client, superadmin_token, nas_name="north-70")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert [(e["message"], e["nas_name"]) for e in body["events"]] == [
+            ("north event", "Tower-North-70")
+        ]
+        assert body["total"] == 1
+
+    async def test_matches_several_nas(self, async_client, superadmin_token, test_db):
+        await self._nas(test_db, _NET + "72", "multi-match-a")
+        await self._nas(test_db, _NET + "73", "multi-match-b")
+        now = _now() - timedelta(minutes=5)
+        await _add(test_db, _NET + "72", now, "from a")
+        await _add(test_db, _NET + "73", now - timedelta(seconds=1), "from b")
+
+        resp = await _get(async_client, superadmin_token, nas_name="MULTI-MATCH")
+        assert [e["message"] for e in resp.json()["events"]] == ["from a", "from b"]
+
+    async def test_no_matching_nas_returns_an_empty_page(self, async_client, superadmin_token):
+        resp = await _get(async_client, superadmin_token, nas_name="no-such-nas-xyz")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["events"] == []
+        assert body["total"] == 0
+        assert body["has_more"] is False
+
+    async def test_wildcards_in_the_name_are_literal(self, async_client, superadmin_token, test_db):
+        await self._nas(test_db, _NET + "74", "literal-ap74")
+        await _add(test_db, _NET + "74", _now() - timedelta(minutes=5), "ap74")
+
+        resp = await _get(async_client, superadmin_token, nas_name="literal%74")
+        assert resp.json()["events"] == []
+
+    async def test_combines_with_device_ip(self, async_client, superadmin_token, test_db):
+        await self._nas(test_db, _NET + "75", "combo-75")
+        await self._nas(test_db, "192.0.2.205", "combo-other")
+        now = _now() - timedelta(minutes=5)
+        await _add(test_db, _NET + "75", now, "in net")
+        await _add(test_db, "192.0.2.205", now, "other net")
+
+        resp = await _get(async_client, superadmin_token, nas_name="combo", device_ip=_NET)
+        assert [e["message"] for e in resp.json()["events"]] == ["in net"]
+
+    async def test_allows_up_to_7_days(self, async_client, superadmin_token, test_db):
+        await self._nas(test_db, _NET + "76", "week-76")
+        end = _now() - timedelta(minutes=1)
+        await _add(test_db, _NET + "76", end - timedelta(days=6), "old")
+
+        resp = await _get(
+            async_client, superadmin_token, nas_name="week-76",
+            start_date=_iso(end - timedelta(days=7)), end_date=_iso(end),
+        )
+        assert resp.status_code == 200
+        assert [e["message"] for e in resp.json()["events"]] == ["old"]
+
+    async def test_export_applies_the_name_filter(self, async_client, superadmin_token, test_db):
+        await self._nas(test_db, _NET + "77", "export-name-77")
+        now = _now() - timedelta(minutes=5)
+        await _add(test_db, _NET + "77", now, "wanted")
+        await _add(test_db, _NET + "78", now, "unwanted")
+
+        resp = await _export(async_client, superadmin_token, nas_name="export-name-77")
+        assert [(r["message"], r["nas_name"]) for r in _rows(resp)] == [("wanted", "export-name-77")]

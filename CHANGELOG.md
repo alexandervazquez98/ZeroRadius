@@ -12,6 +12,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Syslog: filter by NAS name** (#205). `GET /syslog`, `GET /syslog/export`
+  and the dashboard take a `nas_name` filter (case-insensitive substring of a
+  registered NAS shortname). Events from unregistered IPs do not match it.
+
+### Changed
+
+- **Syslog: up to 7 days when filtering by device** (#205). With a
+  `device_ip` or `nas_name` filter, the time range may be up to
+  `SYSLOG_QUERY_FILTERED_MAX_HOURS` (default 168 h); without them it stays at
+  8 h. `GET /syslog` now reports `default_range_hours` and
+  `filtered_max_range_hours`, and `max_range_hours` is the limit for the
+  request's filters.
+
 ---
 
 ## [v1.10.2] - 2026-12-11
