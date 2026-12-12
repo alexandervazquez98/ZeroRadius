@@ -12,6 +12,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.10.2] - 2026-12-11
+
+Syslog dashboard: CSV export of the filtered events and a page count in the pager.
+
+> **Upgrade note:** no database migration. Rebuild `backend` and `frontend`.
+> Optional new setting `SYSLOG_EXPORT_MAX_ROWS` (default 50000) caps the rows in
+> one export.
+
 ### Added
 
 - **Syslog CSV export.** The Syslog dashboard has an **Export CSV** button that downloads every event matching the current filters (`GET /syslog/export`), up to `SYSLOG_EXPORT_MAX_ROWS` (default 50000) rows, with a warning when the file was truncated (#201).
@@ -819,7 +829,8 @@ hydration work and the removal of the obsolete IAM module.
 - [`docs/02-iso27001-privilege-map.md`](docs/02-iso27001-privilege-map.md): security authorization flow for NAS-based Privilege Maps with ISO 27001 constraints.
 - [`docs/03-jit-break-glass.md`](docs/03-jit-break-glass.md): complete sequence diagram defining the JIT Break-Glass operator request, execution, and expiration.
 
-[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.1...HEAD
+[Unreleased]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.2...HEAD
+[v1.10.2]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.1...v1.10.2
 [v1.10.1]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.10.0...v1.10.1
 [v1.10.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.9.0...v1.10.0
 [v1.9.0]: https://github.com/alexandervazquez98/ZeroRadius/compare/v1.8.2...v1.9.0
