@@ -12,6 +12,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.10.3] - 2026-12-11
+
+Syslog dashboard: filter by NAS name, and search up to 7 days when filtering by device.
+
+> **Upgrade note:** no database migration. Rebuild `backend` and `frontend`.
+> Optional new setting `SYSLOG_QUERY_FILTERED_MAX_HOURS` (default 168) caps the
+> range of a query filtered by device IP or NAS name. `SYSLOG_QUERY_MAX_HOURS`
+> (default 8) still applies without those filters and sets the default window.
+
 ### Added
 
 - **Syslog: filter by NAS name** (#205). `GET /syslog`, `GET /syslog/export`
