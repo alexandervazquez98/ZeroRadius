@@ -12,6 +12,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### CI
+
+- GitHub Actions workflow runs the backend fast tests, the frontend tests and
+  the frontend build on every pull request and push to `main`, and fails a
+  pull request that does not update `CHANGELOG.md` (opt out with the
+  `skip-changelog` label; Dependabot pull requests are exempt).
+  `python-jose`, imported by the auth tests, is now in
+  `backend/requirements-test.txt`. Three backend tests that failed on every
+  run were brought up to date: the access policy unique-key tests now expect
+  the single `uq_unpm_target_key` left by migration `b92d5e1`, and the
+  OpenAPI prefix test reads the schema from the app instead of
+  `/openapi.json`, which `DISABLE_DOCS` hides.
+
 ### Documentation
 
 - HA setup gaps found while adding the first replica: publishing MariaDB on a

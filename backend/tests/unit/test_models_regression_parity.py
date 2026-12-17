@@ -17,11 +17,10 @@ def test_access_policy_assignments_unique_constraints_match_init_sql():
         if isinstance(c, UniqueConstraint)
     }
 
+    # Migration b92d5e1 replaced the per-scope unique keys with a single
+    # target_key uniqueness rule.
     assert table_constraints == {
         "uq_unpm_target_key": ("target_key",),
-        "uq_user_nas_ip": ("username", "nas_ip"),
-        "uq_user_nas_cat": ("username", "nas_category_id"),
-        "uq_user_segment_target": ("username", "segment_id", "segment_target_key"),
     }
 
 
@@ -116,9 +115,8 @@ def test_access_policy_assignments_constraints_are_present_in_init_sql_text():
     ).read_text(encoding="utf-8").lower()
 
     assert "unique key uq_unpm_target_key (target_key)" in init_sql
-    assert "unique key uq_user_nas_ip  (username, nas_ip)" in init_sql
-    assert "unique key uq_user_nas_cat (username, nas_category_id)" in init_sql
-    assert "unique key uq_user_segment_target (username, segment_id, segment_target_key)" in init_sql
+    for dropped in ("uq_user_nas_ip", "uq_user_nas_cat", "uq_user_segment_target"):
+        assert dropped not in init_sql
 
 
 def test_access_policy_assignments_fk_ondelete_clauses_present_in_init_sql_text():
