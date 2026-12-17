@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.11.1] - 2026-12-17
+
 ### CI
 
 - Release automation (#216): **Actions → Release PR** (input `minor` or
