@@ -61,8 +61,18 @@ shared assumption is that the source code under test is the same.
 ## 1. Frontend — Vitest
 
 ```bash
+cd frontend && pnpm install --frozen-lockfile && cd ..
 ./scripts/test-frontend-fast.sh
 ```
+
+**Package manager:** `frontend/` and `e2e/` use **pnpm** (version pinned in
+`package.json` → `packageManager`; `corepack enable pnpm` installs it). npm is
+refused (`EBADDEVENGINES`). Each package's `pnpm-workspace.yaml` blocks
+dependency lifecycle scripts (`strictDepBuilds`, `allowBuilds`), skips versions
+published less than a day ago (`minimumReleaseAge`), rejects git/tarball
+transitive dependencies (`blockExoticSubdeps`) and provenance downgrades
+(`trustPolicy: no-downgrade`). A new dependency that ships a build script makes
+the install fail until it is listed in `allowBuilds` as `true` or `false`.
 
 **What it does:**
 - Uses local `frontend/node_modules` (no Docker).
@@ -213,8 +223,8 @@ radius-tests/
 
 ```bash
 cd e2e
-npx playwright test                # headless
-npx playwright test --ui           # debug UI
+pnpm exec playwright test                # headless
+pnpm exec playwright test --ui           # debug UI
 ```
 
 **Prereqs:**
@@ -232,7 +242,7 @@ npx playwright test --ui           # debug UI
 ### Install Playwright browsers (one-time)
 
 ```bash
-npx playwright install
+pnpm exec playwright install
 ```
 
 **Test files:**
@@ -266,10 +276,20 @@ docker compose -f docker-compose.test.yml down -v    # teardown (drops volume)
 | `RADIUS_SECRET` | `testing123` |
 | `SECRET_KEY` | `test-secret-key-not-for-production-use-32chars` |
 
-## 6. CI / Heavy Tests — Planned
+## 6. CI
 
-Containerised Playwright + GitHub Actions workflow + reporting. Until
-landed, run the pyramid locally before tagging a release.
+`.github/workflows/ci.yml` runs on every pull request and push to `main`:
+
+| Job | What it checks |
+|-----|----------------|
+| Backend tests | `scripts/test-backend-fast.sh --no-cov` (SQLite) |
+| Frontend tests | `pnpm install --frozen-lockfile`, Vitest, `pnpm run build` |
+| Dependency audit | `pnpm audit --audit-level low` (frontend, e2e) and `pip-audit` (backend, backend tests, RADIUS tests); any known vulnerability fails |
+| Backend on MariaDB | MariaDB 10.11 loaded with `database/init.sql`, backend start (alembic, schema drift check, admin seed) and a login through `aiomysql` |
+| CHANGELOG updated | the PR touches `CHANGELOG.md` (label `skip-changelog` to opt out; Dependabot exempt) |
+
+Actions are pinned to commit SHAs. RADIUS (pyrad) and Playwright E2E are not in
+CI yet; run them locally before tagging a release.
 
 ## 7. Troubleshooting
 
@@ -280,7 +300,7 @@ landed, run the pyramid locally before tagging a release.
 | RADIUS tests fail with connection refused | FreeRADIUS not running | `docker compose up radius-server -d` |
 | RADIUS tests skip (env OK but matrix fails) | `nas_based_authorization` disabled or seed missing | Apply `radius-tests/fixtures/seed_authorization_matrix.sql` |
 | Vitest output stalls on Windows | PowerShell execution policy | Use `cmd /c "vitest.cmd run"` or the script wrapper |
-| E2E timeout | Frontend not running | `npm run dev` in `frontend/` |
+| E2E timeout | Frontend not running | `pnpm dev` in `frontend/` |
 | `403` on `/admin/...` | Token lacks role | Re-login as superadmin |
 | `coverage failed: 59` threshold | Code added without tests | Add a test or annotate with `# pragma: no cover` (rare) |
 

@@ -5,11 +5,11 @@ const { defineConfig, devices } = require('@playwright/test')
  * Playwright E2E configuration for ZeroRadius.
  *
  * Prerrequisitos para correr los tests:
- *   - Frontend Vite dev server: npm run dev (desde frontend/)
+ *   - Frontend Vite dev server: pnpm dev (desde frontend/)
  *   - Backend FastAPI: uvicorn app.main:app --reload (desde backend/)
  *
  * Instalación de browsers:
- *   npx playwright install chromium
+ *   pnpm exec playwright install chromium
  */
 module.exports = defineConfig({
   testDir: './tests',

@@ -11,7 +11,7 @@
 #   ./scripts/test-frontend-fast.sh -- src/LoginPage.test.jsx  # single file
 #
 # Prerequisites:
-#   - frontend/node_modules exists (npm install / npm ci already run)
+#   - frontend/node_modules exists (pnpm install --frozen-lockfile already run)
 #   - Run from the project root or this script will cd there
 #
 
@@ -29,7 +29,7 @@ VITEST_BIN="$FRONTEND_DIR/node_modules/.bin/vitest"
 # Verify node_modules exists
 if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
     echo "ERROR: frontend/node_modules not found."
-    echo "Install dependencies first:  cd frontend && npm install"
+    echo "Install dependencies first:  cd frontend && pnpm install --frozen-lockfile"
     exit 1
 fi
 
