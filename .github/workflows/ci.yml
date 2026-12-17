@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  pull_request:
+    # labeled/unlabeled re-run the CHANGELOG check when skip-changelog changes.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-test.txt
+
+      - name: Install system libraries for mysqlclient
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends default-libmysqlclient-dev pkg-config
+
+      - name: Create backend/.venv
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-test.txt
+
+      - name: Run backend fast tests
+        run: ./scripts/test-backend-fast.sh --no-cov
+
+  frontend:
+    name: Frontend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run Vitest
+        run: ./scripts/test-frontend-fast.sh
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+  changelog:
+    name: CHANGELOG updated
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a CHANGELOG.md change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        run: |
+          if [ "$SKIP" = "true" ] || [ "$AUTHOR" = "dependabot[bot]" ]; then
+            echo "CHANGELOG check skipped (skip-changelog label or Dependabot PR)."
+            exit 0
+          fi
+          if gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' | grep -qx 'CHANGELOG.md'; then
+            echo "CHANGELOG.md is updated."
+          else
+            echo "::error::Add an entry under 'Unreleased' in CHANGELOG.md, or label the PR 'skip-changelog'."
+            exit 1
+          fi

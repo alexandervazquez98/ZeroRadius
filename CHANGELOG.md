@@ -12,6 +12,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### CI
+
+- GitHub Actions workflow runs the backend fast tests, the frontend tests and
+  the frontend build on every pull request and push to `main`, and fails a
+  pull request that does not update `CHANGELOG.md` (opt out with the
+  `skip-changelog` label; Dependabot pull requests are exempt).
+  `python-jose`, imported by the auth tests, is now in
+  `backend/requirements-test.txt`.
+
 ### Documentation
 
 - HA setup gaps found while adding the first replica: publishing MariaDB on a
