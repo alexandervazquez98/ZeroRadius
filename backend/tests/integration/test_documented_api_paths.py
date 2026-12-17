@@ -37,18 +37,18 @@ EXEMPT_DOCS = {
 
 
 @pytest.mark.asyncio
-async def test_openapi_paths_have_no_api_v1_prefix(async_client):
+async def test_openapi_paths_have_no_api_v1_prefix():
     """The live FastAPI app must expose routes under `/` directly.
 
     If the backend ever gains an `/api/v1` prefix (or any other prefix)
     this test fails — forcing a doc update or a deliberate revert.
-    """
-    response = await async_client.get("/openapi.json")
-    assert response.status_code == 200, (
-        f"OpenAPI spec not reachable: HTTP {response.status_code}"
-    )
 
-    spec = response.json()
+    The schema is generated from the app itself, so the test does not
+    depend on DISABLE_DOCS hiding the `/openapi.json` endpoint.
+    """
+    from app.main import app
+
+    spec = app.openapi()
     paths = list(spec.get("paths", {}).keys())
     assert paths, "OpenAPI spec has no paths — the backend is empty?"
 
