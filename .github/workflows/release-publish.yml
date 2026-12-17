@@ -1,0 +1,41 @@
+name: Release publish
+
+# Publishes a release when main carries a version that has no tag yet (#216):
+# creates the vX.Y.Z tag and the GitHub Release with the CHANGELOG section as
+# notes. Every other push to main is a no-op.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Create the tag and the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 scripts/release/release.py current)
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released; nothing to publish."
+            exit 0
+          fi
+          python3 scripts/release/release.py notes "$version" > "$RUNNER_TEMP/notes.md"
+          # Squash-merged release PR subject: "chore(release): vX.Y.Z — Name (#N)"
+          subject=$(git log -1 --format=%s)
+          name=$(printf '%s\n' "$subject" | sed -nE 's/^chore\(release\): v[0-9.]+ — (.*) \(#[0-9]+\)$/\1/p')
+          title="v$version"
+          if [ -n "$name" ]; then title="v$version — $name"; fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "$title" \
+            --notes-file "$RUNNER_TEMP/notes.md" --latest

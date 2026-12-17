@@ -1,0 +1,73 @@
+name: Release PR
+
+# Opens the release pull request (#216). Run it from the Actions tab when
+# main is ready to release. Merging the PR publishes the release
+# (release-publish.yml). The release notes are the hand-written Unreleased
+# section of CHANGELOG.md; edit the PR to add a summary and upgrade note.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump (this project never bumps major)"
+        type: choice
+        options: [minor, patch]
+        required: true
+      name:
+        description: "Short release name, e.g. Supply Chain Hardening"
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Open the release PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Move Unreleased into the new version and bump the version files
+        id: prepare
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          version=$(python3 scripts/release/release.py prepare "$BUMP")
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::Tag v$version already exists."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Commit, push and open the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          NAME: ${{ inputs.name }}
+        run: |
+          branch="release/v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "chore(release): v$VERSION"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "chore(release): v$VERSION — $NAME" \
+            --body "Release v$VERSION — $NAME.
+
+          - \`CHANGELOG.md\`: Unreleased moved to \`[v$VERSION]\`.
+          - Version bumped to $VERSION in \`frontend/package.json\`, \`backend/app/main.py\` and the README badge.
+
+          Before merging, add a one-line summary and an **Upgrade note** (migrations, services to rebuild) under the new heading. Merging publishes the tag \`v$VERSION\` and the GitHub Release with that section as notes."
+          # Pull requests opened with GITHUB_TOKEN do not trigger pull_request
+          # workflows, so start CI on the branch explicitly.
+          gh workflow run ci.yml --ref "$branch"

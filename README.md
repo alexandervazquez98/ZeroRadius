@@ -38,6 +38,7 @@ For a detailed component view, see [`docs/architecture.md`](docs/architecture.md
 - [**Deployment**](docs/deployment.md) — docker-compose stacks, env vars, secrets, troubleshooting
 - [**Database**](docs/database.md) — schema reference, Alembic migrations, SQL views
 - [**Testing**](docs/testing.md) — layered pyramid (Vitest + pytest + pyrad + Playwright)
+- [**Releasing**](docs/releasing.md) — CHANGELOG per PR, Release PR workflow, automatic tag and GitHub Release
 - [**Security Coverage**](docs/security-coverage.md) — A01–A10 threat catalog with test mapping
 
 ### High Availability & Operations

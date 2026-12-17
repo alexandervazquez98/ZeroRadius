@@ -4,13 +4,22 @@ All notable changes to ZeroRadius are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Note:** Auto-generated summaries can mask scope drift. Every unreleased
-> change should appear under the *Unreleased* heading and the next release
-> must regenerate this file from `git log <prev-tag>..<new-tag>` before tagging.
+> **Note:** every pull request adds its entry under *Unreleased*. Releases move
+> that section into a version heading; see [`docs/releasing.md`](docs/releasing.md).
 
 ---
 
 ## [Unreleased]
+
+### CI
+
+- Release automation (#216): **Actions → Release PR** (input `minor` or
+  `patch` and a release name) moves *Unreleased* into the new version, bumps
+  `frontend/package.json`, `backend/app/main.py` and the README badge, and
+  opens the release PR; merging it creates the `vX.Y.Z` tag and the GitHub
+  Release with that CHANGELOG section as notes. Logic in
+  `scripts/release/release.py`; guide in `docs/releasing.md`. CI can now also
+  be started by hand (`workflow_dispatch`).
 
 ---
 
