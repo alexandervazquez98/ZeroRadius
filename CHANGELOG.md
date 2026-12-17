@@ -18,8 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `frontend/package.json`, `backend/app/main.py` and the README badge, and
   opens the release PR; merging it creates the `vX.Y.Z` tag and the GitHub
   Release with that CHANGELOG section as notes. Logic in
-  `scripts/release/release.py`; guide in `docs/releasing.md`. CI can now also
-  be started by hand (`workflow_dispatch`).
+  `scripts/release/release.py`; guide in `docs/releasing.md`.
 
 ---
 

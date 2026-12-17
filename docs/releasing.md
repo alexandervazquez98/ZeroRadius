@@ -17,11 +17,14 @@ label the PR `skip-changelog` when it needs no entry.
 2. The workflow runs `scripts/release/release.py prepare`, which moves the
    Unreleased entries into `## [vX.Y.Z] - <date>` and bumps the version in
    `frontend/package.json`, `backend/app/main.py` and the README badge. It
-   opens the PR `chore(release): vX.Y.Z — <name>` and starts CI on it.
+   opens the PR `chore(release): vX.Y.Z — <name>`.
    It stops with `Nothing to release: the Unreleased section of CHANGELOG.md
    is empty.` when there is nothing to ship.
 3. Edit the PR: under the new heading add a one-line summary and an
    **Upgrade note** (database migrations, which services to rebuild, rollback).
+   Your commit runs CI. GitHub holds CI runs for a PR opened by GitHub Actions
+   until someone approves them, so without an edit click **Approve workflows
+   to run** on the PR instead.
 4. Merge the PR (squash). **Release publish** sees a version without a tag and
    creates the tag `vX.Y.Z` and the GitHub Release `vX.Y.Z — <name>`, with the
    CHANGELOG section as notes. Pushes to `main` that do not change the version
