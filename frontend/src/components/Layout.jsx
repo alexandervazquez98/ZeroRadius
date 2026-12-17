@@ -4,6 +4,7 @@ import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOp
 import { useAuth } from '../context/AuthContext';
 import NTPIndicator from './NTPIndicator';
 import BackupIndicator from './BackupIndicator';
+import NotificationBell from './NotificationBell';
 import LogViewer from './LogViewer';
 import SessionManager from './SessionManager';
 import { version } from '../../package.json';
@@ -96,6 +97,8 @@ const Layout = () => {
                         {hasRole(['admin', 'superadmin']) && <NTPIndicator />}
                         {/* Backup status indicator (#157) — only for admin/superadmin */}
                         {hasRole(['admin', 'superadmin']) && <BackupIndicator />}
+                        {/* Global notifications (#197) — only for admin/superadmin */}
+                        {hasRole(['admin', 'superadmin']) && <NotificationBell />}
                         {/* Log viewer toggle — only for admin/superadmin */}
                         {hasRole(['admin', 'superadmin']) && (
                             <button
