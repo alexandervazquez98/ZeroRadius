@@ -9,9 +9,6 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
-  # Release PRs are opened with GITHUB_TOKEN, which does not trigger
-  # pull_request workflows; release-pr.yml starts CI through this trigger.
-  workflow_dispatch:
 
 permissions:
   contents: read
