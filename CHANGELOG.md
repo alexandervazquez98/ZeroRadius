@@ -12,6 +12,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.11.0] - 2026-12-17
+
+Supply chain hardening: every known dependency vulnerability fixed, pnpm
+with blocked install scripts, and CI on every pull request.
+
+> **Upgrade note:** no database migration. Rebuild `backend` and `frontend`.
+> The backend moves to FastAPI 0.168 / Starlette 1.10 and aiomysql 0.3.2; the
+> frontend image now builds on Node.js 22 with pnpm, which corepack downloads
+> from the npm registry during the build. Tag the current images as
+> `rollback-v1.10.4` before rebuilding.
+
 ### Security
 
 - All known vulnerabilities in dependencies are fixed, and CI now fails on
