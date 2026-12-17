@@ -16,6 +16,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Backend test tooling: pytest 9.0.3 together with the plugins that pin it,
   pytest-asyncio 1.5.0 and pytest-playwright 0.10.0.
+- Frontend toolchain: Vite 8, Vitest 5 (with `@vitest/coverage-v8` 5) and
+  `@vitejs/plugin-react` 6, upgraded together because each requires the
+  others. Vitest 5 needs Node.js 22, so CI and the frontend image build stage
+  move from Node.js 20 (end of life) to Node.js 22. The served image is
+  unchanged (nginx).
 
 ### CI
 
