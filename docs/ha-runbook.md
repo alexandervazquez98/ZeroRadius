@@ -45,9 +45,13 @@ reports the current state and changes nothing.
 - **`DB_LOCAL_HOST` on the primary.** With the Linux override, FreeRADIUS reads
   the local database on `127.0.0.1`, but once `DB_BIND_ADDRESS` is set MariaDB
   is published only on that address. Set `DB_LOCAL_HOST` to the same address,
-  or FreeRADIUS on the primary loses its database.
-- **Firewall.** Allow TCP 3306 on the primary only from the replica nodes
-  (§7 of deployment.md). The scripts connect to the primary as `root` to create
+  or FreeRADIUS on the primary loses its database. A primary started with plain
+  `docker compose` (no Linux override) publishes MariaDB through a
+  `docker-compose.override.yml` instead and leaves `DB_LOCAL_HOST` unset
+  (§6.7 of deployment.md).
+- **Firewall.** Allow TCP 3306 on the primary only from the replica nodes, in
+  Docker's `DOCKER-USER` chain: ufw does not filter published ports (§7 of
+  deployment.md). The scripts connect to the primary as `root` to create
   the replication user and copy the data.
 
 ## Add a replica site

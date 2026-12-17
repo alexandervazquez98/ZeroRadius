@@ -530,6 +530,25 @@ On the primary set `DB_BIND_ADDRESS` so replicas can reach MariaDB (§7), and
 `DB_LOCAL_HOST` to the same address: with the Linux override MariaDB is then
 published only on that address, not on the `127.0.0.1` FreeRADIUS reads from.
 
+`DB_BIND_ADDRESS` is read only by `docker-compose.linux.yml`, which
+`scripts/start.sh` adds on Linux. A primary started with plain `docker compose`
+(base file only) publishes no database port. There, publish it with a
+`docker-compose.override.yml` next to `docker-compose.yml`, which plain
+`docker compose` loads by itself (it is git-ignored):
+
+```yaml
+services:
+  db:
+    ports:
+      - "${DB_BIND_ADDRESS}:3306:3306"
+```
+
+and leave `DB_LOCAL_HOST` unset: FreeRADIUS keeps reading the database as `db`
+on the compose network. Pointing it at the published address would send its
+queries through the 3306 firewall rule, which drops them. Do not mix the two
+ways of starting the stack: `scripts/start.sh` passes its files with `-f`, so
+Compose ignores `docker-compose.override.yml`.
+
 Joining a replica, failing over and repointing replicas are done with the
 scripts in `scripts/ha/`, following the [HA runbook](ha-runbook.md).
 
@@ -585,7 +604,24 @@ the queue retrying the primary delays every authentication.
 - **HA primary (`DB_BIND_ADDRESS`).** Publishing MariaDB beyond loopback lets
   replicas replicate and FreeRADIUS on replica sites write their queue to the
   primary. Allow port 3306 only from the replica nodes (firewall or site VPN);
-  never publish it to untrusted networks.
+  never publish it to untrusted networks. Docker publishes ports with DNAT
+  rules ahead of the host's `INPUT` chain, so **ufw rules do not filter a
+  published port**: filter it in the `DOCKER-USER` chain, and add the rules
+  before setting `DB_BIND_ADDRESS`, or the port is open until they exist.
+  Example for primary `10.0.0.5` and one replica `10.0.0.6` (one `RETURN`
+  line per replica; `-I` inserts at the top, so the `DROP` goes in first):
+
+  ```bash
+  sudo iptables -I DOCKER-USER -p tcp -m conntrack --ctdir ORIGINAL \
+    --ctorigdst 10.0.0.5 --ctorigdstport 3306 -j DROP
+  sudo iptables -I DOCKER-USER -p tcp -s 10.0.0.6 -m conntrack --ctdir ORIGINAL \
+    --ctorigdst 10.0.0.5 --ctorigdstport 3306 -j RETURN
+  ```
+
+  `--ctdir ORIGINAL` is required: without it the `DROP` also matches
+  MariaDB's replies to the replica. `iptables` rules are lost on reboot;
+  re-apply them from a systemd unit ordered `After=docker.service`. Check
+  from a machine that is not a replica that 3306 does not answer.
 - The first-login password change is enforced by
   `app/middleware/force_password_change.py`. Admins with
   `force_password_change=1` are redirected to `/change-password`.
@@ -605,6 +641,8 @@ the queue retrying the primary delays every authentication.
 | `radtest` returns no reply | `docker compose ps` for radius; `docker compose logs radius` for "Ready to process requests" | [`docs/simulation/01-basic-access-request.md`](simulation/01-basic-access-request.md) |
 | Syslog forwarded but no rows in `syslog_events` | Compare `SYSLOG_API_KEY` between `.env` and the running container; if they diverged after a `.env` edit, recreate the syslog container | [`docs/deployment.md` → rotating secrets](#6-rotating-secrets) |
 | `pytest` reports `database is locked` | You're running backend-fast and a previous run aborted; SQLite file lock left behind | [`docs/testing.md`](testing.md#troubleshooting) |
+| First `start.sh up -d --wait` on a new HA node ends with `radius-server` unhealthy | On a fresh `db_data` volume MariaDB first runs a temporary init server; FreeRADIUS can start against it, lose the connection and keep restarting. Run `./scripts/start.sh up -d` again once `radius-db` has finished initialising | [§6.7](#67-ha-primary-and-replica-nodes) |
+| A new node cannot reach part of the network after Docker starts | Docker's default address pools (`172.17.0.0/16` and up) overlap a route of the site. Set `bip` and `default-address-pools` in `/etc/docker/daemon.json` to an unused range, the same on every node, then restart Docker | — |
 | FreeRADIUS config check fails on Linux | `docker compose -f docker-compose.yml -f docker-compose.linux.yml config` to validate the override parses | — |
 
 ## 9. Where to look next
