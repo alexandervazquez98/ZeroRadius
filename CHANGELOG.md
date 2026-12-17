@@ -12,6 +12,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Dependencies
+
+- Backend test tooling: pytest 9.0.3 together with the plugins that pin it,
+  pytest-asyncio 1.5.0 and pytest-playwright 0.10.0.
+
 ### CI
 
 - GitHub Actions workflow runs the backend fast tests, the frontend tests and
