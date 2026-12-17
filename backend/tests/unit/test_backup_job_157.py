@@ -226,6 +226,46 @@ def test_binlogs_failure_is_recorded(node: Node):
     assert "Can't connect" in state["error"]
 
 
+# --- run details (#197) ------------------------------------------------------
+
+
+def test_full_records_start_end_duration_and_size(node: Node):
+    assert node.run("full").returncode == 0
+
+    state = node.state_json("full")
+    size = (node.backups / "full" / "20261205T120000Z.mbstream.gz").stat().st_size
+    assert state["started_at"] == "2026-12-05T12:00:00Z"
+    assert state["finished_at"] == "2026-12-05T12:00:00Z"
+    assert state["duration_seconds"] == 0  # fixed clock (ZR_NOW)
+    assert state["size_bytes"] == size > 0
+    # Existing fields are unchanged.
+    assert state["kind"] == "full"
+    assert state["ok"] is True
+    assert state["last_attempt"] == "2026-12-05T12:00:00Z"
+    assert state["file"] == "20261205T120000Z.mbstream.gz"
+
+
+def test_failed_full_records_start_and_end_but_no_size(node: Node):
+    (node.fake / "backup_fail").touch()
+
+    assert node.run("full").returncode == 1
+
+    state = node.state_json("full")
+    assert state["started_at"] == "2026-12-05T12:00:00Z"
+    assert state["finished_at"] == "2026-12-05T12:00:00Z"
+    assert state["duration_seconds"] == 0
+    assert state["size_bytes"] is None
+    assert "Access denied" in state["error"]
+
+
+def test_binlog_state_keeps_its_fields(node: Node):
+    assert node.run("binlogs").returncode == 0
+
+    assert set(node.state_json("binlogs")) == {
+        "kind", "ok", "last_attempt", "last_success", "file", "error",
+    }
+
+
 # --- schedule (S1) -----------------------------------------------------------
 
 

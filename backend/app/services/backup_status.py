@@ -34,6 +34,11 @@ class BackupRun:
     last_success: Optional[str]
     file: Optional[str] = None
     error: Optional[str] = None
+    # Full backups only (#197); absent in state written before it.
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    duration_seconds: Optional[int] = None
+    size_bytes: Optional[int] = None
 
 
 @dataclass
@@ -82,6 +87,10 @@ def _read(path: Path) -> Optional[BackupRun]:
             last_success=data.get("last_success"),
             file=data.get("file"),
             error=data.get("error"),
+            started_at=data.get("started_at"),
+            finished_at=data.get("finished_at"),
+            duration_seconds=data.get("duration_seconds"),
+            size_bytes=data.get("size_bytes"),
         )
     except (OSError, ValueError, KeyError, TypeError) as e:
         logger.warning("Cannot read backup status %s: %s", path, e)

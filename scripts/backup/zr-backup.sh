@@ -88,9 +88,10 @@ json_str() {
     printf '"%s"' "$s"
 }
 
-# write_state KIND OK(true|false) ERROR FILE — keeps last_success on failure.
+# write_state KIND OK(true|false) ERROR FILE [EXTRA] — keeps last_success on
+# failure. EXTRA is appended to the JSON object as is (run details, #197).
 write_state() {
-    local kind="$1" ok="$2" error="$3" file="$4" path="$STATE_DIR/$1.json"
+    local kind="$1" ok="$2" error="$3" file="$4" extra="${5:-}" path="$STATE_DIR/$1.json"
     local at last_success="null" err="null" f="null"
     at="$(fmt "$(now)" "%Y-%m-%dT%H:%M:%SZ")"
     if [[ "$ok" == true ]]; then
@@ -102,8 +103,8 @@ write_state() {
     [[ -n "$error" ]] && err="$(json_str "$error")"
     [[ -n "$file" ]] && f="$(json_str "$file")"
     mkdir -p "$STATE_DIR"
-    printf '{"kind": "%s", "ok": %s, "last_attempt": "%s", "last_success": %s, "file": %s, "error": %s}\n' \
-        "$kind" "$ok" "$at" "$last_success" "$f" "$err" >"$path.tmp"
+    printf '{"kind": "%s", "ok": %s, "last_attempt": "%s", "last_success": %s, "file": %s, "error": %s%s}\n' \
+        "$kind" "$ok" "$at" "$last_success" "$f" "$err" "$extra" >"$path.tmp"
     mv "$path.tmp" "$path"
 }
 
@@ -118,6 +119,16 @@ oldest_full_epoch() {
     local first
     first="$(list_fulls | head -n 1)"
     [[ -n "$first" ]] && name_epoch "$first"
+}
+
+# run_details START SIZE — start, end, duration and size of a full backup as
+# JSON members for write_state (#197). SIZE is empty when there is no file.
+run_details() {
+    local start="$1" size="${2:-null}" end
+    end="$(now)"
+    printf ', "started_at": "%s", "finished_at": "%s", "duration_seconds": %s, "size_bytes": %s' \
+        "$(fmt "$start" "%Y-%m-%dT%H:%M:%SZ")" "$(fmt "$end" "%Y-%m-%dT%H:%M:%SZ")" \
+        "$(( end - start ))" "$size"
 }
 
 prune() {
@@ -159,7 +170,7 @@ do_full() {
     if [[ "${rc[0]}" == 0 && "${rc[1]}" == 0 ]]; then
         mv "$out.partial" "$out"
         rm -f "$err"
-        write_state full true "" "$name"
+        write_state full true "" "$name" "$(run_details "$start" "$(wc -c <"$out" | tr -d ' ')")"
         echo "Full backup done: $name."
         prune
         return 0
@@ -168,7 +179,8 @@ do_full() {
     local msg
     msg="$(grep -v '^\s*$' "$err" | tail -n 3)"
     rm -f "$err"
-    write_state full false "${msg:-mariadb-backup failed (exit ${rc[0]}), gzip exit ${rc[1]}}" ""
+    write_state full false "${msg:-mariadb-backup failed (exit ${rc[0]}), gzip exit ${rc[1]}}" "" \
+        "$(run_details "$start")"
     echo "ERROR: full backup failed: $msg" >&2
     return 1
 }

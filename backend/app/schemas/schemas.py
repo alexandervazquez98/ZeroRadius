@@ -827,6 +827,10 @@ class BackupRunResponse(BaseModel):
     last_success: Optional[str] = None
     file: Optional[str] = None
     error: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    duration_seconds: Optional[int] = None
+    size_bytes: Optional[int] = None
 
 
 class BackupStatusResponse(BaseModel):
