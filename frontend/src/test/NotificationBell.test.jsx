@@ -105,4 +105,24 @@ describe('NotificationBell', () => {
     fireEvent.click(await screen.findByTestId('notification-bell'))
     expect(await screen.findByText(/no notifications/i)).toBeInTheDocument()
   })
+
+  it('says so when the list cannot be loaded', async () => {
+    server.use(http.get('/api/notifications', () => HttpResponse.json({ detail: 'boom' }, { status: 500 })))
+    render(<NotificationBell />)
+    fireEvent.click(await screen.findByTestId('notification-bell'))
+    expect(await screen.findByTestId('notification-error')).toHaveTextContent(/could not load/i)
+    expect(screen.queryByText(/no notifications/i)).not.toBeInTheDocument()
+  })
+
+  it('keeps the item unread and says so when the ack fails', async () => {
+    server.use(http.post('/api/notifications/:id/ack', () => HttpResponse.json({ detail: 'boom' }, { status: 500 })))
+    render(<NotificationBell />)
+    fireEvent.click(await screen.findByTestId('notification-bell'))
+    await screen.findByTestId('notification-2')
+
+    fireEvent.click(screen.getByRole('button', { name: /mark as read: full backup failed/i }))
+
+    expect(await screen.findByTestId('notification-error')).toHaveTextContent(/could not mark/i)
+    expect(screen.getByTestId('notification-2')).toHaveAttribute('data-read', 'false')
+  })
 })

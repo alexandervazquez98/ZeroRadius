@@ -9,10 +9,14 @@ state (backup_status.get_backup_status) into notifications:
 - each transition of the backup status to alert: one `warning`.
 
 Every notification carries a dedup_key naming the event that produced it, and
-the column is unique. A restarted backend, or a second worker, that sees the
-same event again inserts nothing. An alert lasts until a backup succeeds, and a
-success changes `last_success`, so the pair of `last_success` values names the
-alert: the same alert keeps its key, a new one gets a new key.
+the column is unique, so a restarted backend or a second worker that sees the
+same event again inserts nothing:
+
+- a full backup run is named by its `last_attempt`;
+- the alert in progress is `backup:alert:open`. When the backup status is
+  back to normal the key becomes `backup:alert:<id>`, which frees it for the
+  next alert. The open alert lives in the database, not in the process, so a
+  restart in the middle of an alert finds it.
 
 Acknowledging is global: one admin marks a notification read for everyone.
 """
@@ -69,31 +73,47 @@ def _full_notification(full: BackupRun) -> dict:
     )
 
 
+OPEN_ALERT_KEY = "backup:alert:open"
+
+
 def _alert_notification(status: BackupStatus) -> dict:
-    full = status.full.last_success if status.full else None
-    binlogs = status.binlogs.last_success if status.binlogs else None
     return dict(
-        level="warning", title="Backup alert", dedup_key=f"backup:alert:{full}|{binlogs}",
+        level="warning", title="Backup alert", dedup_key=OPEN_ALERT_KEY,
         message="; ".join(status.reasons) or "backup status in alert",
     )
 
 
 class BackupWatcher:
-    """Remembers the last backup state seen; one instance per running backend."""
+    """One instance per running backend; the state that matters is in the database."""
 
     def __init__(self, sessions: Callable[[], AsyncSession]):
         self._sessions = sessions
+        # Only saves a query per minute; the dedup_key is what prevents repeats.
         self._last_full: Optional[str] = None
-        self._in_alert = False
 
     async def check(self, status: BackupStatus) -> None:
         full = status.full
         if full is not None and full.last_attempt and full.last_attempt != self._last_full:
             await self._create(_full_notification(full))
             self._last_full = full.last_attempt
-        if status.alert and not self._in_alert:
+        if status.alert:
             await self._create(_alert_notification(status))
-        self._in_alert = status.alert
+        else:
+            await self._close_alert()
+
+    async def _close_alert(self) -> None:
+        async with self._sessions() as db:
+            note_id = await db.scalar(
+                select(Notification.id).where(Notification.dedup_key == OPEN_ALERT_KEY)
+            )
+            if note_id is None:
+                return
+            await db.execute(
+                update(Notification)
+                .where(Notification.id == note_id, Notification.dedup_key == OPEN_ALERT_KEY)
+                .values(dedup_key=f"backup:alert:{note_id}")
+            )
+            await db.commit()
 
     async def _create(self, fields: dict) -> None:
         async with self._sessions() as db:

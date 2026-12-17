@@ -139,6 +139,37 @@ async def test_a_restart_creates_no_duplicates(sessions):
     assert len(await rows(sessions)) == before
 
 
+async def test_regression_restart_mid_alert_after_a_binlog_copy_creates_no_duplicate(sessions):
+    # The full backup failed; binlogs keep being copied while the alert lasts.
+    failing = failed_full()
+    await BackupWatcher(sessions).check(in_alert(full=failing, reasons=["last full backup failed"]))
+    later = BackupRun(ok=True, last_attempt="2026-12-05T12:10:00Z", last_success="2026-12-05T12:10:00Z")
+
+    await BackupWatcher(sessions).check(in_alert(full=failing, binlogs=later, reasons=["last full backup failed"]))
+
+    assert len([n for n in await rows(sessions) if n.level == "warning"]) == 1
+
+
+async def test_regression_a_second_unreadable_episode_creates_a_new_warning(sessions):
+    watcher = BackupWatcher(sessions)
+    unreadable = BackupStatus(alert=True, reasons=["backup status unreadable (full.json)"])
+    await watcher.check(unreadable)
+    await watcher.check(healthy())
+
+    await watcher.check(unreadable)
+
+    assert len([n for n in await rows(sessions) if n.level == "warning"]) == 2
+
+
+async def test_recovery_while_the_backend_was_down_lets_a_new_alert_through(sessions):
+    await BackupWatcher(sessions).check(in_alert())
+    await BackupWatcher(sessions).check(healthy())  # restarted, alert gone
+
+    await BackupWatcher(sessions).check(in_alert())  # restarted again, new alert
+
+    assert len([n for n in await rows(sessions) if n.level == "warning"]) == 2
+
+
 async def test_the_database_refuses_a_second_row_for_the_same_event(sessions):
     # Two workers that pass the existence check at once: the unique key keeps one.
     async with sessions() as db:

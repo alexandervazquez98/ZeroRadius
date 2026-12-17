@@ -19,6 +19,7 @@ function NotificationBell() {
     const [unread, setUnread] = useState(0);
     const [open, setOpen] = useState(false);
     const [items, setItems] = useState(null);
+    const [error, setError] = useState(null);
     const panel = useRef(null);
 
     const fetchCount = async () => {
@@ -34,8 +35,9 @@ function NotificationBell() {
         try {
             const res = await api.get('/notifications', { params: { limit: LIST_LIMIT } });
             setItems(res.data.items);
+            setError(null);
         } catch (e) {
-            setItems([]);
+            setError('Could not load notifications');
         }
     };
 
@@ -60,13 +62,23 @@ function NotificationBell() {
     };
 
     const ack = async (id) => {
-        const res = await api.post(`/notifications/${id}/ack`);
-        setItems(list => list.map(n => (n.id === id ? res.data : n)));
+        try {
+            const res = await api.post(`/notifications/${id}/ack`);
+            setItems(list => list.map(n => (n.id === id ? res.data : n)));
+            setError(null);
+        } catch (e) {
+            setError('Could not mark the notification as read');
+        }
         fetchCount();
     };
 
     const ackAll = async () => {
-        await api.post('/notifications/ack-all');
+        try {
+            await api.post('/notifications/ack-all');
+        } catch (e) {
+            setError('Could not mark the notifications as read');
+            return;
+        }
         await Promise.all([fetchList(), fetchCount()]);
     };
 
@@ -102,8 +114,11 @@ function NotificationBell() {
                             Mark all as read
                         </button>
                     </div>
+                    {error && (
+                        <p data-testid="notification-error" className="px-4 py-2 text-xs text-red-600">{error}</p>
+                    )}
                     {items === null ? (
-                        <p className="px-4 py-3 text-sm text-gray-400">Loading...</p>
+                        !error && <p className="px-4 py-3 text-sm text-gray-400">Loading...</p>
                     ) : items.length === 0 ? (
                         <p className="px-4 py-3 text-sm text-gray-400">No notifications</p>
                     ) : (
