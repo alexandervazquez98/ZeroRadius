@@ -38,11 +38,11 @@
         "vite": "^8.4.4",
         "vitest": "^5.1.2"
     },
-    "packageManager": "pnpm@11.10.0",
+    "packageManager": "pnpm@11.29.1",
     "devEngines": {
         "packageManager": {
             "name": "pnpm",
-            "version": "^11.10.0",
+            "version": "11.29.1",
             "onFail": "error"
         },
         "runtime": {

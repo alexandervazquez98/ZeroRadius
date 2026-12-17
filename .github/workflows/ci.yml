@@ -145,7 +145,7 @@ jobs:
       # Same bootstrap as docker-compose: MariaDB loads init.sql, then the
       # backend stamps or upgrades alembic and validates the schema at start.
       - name: Load database/init.sql
-        run: mariadb -h 127.0.0.1 -u radius -pci-radius radius < database/init.sql
+        run: mariadb --skip-ssl -h 127.0.0.1 -u radius -pci-radius radius < database/init.sql
 
       - name: Start the backend (migrations, schema check, admin seed)
         working-directory: backend
