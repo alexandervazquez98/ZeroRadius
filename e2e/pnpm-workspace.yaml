@@ -1,0 +1,12 @@
+# Supply-chain hardening for the e2e tests (pnpm 11).
+# Dependency lifecycle scripts never run unless listed here as true;
+# an unlisted package with a build script fails the install.
+strictDepBuilds: true
+# Browsers are installed explicitly with `pnpm exec playwright install`.
+allowBuilds: {}
+# Do not install versions published less than a day ago.
+minimumReleaseAge: 1440
+# Transitive dependencies must come from the registry (no git or tarball URLs).
+blockExoticSubdeps: true
+# Refuse a version whose publish provenance is weaker than earlier versions.
+trustPolicy: no-downgrade

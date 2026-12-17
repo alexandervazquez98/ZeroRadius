@@ -12,6 +12,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- All known vulnerabilities in dependencies are fixed, and CI now fails on
+  any new one (`pnpm audit` and `pip-audit`, every severity).
+  - Backend runtime: FastAPI 0.109.0 → 0.168.1 (Starlette 0.35.1 → 1.10.0,
+    16 advisories) and aiomysql 0.2.0 → 0.3.2 (local file read from a
+    malicious server).
+  - Frontend runtime: axios 1.14 → 1.22 (37 advisories) and React Router
+    6 → 7.18 (open redirects, ReDoS; the 6.x line gets no fix).
+  - Tests: `python-jose` removed (critical, no fix; the auth tests now use
+    PyJWT like the backend), anyio 4.14.2, and the RADIUS test requirements
+    pin pytest-asyncio 1.5.0 so they install with pytest 9 again.
+  - ESLint 8 and its plugins removed: there was no ESLint config, so `lint`
+    never worked, and they carried most of the remaining advisories.
+- `frontend/` and `e2e/` move from npm to **pnpm** (pinned through
+  `packageManager`; npm refuses to install). Dependency lifecycle scripts are
+  blocked, versions younger than a day are not installed, and git/tarball
+  transitive dependencies and provenance downgrades are rejected
+  (`pnpm-workspace.yaml`). The frontend image builds with
+  `pnpm install --frozen-lockfile` through corepack.
+- CI: GitHub Actions pinned to commit SHAs, a dependency audit job, and a job
+  that starts the backend on MariaDB 10.11 and logs in through aiomysql.
+
 ### Dependencies
 
 - Backend test tooling: pytest 9.0.3 together with the plugins that pin it,

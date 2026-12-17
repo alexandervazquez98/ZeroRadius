@@ -192,19 +192,19 @@ E2E has TWO modes depending on where the backend is running:
 # Vite proxy (vite.config.js) routes /api to localhost:8000
 
 cd e2e
-npx playwright test
+pnpm exec playwright test
 
 # Mode 2: Docker stack — frontend on :5173 + backend on :8001 (docker-compose.test.yml)
 # Change vite.config.js proxy target to :8001 (only supported method)
 
 cd e2e
-npx playwright test
+pnpm exec playwright test
 
 # Debug with UI:
-npx playwright test --ui
+pnpm exec playwright test --ui
 
 # Specific spec:
-npx playwright test tests/login.spec.js
+pnpm exec playwright test tests/login.spec.js
 ```
 
 ---
@@ -416,7 +416,7 @@ addopts = --cov-fail-under=59
 | GroupsPage test fails even though it renders | Missing one of 5 group endpoints | See GroupsPage section above |
 | RADIUS test passes locally, fails in CI | No FreeRADIUS in CI | Verify `@pytest.mark.radius` marker |
 | `--cov-fail-under` blocks CI | Coverage dropped below threshold | Add tests OR temporarily lower threshold |
-| E2E: `net::ERR_CONNECTION_REFUSED` | Frontend/backend not running | Start both before `npx playwright test` |
+| E2E: `net::ERR_CONNECTION_REFUSED` | Frontend/backend not running | Start both before `pnpm exec playwright test` |
 | `act(...)` warnings in RTL | Expected React 18 noise | Ignore — not real failures |
 | `Unknown column` in production | Model has column but init.sql doesn't | Run `test_schema_sync.py` — it catches this |
 

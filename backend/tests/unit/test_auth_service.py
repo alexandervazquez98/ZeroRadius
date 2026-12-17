@@ -8,7 +8,8 @@ No database access — pure function tests.
 from datetime import timedelta
 
 import pytest
-from jose import jwt, ExpiredSignatureError
+import jwt
+from jwt import ExpiredSignatureError
 
 from app.core.security import (
     get_password_hash,

@@ -1,10 +1,14 @@
 FROM node:22-slim as build
 
 WORKDIR /app
-COPY package*.json ./
-RUN npm install
+# pnpm comes from corepack at the version pinned in package.json
+# (packageManager). Dependency lifecycle scripts stay blocked by
+# pnpm-workspace.yaml, and --frozen-lockfile installs exactly pnpm-lock.yaml.
+RUN corepack enable pnpm
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY . .
-RUN npm run build
+RUN pnpm run build
 
 FROM nginx:alpine
 RUN apk add --no-cache openssl

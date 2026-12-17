@@ -166,7 +166,7 @@ Pick a layer based on what you changed:
 | `backend/app/**` | `./scripts/test-backend-fast.sh` | ~30 s | never (SQLite in-memory) |
 | `frontend/src/**` | `./scripts/test-frontend-fast.sh` | ~20 s | never (Vitest jsdom) |
 | `radius/**`, `radius-tests/**` | `docker exec radius-server pkill -f freeradius; ./scripts/test-all.sh --full` | ~10 min | no FreeRADIUS reachable |
-| Anything end-to-end | `cd e2e && npx playwright test` | ~3 min | no running stack |
+| Anything end-to-end | `cd e2e && pnpm exec playwright test` | ~3 min | no running stack |
 
 The orchestrator (`./scripts/test-all.sh`) runs the full pyramid in one
 command. For the test layer command reference and pytest markers, see

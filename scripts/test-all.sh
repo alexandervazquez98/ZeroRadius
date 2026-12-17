@@ -221,7 +221,7 @@ fi
 if [ "$RUN_FAST" = true ] || [ "$RUN_E2E" = true ]; then
     if [ ! -d "$PROJECT_ROOT/frontend/node_modules" ]; then
         fail "frontend/node_modules not found"
-        echo "  Run: cd frontend && npm install"
+        echo "  Run: cd frontend && pnpm install --frozen-lockfile"
         PREFLIGHT_OK=false
     else
         ok "frontend/node_modules exists"
@@ -232,7 +232,7 @@ fi
 if [ "$RUN_E2E" = true ]; then
     if [ ! -d "$PROJECT_ROOT/e2e/node_modules" ]; then
         fail "e2e/node_modules not found"
-        echo "  Run: cd e2e && npm install"
+        echo "  Run: cd e2e && pnpm install --frozen-lockfile"
         PREFLIGHT_OK=false
     else
         ok "e2e/node_modules exists"
@@ -466,12 +466,12 @@ run_e2e() {
     local e2e_exit=0
     (
         cd "$PROJECT_ROOT/e2e"
-        # Use cmd /c on Windows, npx on Unix
+        # Use cmd /c on Windows, pnpm exec on Unix
         OS="$(uname -s)"
         if [[ "$OS" == MINGW* ]] || [[ "$OS" == MSYS* ]] || [[ "$OS" == CYGWIN* ]]; then
             cmd //c "node_modules\\.bin\\playwright.cmd test"
         else
-            npx playwright test
+            pnpm exec playwright test
         fi
     ) || e2e_exit=$?
     record_result "e2e" $e2e_exit
