@@ -182,6 +182,7 @@ async def _run_startup(monkeypatch, role):
     monkeypatch.setattr(main, "_syslog_integrity_loop", make("syslog"))
     monkeypatch.setattr(main, "_syslog_partition_loop", make("partition"))
     monkeypatch.setattr(main, "_ha_beacon_loop", make("beacon"))
+    monkeypatch.setattr(main, "_backup_watch_loop", make("backup_watch"))
     if role is None:
         monkeypatch.delenv("NODE_ROLE", raising=False)
     else:

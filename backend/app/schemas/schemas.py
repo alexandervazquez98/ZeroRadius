@@ -1,6 +1,6 @@
 import ipaddress
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, List, Optional
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
@@ -838,6 +838,39 @@ class BackupStatusResponse(BaseModel):
     reasons: List[str]
     full: Optional[BackupRunResponse] = None
     binlogs: Optional[BackupRunResponse] = None
+
+
+class NotificationOut(BaseModel):
+    id: int
+    created_at: datetime
+    level: str
+    source: str
+    title: str
+    message: str
+    acked_at: Optional[datetime] = None
+    acked_by: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("created_at", "acked_at")
+    @classmethod
+    def _utc(cls, value: Optional[datetime]) -> Optional[datetime]:
+        # Stored as naive UTC; send it with its zone so browsers convert it.
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+
+class NotificationListResponse(BaseModel):
+    items: List[NotificationOut]
+    total: int
+
+
+class NotificationUnreadCount(BaseModel):
+    unread: int
+
+
+class NotificationAckAllResponse(BaseModel):
+    acked: int
 
 
 class NodeStatusResponse(BaseModel):
