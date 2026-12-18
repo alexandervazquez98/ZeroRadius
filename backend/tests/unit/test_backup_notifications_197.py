@@ -85,6 +85,21 @@ async def test_a_failed_full_backup_creates_one_error_notification(sessions):
     assert "Access denied for user 'root'" in errors[0].message
 
 
+async def test_a_run_recorded_before_the_upgrade_omits_the_missing_details(sessions):
+    # full.json written by the previous zr-backup.sh has no start, duration or size.
+    legacy = BackupRun(
+        ok=True, last_attempt="2026-12-05T02:30:40Z", last_success="2026-12-05T02:30:40Z",
+        file="20261205T023000Z.mbstream.gz",
+    )
+
+    await BackupWatcher(sessions).check(healthy(legacy))
+
+    (n,) = await rows(sessions)
+    assert n.title == "Full backup completed"
+    assert n.message == "Finished 2026-12-05T02:30:40Z, file 20261205T023000Z.mbstream.gz."
+    assert "unknown" not in n.message
+
+
 async def test_each_new_full_backup_creates_its_own_notification(sessions):
     watcher = BackupWatcher(sessions)
 

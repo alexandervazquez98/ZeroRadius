@@ -41,9 +41,7 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _size(size_bytes: Optional[int]) -> str:
-    if size_bytes is None:
-        return "unknown"
+def _size(size_bytes: int) -> str:
     size = float(size_bytes)
     for unit in ("B", "KB", "MB", "GB"):
         if size < 1024 or unit == "GB":
@@ -53,19 +51,21 @@ def _size(size_bytes: Optional[int]) -> str:
 
 
 def _run_line(run: BackupRun) -> str:
-    duration = "unknown" if run.duration_seconds is None else f"{run.duration_seconds} s"
-    return (
-        f"Started {run.started_at or 'unknown'}, finished {run.finished_at or run.last_attempt}, "
-        f"took {duration}"
-    )
+    # A run recorded before the upgrade has no start, duration or size: leave them out.
+    finished = run.finished_at or run.last_attempt
+    parts = [f"Started {run.started_at}, finished {finished}" if run.started_at else f"Finished {finished}"]
+    if run.duration_seconds is not None:
+        parts.append(f"took {run.duration_seconds} s")
+    return ", ".join(parts)
 
 
 def _full_notification(full: BackupRun) -> dict:
     key = f"backup:full:{full.last_attempt}"
     if full.ok:
+        size = "" if full.size_bytes is None else f", size {_size(full.size_bytes)}"
         return dict(
             level="info", title="Full backup completed", dedup_key=key,
-            message=f"{_run_line(full)}, size {_size(full.size_bytes)}, file {full.file}.",
+            message=f"{_run_line(full)}{size}, file {full.file}.",
         )
     return dict(
         level="error", title="Full backup failed", dedup_key=key,
