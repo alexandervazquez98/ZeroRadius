@@ -13,11 +13,14 @@ reads them and decides whether the panel shows an alert:
 
 While a full backup runs, the job also writes full.progress.json (#194); it is
 returned as `running`, never as an alert.
+
+It also returns the next scheduled full backup from BACKUP_TIME (#199).
 """
 
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,6 +33,8 @@ DEFAULT_MAX_AGE_HOURS = 26
 DEFAULT_BINLOG_MAX_AGE_MINUTES = 30
 # A progress file not updated for this long was left by a stopped service.
 PROGRESS_STALE_AFTER = timedelta(minutes=10)
+DEFAULT_BACKUP_TIME = "02:30"
+_BACKUP_TIME = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
 
 
 @dataclass
@@ -63,6 +68,8 @@ class BackupStatus:
     full: Optional[BackupRun] = None
     binlogs: Optional[BackupRun] = None
     running: Optional[BackupProgress] = None
+    # Next scheduled full backup (#199), None when BACKUP_TIME is invalid.
+    next_full_at: Optional[str] = None
 
 
 class _Unreadable(Exception):
@@ -137,6 +144,21 @@ def _read_progress(path: Path, now: datetime) -> Optional[BackupProgress]:
     )
 
 
+def next_full_at(now: datetime) -> Optional[str]:
+    """Next daily full backup at BACKUP_TIME (HH:MM UTC, as zr-backup.sh reads
+    it), or None when the setting is invalid (the backup service refuses it)."""
+    value = os.getenv("BACKUP_TIME", "").strip() or DEFAULT_BACKUP_TIME
+    match = _BACKUP_TIME.match(value)
+    if not match:
+        return None
+    run = now.astimezone(timezone.utc).replace(
+        hour=int(match.group(1)), minute=int(match.group(2)), second=0, microsecond=0
+    )
+    if run <= now:
+        run += timedelta(days=1)
+    return run.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _too_old(run: BackupRun, limit: timedelta, now: datetime) -> bool:
     last = _parse_time(run.last_success)
     return last is None or now - last > limit
@@ -148,6 +170,7 @@ def get_backup_status(state_dir: Optional[Path] = None, now: Optional[datetime] 
     now = now or datetime.now(timezone.utc)
     status = _evaluate(directory, now)
     status.running = _read_progress(directory / "full.progress.json", now)
+    status.next_full_at = next_full_at(now)
     return status
 
 

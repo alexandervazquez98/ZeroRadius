@@ -151,6 +151,19 @@ class TestSystemBackupStatus:
         assert resp.status_code == 200
         assert resp.json()["running"] is None
 
+    async def test_backup_status_returns_the_next_scheduled_full(self, async_client, admin_token, tmp_path, monkeypatch):
+        monkeypatch.setenv("BACKUP_STATE_DIR", str(tmp_path))
+        monkeypatch.setenv("BACKUP_TIME", "02:30")
+
+        resp = await async_client.get(
+            "/system/backup-status", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+
+        assert resp.status_code == 200
+        next_full = datetime.fromisoformat(resp.json()["next_full_at"].replace("Z", "+00:00"))
+        assert (next_full.hour, next_full.minute) == (2, 30)
+        assert 0 < (next_full - datetime.now(timezone.utc)).total_seconds() <= 86400
+
     async def test_helpdesk_cannot_read_the_backup_status(self, async_client, helpdesk_token):
         resp = await async_client.get(
             "/system/backup-status", headers={"Authorization": f"Bearer {helpdesk_token}"}

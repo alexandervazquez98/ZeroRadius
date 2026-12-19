@@ -846,6 +846,8 @@ class BackupStatusResponse(BaseModel):
     binlogs: Optional[BackupRunResponse] = None
     # A full backup in progress (#194), null otherwise.
     running: Optional[BackupProgressResponse] = None
+    # Next scheduled full backup from BACKUP_TIME (#199), null when invalid.
+    next_full_at: Optional[str] = None
 
 
 class NotificationOut(BaseModel):

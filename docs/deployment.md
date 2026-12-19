@@ -563,6 +563,17 @@ replication lag is measured from a timestamp the primary writes every 10 s,
 so it has a resolution of about 10 s. Set `RADIUS_STATUS_SECRET` on every node
 to see the Status-Server result (otherwise `disabled`).
 
+Above the node list, the **Latest backup** card (#199) shows the last full
+backup (result, start, end, duration, size and file), the last binlog copy and
+the next scheduled full backup from `BACKUP_TIME`, in UTC and local time. It
+turns red with the reasons when the backup status is in alert (same as the
+header Backup indicator). Click a node's name for its **details**: status and
+reasons, first seen, last heartbeat sent and received, seconds since the last
+one with `NODE_STALE_SECONDS`, replication lag with `NODE_LAG_WARN_SECONDS`
+(`n/a` on the primary), write queue backlog with `NODE_BACKLOG_WARN`, the
+Status-Server result and, on the primary, the latest full backup. The page is
+read-only: nothing in it changes the topology.
+
 For history, dashboards and email alerts (node down, replication lag, queue
 growing, backup failure), run the monitoring stack on a separate host and the
 `metrics` profile on every node: [monitoring.md](monitoring.md).

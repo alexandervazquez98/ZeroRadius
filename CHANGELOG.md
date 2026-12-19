@@ -26,6 +26,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a line every 10 %. `GET /system/backup-status` returns it as `running`
   (`null` when idle), and the header **Backup** indicator turns blue with
   `Full backup running: 40 %, about 4 min left` in its tooltip.
+- Nodes page backup card and node details (#199): a **Latest backup** card
+  shows the last full backup (result, start, end, duration, size, file), the
+  last binlog copy and the next scheduled full backup in UTC and local time,
+  red with the reasons on alert. Clicking a node opens its details with every
+  heartbeat field and threshold, and on the primary its latest backup.
+  `GET /system/backup-status` adds `next_full_at` (from `BACKUP_TIME`).
 
 ---
 
