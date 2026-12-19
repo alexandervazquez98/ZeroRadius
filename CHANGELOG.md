@@ -13,6 +13,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Replica update agent (#252): `scripts/deploy/update-agent.sh`, run on each
+  replica by a systemd timer (`scripts/deploy/install-update-agent.sh`), applies
+  the node's update order. It accepts an order only when its tag exists in
+  origin and resolves to the recorded commit SHA, claims it and waits for the
+  primary to mark it `running` (a cancel and a claim cannot both win), then
+  tags rollback images, checks out, builds and starts the replica services.
+  Health gate: containers, replication IO/SQL and lag (`UPDATE_AGENT_MAX_LAG`),
+  Status-Server and a heartbeat on the new version; any failure, signal or
+  interrupted run rolls back. The agent reports progress through the heartbeat
+  (new `node_heartbeats.update_order_id` / `update_state`, migration
+  `n0123df`); the primary applies it to the order, marks a `running` order
+  with no result after `UPDATE_RUNNING_TIMEOUT_MINUTES` (default 120) as
+  failed, and the Nodes page shows the last report. Shared shell helpers moved
+  to `scripts/deploy/lib.sh`.
 - Replica update orders (#251): a superadmin authorizes updating one replica to
   the primary's release from the Nodes page (password re-entry, audited as
   `update_order_authorize` / `update_order_cancel`). The API enforces the

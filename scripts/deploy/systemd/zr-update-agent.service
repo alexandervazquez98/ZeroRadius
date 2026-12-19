@@ -1,0 +1,13 @@
+[Unit]
+Description=ZeroRadius replica update agent (#252)
+Documentation=file:@ROOT@/docs/deployment.md
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@ROOT@
+ExecStart=/usr/bin/env bash @ROOT@/scripts/deploy/update-agent.sh
+TimeoutStartSec=3600
+KillSignal=SIGTERM
