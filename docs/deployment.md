@@ -337,7 +337,58 @@ docker exec radius-backend python -m scripts.alembic current   # check the revis
   with `env_file`). Either briefly cuts FreeRADIUS off from the database: do
   it in a maintenance window.
 
-#### Upgrading an existing server to v1.10.0
+#### Automated deploy on the primary (`scripts/deploy/deploy.sh`)
+
+The primary can apply a release with one command that does
+the steps above, checks the result and rolls back on its own (#250). Replicas
+are not updated by it.
+
+```bash
+cd ~/zeroradius
+export DEPLOY_COMPOSE="$DC"                        # how this server's stack is started
+scripts/deploy/deploy.sh --dry-run v1.13.0         # plan only: versions, migration, dump path
+scripts/deploy/deploy.sh v1.13.0                   # asks for confirmation; --yes skips it
+```
+
+It refuses (exit 2, nothing changed) on a replica, on a checkout with
+uncommitted changes, while another deploy runs, or for a tag that is missing,
+already running or older. Otherwise:
+
+1. When the release adds a migration, it dumps the database to
+   `DEPLOY_BACKUP_DIR` (default `~/zr-deploy-backups`, mode 600;
+   `syslog_events` left out unless `DEPLOY_BACKUP_SYSLOG=yes`).
+2. Tags the running images `rollback-v<running version>`.
+3. Checks out the tag and builds; a failed build leaves the running version
+   untouched. Starts the backend first when there is a migration, then the
+   rest.
+4. Health gate, for up to `DEPLOY_HEALTH_TIMEOUT` seconds (default 300):
+   containers running and not unhealthy, backend `/health` ok, app version
+   equal to the tag, Alembic at the release head, Status-Server answering
+   (unless disabled), and a heartbeat from this node carrying the new version.
+5. If the gate fails: with a migration it first runs `alembic downgrade` to
+   the revision from before the deploy, then puts the rollback images back as
+   `latest`, restores the previous checkout and starts the stack without
+   building. It never restores the dump by itself: if the downgrade fails it
+   stops and prints the dump path.
+
+The last line says what happened: `RESULT: deployed ...` (exit 0),
+`RESULT: rolled_back to ...: <failed check>` (exit 3) or `RESULT: failed: ...`
+(exit 1, read the lines above it).
+
+- Run it inside `tmux` (or with `nohup ... > deploy.log`): Ctrl-C, `SIGTERM`
+  or a dropped SSH session after the images were tagged makes it roll back
+  (`RESULT: rolled_back to ...: interrupted (SIGHUP)`), which you then have
+  to start again.
+- The gate waits for a heartbeat on the new version, so
+  `DEPLOY_HEALTH_TIMEOUT` must be at least `HEARTBEAT_INTERVAL` + 60 s; it
+  refuses to start otherwise.
+- The app version is read from the backend's `/health`, that is from the
+  running process: the backend bind-mounts the checkout, so its files show the
+  new release as soon as the tag is checked out.
+- A migration that failed half-way on MariaDB (DDL is not transactional) is
+  not undone by the downgrade when Alembic never recorded it; restore the dump
+  in that case.
+
 
 v1.10.0 brings the HA work. A single server keeps working as before
 (`NODE_ROLE` defaults to `primary`; replicas and monitoring are opt-in), but

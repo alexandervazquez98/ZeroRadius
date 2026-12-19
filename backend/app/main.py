@@ -653,7 +653,10 @@ async def health_check():
 
     Returns service status for all critical dependencies.
     """
-    status = {"status": "ok", "services": {}}
+    # version: the code this process loaded, which the deploy runner (#250)
+    # compares with the release tag (the checkout is bind-mounted, so the
+    # files on disk can already be the next release).
+    status = {"status": "ok", "version": app.version, "services": {}}
 
     # Check database connectivity
     try:
