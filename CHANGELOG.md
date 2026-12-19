@@ -15,6 +15,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.12.0] - 2026-12-19
 
+Backup visibility: run details and notifications with a header bell, full
+backup progress and ETA, and a latest backup card and node details on the
+Nodes page.
+
+> **Upgrade note:** one database migration, Alembic `j0123db -> k0123dc`
+> (new table `notifications`), applied by the backend on start. Take a
+> database backup and tag the current images as `rollback-v1.11.1` before
+> rebuilding. Rebuild `backend` and `frontend`, then restart `backup`
+> (`docker restart radius-backup`) so it runs the new `zr-backup.sh`. To roll
+> back, restore the database backup and retag the rollback images.
+
 ### Added
 
 - Backup notifications (#197): `full.json` and `GET /system/backup-status`
