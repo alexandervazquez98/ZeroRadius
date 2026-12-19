@@ -79,7 +79,9 @@ async def cancel_update_order(
 ):
     """Cancel a pending update order. Superadmin only, password re-entry."""
     _check_password(current_user, body.password)
-    order = await db.get(UpdateOrder, order_id)
+    await _end_auth_transaction(db)
+    # Locked: the #252 agent may be moving the same order to running.
+    order = await db.get(UpdateOrder, order_id, with_for_update=True)
     if order is None:
         raise HTTPException(status_code=404, detail="Update order not found")
     now = naive_utc()
@@ -104,6 +106,19 @@ async def cancel_update_order(
     return order_dict(order, now)
 
 
+async def _end_auth_transaction(db: AsyncSession) -> None:
+    """
+    End the read-only transaction the token lookup started. On MariaDB
+    (REPEATABLE READ) its first read fixed the snapshot: a lock taken later
+    waits for a concurrent authorization, but plain reads after it would
+    still see the snapshot from before that authorization committed. After
+    this, every read starts a snapshot that follows the lock. Commit, not
+    rollback: nothing was written, and with expire_on_commit=False the
+    loaded current user stays usable (a rollback would expire it).
+    """
+    await db.commit()
+
+
 @router.post(
     "/{node_name}/update-orders",
     response_model=UpdateOrderResponse,
@@ -124,6 +139,7 @@ async def authorize_update_order(
     record); see app.services.update_orders.
     """
     _check_password(current_user, body.password)
+    await _end_auth_transaction(db)
     # Serialize concurrent authorizations on the soak row (no-op on SQLite).
     await db.execute(
         select(PrimaryHealth).where(PrimaryHealth.id == 1).with_for_update()

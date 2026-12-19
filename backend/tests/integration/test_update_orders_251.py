@@ -603,3 +603,79 @@ async def test_nodes_without_primary_health_row(async_client, admin_token, test_
     assert body["primary_health"]["healthy_since"] is None
     assert body["primary_health"]["healthy_seconds"] is None
     assert nodes["radius-b"]["update"]["offer"] is None
+
+
+# ---------------------------------------- snapshot before the lock (#251) ---
+#
+# On MariaDB (REPEATABLE READ) the request's first plain read, the token's
+# admin_users lookup, fixes the transaction snapshot. A FOR UPDATE taken later
+# waits for the lock but plain reads after it still see that old snapshot, so
+# a second concurrent authorization would not see the first one's order. The
+# handlers must end the authentication transaction before taking the lock.
+# SQLite has no row locks, so the tests check the statement order instead.
+
+
+def _record(test_engine):
+    from sqlalchemy import event
+
+    log = []
+    sync = test_engine.sync_engine
+
+    def on_sql(conn, cursor, statement, *args):
+        log.append(("sql", " ".join(statement.split())))
+
+    def on_end(conn):
+        log.append(("end", ""))
+
+    event.listen(sync, "before_cursor_execute", on_sql)
+    event.listen(sync, "rollback", on_end)
+    event.listen(sync, "commit", on_end)
+
+    def stop():
+        event.remove(sync, "before_cursor_execute", on_sql)
+        event.remove(sync, "rollback", on_end)
+        event.remove(sync, "commit", on_end)
+
+    return log, stop
+
+
+def _first(log, needle, start=0):
+    for i in range(start, len(log)):
+        if log[i][0] == "sql" and needle in log[i][1]:
+            return i
+    raise AssertionError(f"no statement with {needle!r}: {log}")
+
+
+async def test_authorize_ends_the_auth_transaction_before_taking_the_lock(
+    async_client, superadmin_token, ready, test_engine
+):
+    log, stop = _record(test_engine)
+    try:
+        resp = await authorize(async_client, superadmin_token)
+    finally:
+        stop()
+    assert resp.status_code == 201, resp.text
+    auth = _first(log, "FROM admin_users")
+    lock = _first(log, "FROM primary_health", auth)
+    assert any(kind == "end" for kind, _ in log[auth:lock]), log[auth:lock + 1]
+    # Every read the rules use comes after the lock.
+    assert _first(log, "FROM update_orders", auth) > lock
+
+
+async def test_cancel_ends_the_auth_transaction_before_reading_the_order(
+    async_client, superadmin_token, ready, test_engine
+):
+    order_id = (await authorize(async_client, superadmin_token)).json()["id"]
+    log, stop = _record(test_engine)
+    try:
+        resp = await async_client.post(
+            f"/nodes/update-orders/{order_id}/cancel",
+            json={"password": PASSWORD},
+            headers={"Authorization": f"Bearer {superadmin_token}"},
+        )
+    finally:
+        stop()
+    assert resp.status_code == 200, resp.text
+    auth = _first(log, "FROM admin_users")
+    read = _first(log, "FROM update_orders", auth)
+    assert any(kind == "end" for kind, _ in log[auth:read]), log[auth:read + 1]
