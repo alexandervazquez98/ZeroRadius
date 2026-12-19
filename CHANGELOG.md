@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.12.0] - 2026-12-19
+
 ### Added
 
 - Backup notifications (#197): `full.json` and `GET /system/backup-status`
