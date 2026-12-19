@@ -115,6 +115,9 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
             status = "red"
             reasons = [f"another primary is also reporting: {others}"] + reasons
         version = row.app_version
+        # Rows from before #252 (or test doubles) may lack the report columns.
+        report_id = getattr(row, "update_order_id", None)
+        report_state = getattr(row, "update_state", None)
         if status != "red" and primary_version and version and version != primary_version:
             status = "yellow"
             reasons = reasons + [
@@ -133,6 +136,11 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
                 "queue_backlog": row.queue_backlog,
                 "status_server": row.status_server,
                 "version": version,
+                "update_report": (
+                    {"order_id": report_id, "state": report_state}
+                    if report_id is not None and report_state
+                    else None
+                ),
             }
         )
     nodes.sort(key=lambda n: (n["node_role"] != "primary", n["node_name"]))

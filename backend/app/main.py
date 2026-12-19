@@ -540,7 +540,7 @@ async def _ha_beacon_loop() -> None:
     and keep the primary_health soak clock (#251)."""
     from app.db.session import SessionLocal  # type: ignore[attr-defined]
     from app.services.node_status import write_beacon
-    from app.services.update_orders import refresh_primary_health
+    from app.services.update_orders import apply_update_reports, refresh_primary_health
 
     while True:
         try:
@@ -555,6 +555,12 @@ async def _ha_beacon_loop() -> None:
                 await refresh_primary_health(db)
         except Exception as exc:  # pragma: no cover
             logger.error("Primary health job error: %s", exc)
+        # Reports of the replicas' update agents (#252), same isolation.
+        try:
+            async with SessionLocal() as db:  # type: ignore[attr-defined]
+                await apply_update_reports(db)
+        except Exception as exc:  # pragma: no cover
+            logger.error("Update reports job error: %s", exc)
 
         await asyncio.sleep(HA_BEACON_INTERVAL_SECONDS)
 

@@ -219,4 +219,20 @@ describe('Nodes page: update orders (#251)', () => {
     renderPage(body({ ...UPDATE, state: 'updating', order_id: 7, order_state: 'pending', offer: null }))
     expect(within(await replicaRow()).queryByRole('button', { name: 'Cancel update' })).toBeNull()
   })
+
+  it('shows the last update agent report in the node details (#252)', async () => {
+    const payload = body(UPDATE)
+    payload.nodes[1].update_report = { order_id: 7, state: 'rolled_back' }
+    renderPage(payload)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details for radius-b' }))
+    const panel = screen.getByRole('dialog', { name: 'Node radius-b' })
+    expect(within(panel).getByTestId('detail-update-report')).toHaveTextContent('#7 rolled_back')
+  })
+
+  it('shows a dash when the update agent sent no report (#252)', async () => {
+    renderPage(body(UPDATE))
+    fireEvent.click(await screen.findByRole('button', { name: 'Details for radius-b' }))
+    const panel = screen.getByRole('dialog', { name: 'Node radius-b' })
+    expect(within(panel).getByTestId('detail-update-report')).toHaveTextContent('—')
+  })
 })

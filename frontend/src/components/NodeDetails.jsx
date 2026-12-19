@@ -83,6 +83,13 @@ const NodeDetails = ({ node, thresholds, statusLabel, onClose }) => {
                         {node.queue_backlog == null ? '—' : `${node.queue_backlog} (warn above ${thresholds.backlog_warn})`}
                     </Row>
                     <Row id="status-server" label="Status-Server">{node.status_server}</Row>
+                    {!isPrimary && (
+                        <Row id="update-report" label="Update agent report">
+                            {node.update_report
+                                ? `#${node.update_report.order_id} ${node.update_report.state}`
+                                : '—'}
+                        </Row>
+                    )}
                     {isPrimary && <PrimaryBackup />}
                 </dl>
             </aside>

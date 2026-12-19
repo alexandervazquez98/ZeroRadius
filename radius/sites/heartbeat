@@ -24,9 +24,12 @@
 #                       server on a replica (absent = unknown/primary = NULL)
 #   Acct-Multi-Session-Id  image version X.Y.Z (#249; absent or malformed =
 #                       NULL, as sent by nodes older than this field)
+#   Called-Station-Id   update agent report "<order>:<state>" (#252; absent or
+#                       malformed = NULL)
 #
 # Values reach SQL only as integers, as fixed literals chosen below, or as a
-# version that matched a digits-and-dots pattern; never as raw packet strings.
+# version that matched a digits-and-dots pattern, or an update report that
+# matched <digits>:<fixed word>; never as raw packet strings.
 
 server heartbeat {
 	listen {
@@ -81,6 +84,8 @@ server buffered-heartbeat {
 			Tmp-String-3 := "NULL"
 			Tmp-String-4 := "NULL"
 			Tmp-String-5 := ""
+			Tmp-String-6 := "NULL"
+			Tmp-String-7 := ""
 		}
 		if (&Connect-Info == "ok") {
 			update control {
@@ -109,6 +114,14 @@ server buffered-heartbeat {
 				Tmp-String-5 := "%{1}"
 			}
 		}
+		# Update agent report (#252): the order id is an integer, the state
+		# one of four fixed words; both come from the capture groups.
+		if (&Called-Station-Id =~ /^([0-9]{1,10}):(claim|succeeded|rolled_back|failed)$/) {
+			update control {
+				Tmp-String-6 := "%{1}"
+				Tmp-String-7 := "%{2}"
+			}
+		}
 
 		# Upsert by node. first_seen_at is set only on insert. A heartbeat
 		# older than the stored one (a late replay) keeps every stored
@@ -116,7 +129,7 @@ server buffered-heartbeat {
 		# assignments left to right and later ones see the earlier results.
 		# The result is the number of affected rows (0 when nothing changed).
 		update control {
-			Tmp-String-0 := "%{sql_primary:INSERT INTO node_heartbeats (node_name, node_role, sent_at, received_at, first_seen_at, replication_lag_seconds, queue_backlog, status_server, app_version) VALUES ('$ENV{NODE_NAME}', '$ENV{NODE_ROLE}', TIMESTAMPADD(SECOND, %{%{integer:Event-Timestamp}:-%l}, '1970-01-01 00:00:00'), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), %{control:Tmp-String-3}, %{control:Tmp-String-4}, '%{control:Tmp-String-2}', NULLIF('%{control:Tmp-String-5}', '')) ON DUPLICATE KEY UPDATE node_role = IF(VALUES(sent_at) >= sent_at, VALUES(node_role), node_role), received_at = IF(VALUES(sent_at) >= sent_at, VALUES(received_at), received_at), replication_lag_seconds = IF(VALUES(sent_at) >= sent_at, VALUES(replication_lag_seconds), replication_lag_seconds), queue_backlog = IF(VALUES(sent_at) >= sent_at, VALUES(queue_backlog), queue_backlog), status_server = IF(VALUES(sent_at) >= sent_at, VALUES(status_server), status_server), app_version = IF(VALUES(sent_at) >= sent_at, VALUES(app_version), app_version), sent_at = IF(VALUES(sent_at) >= sent_at, VALUES(sent_at), sent_at)}"
+			Tmp-String-0 := "%{sql_primary:INSERT INTO node_heartbeats (node_name, node_role, sent_at, received_at, first_seen_at, replication_lag_seconds, queue_backlog, status_server, app_version, update_order_id, update_state) VALUES ('$ENV{NODE_NAME}', '$ENV{NODE_ROLE}', TIMESTAMPADD(SECOND, %{%{integer:Event-Timestamp}:-%l}, '1970-01-01 00:00:00'), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), %{control:Tmp-String-3}, %{control:Tmp-String-4}, '%{control:Tmp-String-2}', NULLIF('%{control:Tmp-String-5}', ''), %{control:Tmp-String-6}, NULLIF('%{control:Tmp-String-7}', '')) ON DUPLICATE KEY UPDATE node_role = IF(VALUES(sent_at) >= sent_at, VALUES(node_role), node_role), received_at = IF(VALUES(sent_at) >= sent_at, VALUES(received_at), received_at), replication_lag_seconds = IF(VALUES(sent_at) >= sent_at, VALUES(replication_lag_seconds), replication_lag_seconds), queue_backlog = IF(VALUES(sent_at) >= sent_at, VALUES(queue_backlog), queue_backlog), status_server = IF(VALUES(sent_at) >= sent_at, VALUES(status_server), status_server), app_version = IF(VALUES(sent_at) >= sent_at, VALUES(app_version), app_version), update_order_id = IF(VALUES(sent_at) >= sent_at, VALUES(update_order_id), update_order_id), update_state = IF(VALUES(sent_at) >= sent_at, VALUES(update_state), update_state), sent_at = IF(VALUES(sent_at) >= sent_at, VALUES(sent_at), sent_at)}"
 		}
 
 		# A failed write expands to nothing: fail keeps the record queued and

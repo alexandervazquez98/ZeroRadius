@@ -18,15 +18,22 @@ through DB replication. Every rule is decided here, server side:
   expired. Expiry is computed on read from `expires_at` (primary clock, UTC);
   nothing is written when it passes.
 
-The primary writes `pending` and `cancelled`; `running`, `succeeded`,
-`rolled_back` and `failed` are written by the agent.
+The primary writes `pending` and `cancelled`. The agent never writes the
+table: it reports `claim`, `succeeded`, `rolled_back` or `failed` through its
+heartbeat (`node_heartbeats.update_order_id` / `update_state`), and the
+primary's beacon loop applies each report with a conditional UPDATE
+(`apply_update_reports`): claim moves pending (not expired) to `running`,
+succeeded / rolled_back move running to that state, failed moves pending or
+running to `failed`. A `running` order with no final report after
+UPDATE_RUNNING_TIMEOUT_MINUTES (default 120) is set `failed` by the primary,
+so a dead agent cannot block every other node.
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import Deployment, NodeHeartbeat, PrimaryHealth, UpdateOrder
@@ -34,6 +41,7 @@ from app.services.node_status import _iso, _positive_int, _utc, build_nodes
 
 DEFAULT_SOAK_MINUTES = 60
 DEFAULT_ORDER_TTL_MINUTES = 30
+DEFAULT_RUNNING_TIMEOUT_MINUTES = 120
 
 ACTIVE_STATES = ("pending", "running")
 FAILED_STATES = ("failed", "rolled_back")
@@ -56,6 +64,14 @@ def soak_seconds() -> int:
 def order_ttl() -> timedelta:
     return timedelta(
         minutes=_positive_int("UPDATE_ORDER_TTL_MINUTES", DEFAULT_ORDER_TTL_MINUTES)
+    )
+
+
+def running_timeout() -> timedelta:
+    return timedelta(
+        minutes=_positive_int(
+            "UPDATE_RUNNING_TIMEOUT_MINUTES", DEFAULT_RUNNING_TIMEOUT_MINUTES
+        )
     )
 
 
@@ -108,6 +124,58 @@ async def refresh_primary_health(
         row.healthy_since = None
     row.version = version
     row.updated_at = stamp
+    await db.commit()
+
+
+# ------------------------------------------------------------- reports ---
+
+
+async def apply_update_reports(
+    db: AsyncSession, now: Optional[datetime] = None
+) -> None:
+    """Apply the update agents' reports (#252) and time out dead updates.
+
+    Every transition is a conditional UPDATE matching the order id and the
+    reporting node, so a stale or foreign report, a cancel and a claim can
+    never both win. Reapplying the same reports changes nothing.
+    """
+    stamp = naive_utc(now)
+    rows = (
+        await db.execute(
+            select(
+                NodeHeartbeat.node_name,
+                NodeHeartbeat.update_order_id,
+                NodeHeartbeat.update_state,
+            ).where(
+                NodeHeartbeat.update_order_id.is_not(None),
+                NodeHeartbeat.update_state.is_not(None),
+            )
+        )
+    ).all()
+    for node, order_id, report in rows:
+        where = [UpdateOrder.id == order_id, UpdateOrder.node_name == node]
+        if report == "claim":
+            where += [UpdateOrder.state == "pending", UpdateOrder.expires_at > stamp]
+            target = "running"
+        elif report in ("succeeded", "rolled_back"):
+            where += [UpdateOrder.state == "running"]
+            target = report
+        elif report == "failed":
+            where += [UpdateOrder.state.in_(ACTIVE_STATES)]
+            target = "failed"
+        else:
+            continue
+        await db.execute(
+            update(UpdateOrder).where(*where).values(state=target, updated_at=stamp)
+        )
+    await db.execute(
+        update(UpdateOrder)
+        .where(
+            UpdateOrder.state == "running",
+            UpdateOrder.updated_at < stamp - running_timeout(),
+        )
+        .values(state="failed", updated_at=stamp)
+    )
     await db.commit()
 
 

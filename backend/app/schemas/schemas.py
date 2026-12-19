@@ -931,6 +931,13 @@ class UpdateOrderResponse(BaseModel):
     state: str
 
 
+class NodeUpdateReportResponse(BaseModel):
+    """Last report of the node's update agent (#252)."""
+
+    order_id: int
+    state: str  # claim | succeeded | rolled_back | failed
+
+
 class NodeStatusResponse(BaseModel):
     node_name: str
     node_role: str
@@ -944,6 +951,7 @@ class NodeStatusResponse(BaseModel):
     status_server: str
     version: Optional[str] = None  # #249
     update: Optional[NodeUpdateResponse] = None  # #251; replicas only
+    update_report: Optional[NodeUpdateReportResponse] = None  # #252
 
 
 class NodeThresholdsResponse(BaseModel):
