@@ -86,6 +86,7 @@ class Sender:
             "HEARTBEAT_ITERATIONS": "1",
             "HEARTBEAT_START_DELAY": "0",
             "NODE_NAME": "node-7",
+            "HEARTBEAT_VERSION_FILE": str(self.fake / "VERSION"),
         }
         base.update(env)
         return subprocess.run(
@@ -174,6 +175,25 @@ def test_packet_goes_to_the_local_heartbeat_listener(sender: Sender):
     assert _attr(packet, "Message-Authenticator") == "0x00"
     assert re.fullmatch(r"\d{10,}", _attr(packet, "Event-Timestamp"))
     assert "Acct-Status-Type" in packet
+
+
+def test_packet_carries_the_version_from_the_version_file(sender: Sender):
+    # #249: the image's radius/VERSION reaches node_heartbeats.app_version.
+    (sender.fake / "VERSION").write_text("1.12.0\n")
+    assert sender.run().returncode == 0
+    assert _attr(sender.calls("acct")[0], "Acct-Multi-Session-Id") == '"1.12.0"'
+
+
+def test_packet_has_no_version_without_a_version_file(sender: Sender):
+    assert sender.run().returncode == 0
+    assert "Acct-Multi-Session-Id" not in sender.calls("acct")[0]
+
+
+@pytest.mark.parametrize("content", ["", "latest", '1.2.3" , x', "1.2", "1.2.3.4"])
+def test_packet_has_no_version_when_the_file_is_not_x_y_z(sender: Sender, content: str):
+    (sender.fake / "VERSION").write_text(content)
+    assert sender.run().returncode == 0
+    assert "Acct-Multi-Session-Id" not in sender.calls("acct")[0]
 
 
 def test_port_is_configurable(sender: Sender):
@@ -353,6 +373,7 @@ def test_upsert_keeps_stored_columns_for_a_late_replay():
         "replication_lag_seconds",
         "queue_backlog",
         "status_server",
+        "app_version",
         "sent_at",
     ], cols
     # MariaDB evaluates the assignments left to right and later ones see the
@@ -371,6 +392,21 @@ def test_upsert_values_are_not_taken_raw_from_the_packet():
     assert re.search(r"Connect-Info\s*==\s*\"ok\"", block)
     assert "NULL" in block  # unknown lag/backlog
     assert re.search(r"fail", block)  # a failed write stays queued
+
+
+def test_upsert_stores_the_version_only_as_a_validated_literal():
+    # #249: Acct-Multi-Session-Id carries the node version; only X.Y.Z
+    # reaches SQL, anything else is stored as NULL.
+    block = _server_block(_site(), "buffered-heartbeat")
+    q = _upsert()
+    insert_part = q.split("ON DUPLICATE KEY UPDATE")[0]
+    assert "app_version" in insert_part
+    assert "Acct-Multi-Session-Id" not in q
+    pattern = r"&Acct-Multi-Session-Id =~ /^([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})$/"
+    assert pattern in block, block
+    # Quotes live in the template: the sql module would escape a quote
+    # carried in the value.
+    assert "NULLIF('%{control:Tmp-String-5}', '')" in insert_part
 
 
 def test_upsert_failure_is_not_acknowledged():
@@ -401,6 +437,7 @@ def test_dockerfile_installs_the_sender_and_enables_the_site():
     assert "heartbeat.sh /usr/local/lib/zr/heartbeat.sh" in text
     assert "chmod +x /usr/local/lib/zr/heartbeat.sh" in text
     assert "COPY mods/buffer /etc/raddb/mods-enabled/buffer" in text
+    assert "COPY VERSION /usr/local/lib/zr/VERSION" in text  # #249
 
 
 def test_compose_passes_the_heartbeat_settings_to_the_radius_container():

@@ -16,7 +16,8 @@ label the PR `skip-changelog` when it needs no entry.
    `patch` and a short release name (for example `Supply Chain Hardening`).
 2. The workflow runs `scripts/release/release.py prepare`, which moves the
    Unreleased entries into `## [vX.Y.Z] - <date>` and bumps the version in
-   `frontend/package.json`, `backend/app/main.py` and the README badge. It
+   `frontend/package.json`, `backend/app/main.py`, `radius/VERSION` (the
+   version each node reports in its heartbeat) and the README badge. It
    opens the PR `chore(release): vX.Y.Z — <name>`.
    It stops with `Nothing to release: the Unreleased section of CHANGELOG.md
    is empty.` when there is nothing to ship.

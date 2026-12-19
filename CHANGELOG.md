@@ -11,6 +11,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Nodes page shows the version each node runs and marks a node degraded when
+  its version differs from the primary's. The radius image reports its version
+  (`radius/VERSION`, bumped by the release script) in the node heartbeat
+  (#249). Upgrade: Alembic `k0123dc -> l0123dd` adds the nullable column
+  `node_heartbeats.app_version`; rebuild `radius` on every node, primary first.
+- `scripts/deploy/deploy.sh` applies a release tag on the primary: database
+  dump when the release has a migration, rollback image tags, build, health
+  gate (containers, `/health`, app version, Alembic head, Status-Server, a
+  heartbeat on the new version) and automatic rollback, with an Alembic
+  downgrade first when a migration ran. Operator-run from the CLI; see
+  `docs/deployment.md` 6.5 (#250).
+
 ---
 
 ## [v1.12.0] - 2026-12-19

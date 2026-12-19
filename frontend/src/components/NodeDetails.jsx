@@ -58,6 +58,7 @@ const NodeDetails = ({ node, thresholds, statusLabel, onClose }) => {
                 </div>
                 <dl className="mt-4 divide-y divide-slate-100">
                     <Row id="role" label="Role">{node.node_role}</Row>
+                    <Row id="version" label="Version">{node.version || '—'}</Row>
                     <Row id="status" label="Status">
                         {statusLabel}
                         {node.reasons?.length > 0 && (

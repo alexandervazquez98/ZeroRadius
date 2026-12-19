@@ -187,6 +187,8 @@ EXPOSE 18121/udp
 # the virtual servers queue it (mods/buffer) and replay it to the primary
 COPY sites/heartbeat /etc/raddb/sites-enabled/heartbeat
 COPY heartbeat.sh /usr/local/lib/zr/heartbeat.sh
+# Image version reported in the heartbeat (#249); bumped by the release script.
+COPY VERSION /usr/local/lib/zr/VERSION
 RUN sed -i 's/\r$//' /usr/local/lib/zr/heartbeat.sh && chmod +x /usr/local/lib/zr/heartbeat.sh
 
 # Database topology per node role (#154), sourced by the entrypoint

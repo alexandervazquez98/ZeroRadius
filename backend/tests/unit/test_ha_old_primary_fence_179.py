@@ -175,6 +175,7 @@ def row(name, role="primary", age=10):
         replication_lag_seconds=None if role == "primary" else 0,
         queue_backlog=0,
         status_server="ok",
+        app_version=None,
     )
 
 
