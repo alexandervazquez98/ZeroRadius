@@ -1,13 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import api from '../api';
 import { parseServerTime } from '../utils/serverTime';
+import LatestBackupCard from '../components/LatestBackupCard';
+import NodeDetails from '../components/NodeDetails';
 
 dayjs.extend(relativeTime);
 
 // Read-only view of the HA nodes (#158). Nodes appear after their first heartbeat.
+// #199: latest backup card and a details panel per node (click its name).
 const STATUS = {
     green: { label: 'Healthy', dot: '#16A34A', fg: 'text-green-700' },
     yellow: { label: 'Degraded', dot: '#D97706', fg: 'text-amber-700' },
@@ -19,6 +22,7 @@ const TH = 'px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase';
 const when = (value) => (value ? parseServerTime(value) : null);
 
 const NodesPage = () => {
+    const [selected, setSelected] = useState(null);
     const { data, isLoading, isError } = useQuery({
         queryKey: ['nodes'],
         queryFn: () => api.get('/nodes').then((r) => r.data),
@@ -36,10 +40,14 @@ const NodesPage = () => {
     }
 
     const nodes = data?.nodes ?? [];
+    // Looked up on every poll so the open panel shows fresh values.
+    const current = nodes.find((n) => n.node_name === selected);
 
     return (
         <div className="space-y-6">
             <h2 className="text-2xl font-bold text-slate-800">Nodes</h2>
+
+            <LatestBackupCard />
 
             {nodes.length === 0 ? (
                 <div className="text-center py-20 bg-white rounded-lg border border-dashed border-slate-300">
@@ -91,7 +99,16 @@ const NodesPage = () => {
                                                 </ul>
                                             )}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900 align-top">{n.node_name}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900 align-top">
+                                            <button
+                                                type="button"
+                                                aria-label={`Details for ${n.node_name}`}
+                                                onClick={() => setSelected(n.node_name)}
+                                                className="text-indigo-700 hover:underline"
+                                            >
+                                                {n.node_name}
+                                            </button>
+                                        </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">{n.node_role}</td>
                                         <td
                                             data-testid="node-last-heartbeat"
@@ -116,6 +133,15 @@ const NodesPage = () => {
                         </tbody>
                     </table>
                 </div>
+            )}
+
+            {current && (
+                <NodeDetails
+                    node={current}
+                    thresholds={data.thresholds}
+                    statusLabel={(STATUS[current.status] || STATUS.red).label}
+                    onClose={() => setSelected(null)}
+                />
             )}
         </div>
     );
