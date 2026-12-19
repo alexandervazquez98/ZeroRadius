@@ -7,6 +7,8 @@ Verifies:
 - helpdesk cannot access ntp-status (403)
 """
 
+from datetime import datetime, timezone
+
 import pytest
 
 
@@ -119,6 +121,35 @@ class TestSystemBackupStatus:
         assert full["duration_seconds"] == 40
         assert full["size_bytes"] == 2048
         assert full["file"] == "20261205T023000Z.mbstream.gz"
+
+    async def test_backup_status_reports_a_running_full_backup(self, async_client, admin_token, tmp_path, monkeypatch):
+        state = tmp_path / "state"
+        state.mkdir()
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        (state / "full.progress.json").write_text(
+            '{"started_at": "2026-12-05T02:30:00Z", "updated_at": "%s", "bytes_done": 400, '
+            '"bytes_total": 1000, "percent": 40, "eta_seconds": 240}' % now
+        )
+        monkeypatch.setenv("BACKUP_STATE_DIR", str(state))
+
+        resp = await async_client.get(
+            "/system/backup-status", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["running"] == {"started_at": "2026-12-05T02:30:00Z", "percent": 40, "eta_seconds": 240}
+        assert body["reasons"] == ["no backup recorded"]
+
+    async def test_backup_status_running_is_null_when_idle(self, async_client, admin_token, tmp_path, monkeypatch):
+        monkeypatch.setenv("BACKUP_STATE_DIR", str(tmp_path))
+
+        resp = await async_client.get(
+            "/system/backup-status", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["running"] is None
 
     async def test_helpdesk_cannot_read_the_backup_status(self, async_client, helpdesk_token):
         resp = await async_client.get(

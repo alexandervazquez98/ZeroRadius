@@ -21,6 +21,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the unread count and acknowledges for every admin (who and when are
   recorded). New table `notifications` (Alembic `k0123dc`) and admin API
   `/notifications` (see `docs/api-reference.md`).
+- Full backup progress (#194): while a full backup runs, the backup service
+  writes `full.progress.json` (bytes done and total, percentage, ETA) and logs
+  a line every 10 %. `GET /system/backup-status` returns it as `running`
+  (`null` when idle), and the header **Backup** indicator turns blue with
+  `Full backup running: 40 %, about 4 min left` in its tooltip.
 
 ---
 

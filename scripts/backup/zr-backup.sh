@@ -9,7 +9,8 @@
 # BACKUP_DIR/full/<UTC time>.mbstream.gz. Binlogs: copied to BACKUP_DIR/binlogs
 # every BACKUP_BINLOG_INTERVAL seconds, for point-in-time recovery. Each run
 # writes its result to full.json / binlogs.json in the state directory, which
-# the panel reads (GET /system/backup-status).
+# the panel reads (GET /system/backup-status). While a full backup runs, its
+# progress is in full.progress.json there and in a log line every 10 % (#194).
 #
 # Settings (.env): BACKUP_TIME (HH:MM UTC, default 02:30), BACKUP_RETENTION_DAYS
 # (default 7; the newest successful full backup is always kept),
@@ -27,10 +28,15 @@ RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"
 BINLOG_INTERVAL="${BACKUP_BINLOG_INTERVAL:-300}"
 # A failed nightly full backup is retried at most once per this many seconds.
 FULL_RETRY_SECONDS=3600
+# Full backup progress (#194): bytes counted per read, seconds between writes
+# of full.progress.json (the tests make both small).
+PROGRESS_CHUNK="${ZR_PROGRESS_CHUNK:-8388608}"
+PROGRESS_INTERVAL="${ZR_PROGRESS_INTERVAL:-5}"
 
 FULL_DIR="$BACKUP_DIR/full"
 BINLOG_DIR="$BACKUP_DIR/binlogs"
 SUFFIX=".mbstream.gz"
+PROGRESS="$STATE_DIR/full.progress.json"
 
 die() {
     echo "ERROR: $*" >&2
@@ -70,7 +76,7 @@ make_cnf() {
     pass="${pass//\\/\\\\}"
     pass="${pass//\"/\\\"}"
     printf '[client]\nuser=root\npassword="%s"\nhost=%s\n' "$pass" "$DB_HOST" >"$CNF"
-    trap 'rm -f "$CNF"' EXIT
+    trap 'rm -f "$CNF" "$PROGRESS"' EXIT
 }
 
 db() {
@@ -131,6 +137,73 @@ run_details() {
         "$(( end - start ))" "$size"
 }
 
+# datadir_bytes — estimated size of what a full backup copies: the data
+# directory without the binlogs (archived separately), the temporary
+# tablespace (not copied) and the redo log (only the part written during the
+# run is copied).
+datadir_bytes() {
+    local total=0 size
+    local sizer=(stat -c %s)
+    stat -c %s / >/dev/null 2>&1 || sizer=(stat -f %z)
+    while IFS= read -r size; do
+        [[ "$size" =~ ^[0-9]+$ ]] && total=$(( total + size ))
+    done < <(find "$DATADIR" -type f ! -name '*-bin.[0-9]*' ! -name '*-bin.index' \
+        ! -name 'ib_logfile*' ! -name 'ibtmp*' \
+        -exec "${sizer[@]}" {} + 2>/dev/null)
+    echo "$total"
+}
+
+# write_progress START DONE TOTAL — full.progress.json; prints the percentage
+# and ETA ("" when unknown). The stream can end up larger than the data
+# directory: the percentage stops at 100 and the ETA is unknown from there.
+write_progress() {
+    local start="$1" done="$2" total="$3" elapsed pct="null" eta="null"
+    elapsed=$(( $(now) - start ))
+    if (( total > 0 )); then
+        pct=$(( done * 100 / total ))
+        (( pct > 100 )) && pct=100
+        if (( done > 0 && elapsed > 0 && done < total )); then
+            eta=$(( (total - done) * elapsed / done ))
+        fi
+    fi
+    printf '{"started_at": "%s", "updated_at": "%s", "bytes_done": %s, "bytes_total": %s, "percent": %s, "eta_seconds": %s}\n' \
+        "$(fmt "$start" "%Y-%m-%dT%H:%M:%SZ")" "$(fmt "$(now)" "%Y-%m-%dT%H:%M:%SZ")" \
+        "$done" "$total" "$pct" "$eta" >"$PROGRESS.tmp"
+    mv "$PROGRESS.tmp" "$PROGRESS"
+    echo "$pct $eta"
+}
+
+# meter START TOTAL — copies stdin to stdout counting the bytes, for the
+# progress of a full backup. Log lines go to fd 3.
+meter() {
+    local start="$1" total="$2" done=0 n last_write decile=0 pct eta
+    last_write="$(now)"
+    write_progress "$start" 0 "$total" >/dev/null
+    exec 5>&1
+    while :; do
+        n="$(head -c "$PROGRESS_CHUNK" | tee /dev/fd/5 | wc -c | tr -d ' ')"
+        (( n > 0 )) || break
+        done=$(( done + n ))
+        (( total > 0 )) || continue
+        pct=$(( done * 100 / total ))
+        if (( pct / 10 > decile || $(now) - last_write >= PROGRESS_INTERVAL )); then
+            read -r pct eta < <(write_progress "$start" "$done" "$total")
+            last_write="$(now)"
+            if (( pct / 10 > decile )); then
+                decile=$(( pct / 10 ))
+                if (( pct >= 100 )); then
+                    echo "Full backup 100 % (finishing)" >&3
+                elif [[ "$eta" != null ]]; then
+                    echo "Full backup $pct % (ETA $(( eta < 60 ? 1 : (eta + 59) / 60 )) min)" >&3
+                else
+                    echo "Full backup $pct %" >&3
+                fi
+            fi
+        fi
+    done
+    exec 5>&-
+}
+
 prune() {
     local cutoff newest name oldest f
     cutoff=$(( $(now) - RETENTION_DAYS * 86400 ))
@@ -164,10 +237,13 @@ do_full() {
     err="$(mktemp)"
     echo "$start" >"$STATE_DIR/full.attempt" 2>/dev/null || { mkdir -p "$STATE_DIR"; echo "$start" >"$STATE_DIR/full.attempt"; }
     echo "Full backup to $out..."
+    exec 3>&1  # progress log lines from meter, which writes stdout to gzip
     mariadb-backup --defaults-extra-file="$CNF" --backup --datadir="$DATADIR" \
-        --target-dir=/tmp --stream=mbstream 2>"$err" | gzip >"$out.partial"
+        --target-dir=/tmp --stream=mbstream 2>"$err" \
+        | meter "$start" "$(datadir_bytes)" | gzip >"$out.partial"
     rc=("${PIPESTATUS[@]}")
-    if [[ "${rc[0]}" == 0 && "${rc[1]}" == 0 ]]; then
+    rm -f "$PROGRESS"
+    if [[ "${rc[0]}" == 0 && "${rc[1]}" == 0 && "${rc[2]}" == 0 ]]; then
         mv "$out.partial" "$out"
         rm -f "$err"
         write_state full true "" "$name" "$(run_details "$start" "$(wc -c <"$out" | tr -d ' ')")"
@@ -179,7 +255,7 @@ do_full() {
     local msg
     msg="$(grep -v '^\s*$' "$err" | tail -n 3)"
     rm -f "$err"
-    write_state full false "${msg:-mariadb-backup failed (exit ${rc[0]}), gzip exit ${rc[1]}}" "" \
+    write_state full false "${msg:-mariadb-backup failed (exit ${rc[0]}), gzip exit ${rc[2]}}" "" \
         "$(run_details "$start")"
     echo "ERROR: full backup failed: $msg" >&2
     return 1
@@ -263,6 +339,8 @@ full_due() {
 }
 
 loop() {
+    # A run killed with the container leaves its progress file behind.
+    rm -f "$PROGRESS"
     echo "Backup service: full backup daily at $BACKUP_TIME UTC to $FULL_DIR, binlogs every ${BINLOG_INTERVAL}s, retention $RETENTION_DAYS days."
     if [[ -z "$(list_fulls)" ]]; then
         locked do_full || true
