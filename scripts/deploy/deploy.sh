@@ -14,14 +14,17 @@
 #   4. Checks out the tag, builds, starts the backend first when there is a
 #      migration, then the rest (compose recreates only what changed).
 #   5. Health gate, until DEPLOY_HEALTH_TIMEOUT: containers running and not
-#      unhealthy, backend /health ok, app version = tag, Alembic at the
-#      release head, Status-Server answers (unless disabled), and a heartbeat
-#      from this node carrying the new version sent after the deploy started.
+#      unhealthy, backend /health ok and reporting the tag's version (the
+#      running process, not the bind-mounted files), Alembic at the release
+#      head, Status-Server answers (unless disabled), and a heartbeat from
+#      this node carrying the new version sent after the deploy started.
 #   6. On a failed gate: with a migration, `alembic downgrade` to the revision
 #      the database had before (run by the new backend); then the rollback
 #      images go back to :latest, the previous checkout is restored and the
 #      stack is started without building. The dump is never restored
 #      automatically: a failed downgrade stops and prints its path.
+#      Ctrl-C, SIGTERM or SIGHUP (a dropped SSH session) after the images were
+#      tagged also rolls back; run it under tmux or nohup all the same.
 #
 # The last line of the output is the result:
 #   RESULT: deployed vX (was vY)        exit 0
@@ -33,8 +36,10 @@
 #   DEPLOY_COMPOSE         compose command of this server, as the stack was
 #                          started (default "bash scripts/start.sh"); e.g.
 #                          "docker compose -f docker-compose.yml -f docker-compose.linux.yml"
-#   DEPLOY_HEALTH_TIMEOUT  seconds the health gate waits (default 300; the
-#                          heartbeat is sent every HEARTBEAT_INTERVAL, 60 s)
+#   DEPLOY_HEALTH_TIMEOUT  seconds the health gate waits (default 300). It must
+#                          be at least HEARTBEAT_INTERVAL (.env, default 60)
+#                          + DEPLOY_HEARTBEAT_MARGIN (default 60), or the
+#                          gate could never see a heartbeat: refused.
 #   DEPLOY_POLL_INTERVAL   seconds between gate checks (default 5)
 #   DEPLOY_BACKUP_DIR      where the dump goes (default ~/zr-deploy-backups)
 #   DEPLOY_BACKUP_SYSLOG   yes = include syslog_events in the dump (slow on
@@ -68,25 +73,87 @@ usage() {
     exit 2
 }
 
-# env_value KEY DEFAULT: last KEY=value of the node's .env, quotes removed.
+# env_value KEY DEFAULT: last KEY=value of the node's .env, without CR,
+# surrounding spaces or quotes (as scripts/start.sh reads it).
 env_value() {
     local value=""
-    [[ -f .env ]] && value="$(sed -n "s/^$1=//p" .env | tail -n 1)"
-    value="${value%\"}"
-    value="${value#\"}"
+    [[ -f .env ]] && value="$(sed -n "s/^[[:space:]]*$1=//p" .env | tail -n 1 | tr -d '\r')"
+    value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\\1/")"
     printf '%s' "${value:-$2}"
+}
+
+# t CMD...: runs CMD with a time limit when coreutils timeout exists, so a
+# hung docker call cannot stall the gate past its deadline.
+t() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "${DEPLOY_CALL_TIMEOUT:-30}" "$@"
+    else
+        "$@"
+    fi
+}
+
+# bg CMD...: runs CMD in the background and waits for it, so a signal is
+# handled at once instead of after a long build or start.
+bg() {
+    "$@" &
+    CHILD=$!
+    wait "$CHILD"
+    local rc=$?
+    CHILD=""
+    return "$rc"
+}
+
+# shellcheck disable=SC2329  # called by the INT/TERM/HUP traps
+on_signal() {
+    trap '' INT TERM HUP
+    if [[ -n "${CHILD:-}" ]]; then
+        kill "$CHILD" 2>/dev/null
+        wait "$CHILD" 2>/dev/null
+        CHILD=""
+    fi
+    if [[ "${CHANGED:-no}" == yes ]]; then
+        rollback "interrupted (SIG$1)"
+    fi
+    [[ "${DUMP_DONE:-no}" == no && -n "${DUMP_FILE:-}" ]] && rm -f "$DUMP_FILE"
+    finish 1 "failed: interrupted (SIG$1); v${CURRENT:-?} is still running"
+}
+
+# image_base IMAGE: the name without its tag (a registry port is kept).
+image_base() {
+    local name="${1##*/}"
+    if [[ "$name" == *:* ]]; then
+        printf '%s' "${1%:*}"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+restore_latest() {
+    local img
+    for img in "${IMAGES[@]}"; do
+        docker tag "$img:rollback-v$CURRENT" "$img:latest" || return 1
+    done
 }
 
 sql_quote() {
     printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"
 }
 
+# Prints "<status> <version>" from the running backend's /health.
+backend_health() {
+    t docker exec radius-backend python -c 'import json, urllib.request; h = json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5)); print(h.get("status"), h.get("version"))' 2>/dev/null
+}
+
 running_version() {
-    docker exec radius-backend sed -n 's/^    version="\([0-9.]*\)",$/\1/p' /app/app/main.py 2>/dev/null | head -n 1
+    local out
+    out="$(backend_health)"
+    [[ "$out" == *" "* ]] || return 0
+    out="${out#* }"
+    [[ "$out" == None ]] || printf '%s' "$out"
 }
 
 alembic_rev() {
-    docker exec radius-backend python -m scripts.alembic "$1" 2>/dev/null | awk 'NF { print $1; exit }'
+    t docker exec radius-backend python -m scripts.alembic "$1" 2>/dev/null | awk 'NF { print $1; exit }'
 }
 
 dump_database() {
@@ -114,7 +181,7 @@ dump_database() {
 gate_check() {
     local c state status health out current head
     for c in "${GATE_CONTAINERS[@]}"; do
-        state="$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null)"
+        state="$(t docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null)"
         status="${state%% *}"
         health="${state#* }"
         if [[ "$status" != running ]]; then
@@ -127,15 +194,14 @@ gate_check() {
         fi
     done
 
-    out="$(docker exec radius-backend python -c 'import json, urllib.request; print(json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5))["status"])' 2>/dev/null)"
-    if [[ "$out" != ok ]]; then
-        echo "backend /health: ${out:-no answer}"
+    out="$(backend_health)"
+    if [[ "${out%% *}" != ok ]]; then
+        echo "backend /health: ${out%% *}"
+        [[ -n "$out" ]] || echo "backend /health: no answer"
         return 1
     fi
-
-    out="$(running_version)"
-    if [[ "$out" != "$TARGET" ]]; then
-        echo "app version: running ${out:-unknown}, expected $TARGET"
+    if [[ "${out#* }" != "$TARGET" ]]; then
+        echo "app version: running ${out#* }, expected $TARGET"
         return 1
     fi
 
@@ -147,7 +213,7 @@ gate_check() {
     fi
 
     # shellcheck disable=SC2016
-    out="$(docker exec radius-server sh -c 'if [ -z "${RADIUS_STATUS_SECRET:-}" ]; then echo disabled; elif printf "Message-Authenticator = 0x00\n" | radclient -t 3 -r 1 "127.0.0.1:${RADIUS_STATUS_PORT:-18121}" status "$RADIUS_STATUS_SECRET" >/dev/null 2>&1; then echo ok; else echo failed; fi' 2>/dev/null)"
+    out="$(t docker exec radius-server sh -c 'if [ -z "${RADIUS_STATUS_SECRET:-}" ]; then echo disabled; elif printf "Message-Authenticator = 0x00\n" | radclient -t 3 -r 1 "127.0.0.1:${RADIUS_STATUS_PORT:-18121}" status "$RADIUS_STATUS_SECRET" >/dev/null 2>&1; then echo ok; else echo failed; fi' 2>/dev/null)"
     if [[ "$out" != ok && "$out" != disabled ]]; then
         echo "Status-Server not answering"
         return 1
@@ -156,7 +222,7 @@ gate_check() {
     # shellcheck disable=SC2016
     out="$(printf "SELECT app_version FROM node_heartbeats WHERE node_name = '%s' AND sent_at >= '%s';\n" \
         "$(sql_quote "$NODE_NAME")" "$STARTED_AT" \
-        | docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -N "$MYSQL_DATABASE"' 2>/dev/null)"
+        | t docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -N "$MYSQL_DATABASE"' 2>/dev/null)"
     if [[ "$out" != "$TARGET" ]]; then
         echo "heartbeat: no heartbeat from $NODE_NAME on $TARGET since the deploy started"
         return 1
@@ -179,7 +245,8 @@ health_gate() {
 }
 
 rollback() {
-    local why="$1" img
+    local why="$1"
+    trap '' INT TERM HUP
     log "rolling back: $why"
     if [[ "$MIGRATION" == yes ]]; then
         log "downgrading the database to $OLD_REV"
@@ -190,10 +257,7 @@ rollback() {
             finish 1 "failed: $why; downgrade to $OLD_REV failed"
         fi
     fi
-    for img in "${IMAGES[@]}"; do
-        docker tag "$img:rollback-v$CURRENT" "$img:latest" \
-            || finish 1 "failed: $why; could not retag $img:rollback-v$CURRENT"
-    done
+    restore_latest || finish 1 "failed: $why; could not retag the rollback-v$CURRENT images"
     git checkout -q "$OLD_REF" || finish 1 "failed: $why; could not check out $OLD_REF again"
     if ! "${DC[@]}" up -d --no-build --wait; then
         finish 1 "failed: $why; the rollback images did not start"
@@ -202,7 +266,7 @@ rollback() {
 }
 
 main() {
-    local dry_run=no yes=no arg answer c img
+    local dry_run=no yes=no arg answer c img id
     TAG=""
     for arg in "$@"; do
         case "$arg" in
@@ -223,10 +287,25 @@ main() {
 
     mkdir .deploy.lock 2>/dev/null || refuse "another deploy is running (remove $ROOT/.deploy.lock if it is not)"
     trap 'rmdir "$ROOT/.deploy.lock" 2>/dev/null' EXIT
+    CHANGED=no
+    DUMP_DONE=no
+    CHILD=""
+    trap 'on_signal INT' INT
+    trap 'on_signal TERM' TERM
+    trap 'on_signal HUP' HUP
 
-    [[ "$(env_value NODE_ROLE primary)" == primary ]] \
+    # As scripts/start.sh: NODE_ROLE from the environment wins over .env.
+    [[ "${NODE_ROLE:-$(env_value NODE_ROLE primary)}" == primary ]] \
         || refuse "this node is a replica: replicas are updated by their update agent, not by this script"
     NODE_NAME="$(env_value NODE_NAME node-1)"
+    local interval margin timeout
+    interval="$(env_value HEARTBEAT_INTERVAL 60)"
+    margin="${DEPLOY_HEARTBEAT_MARGIN:-60}"
+    timeout="${DEPLOY_HEALTH_TIMEOUT:-300}"
+    [[ "$interval$margin$timeout" =~ ^[0-9]+$ ]] \
+        || refuse "HEARTBEAT_INTERVAL, DEPLOY_HEARTBEAT_MARGIN and DEPLOY_HEALTH_TIMEOUT must be whole seconds"
+    ((timeout >= interval + margin)) \
+        || refuse "DEPLOY_HEALTH_TIMEOUT ($timeout s) must be at least HEARTBEAT_INTERVAL + $margin s ($((interval + margin)) s): the gate waits for a heartbeat on the new version"
     [[ -z "$(git status --porcelain --untracked-files=no)" ]] \
         || refuse "the checkout has uncommitted changes; commit or stash them first"
     git fetch -q --tags origin || refuse "cannot fetch tags from origin"
@@ -271,20 +350,30 @@ main() {
         log "dumping the database to $DUMP_FILE"
         dump_database "$DUMP_FILE" || finish 1 "failed: database dump failed; v$CURRENT is still running"
     fi
+    DUMP_DONE=yes
 
+    # Tag the image each container runs (its ID): :latest may already point
+    # at something else after a manual or failed build.
     IMAGES=()  # image name per container, without tag
     for c in "${CONTAINERS[@]}"; do
-        img="$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null)" \
-            || finish 1 "failed: cannot read the image of $c; v$CURRENT is still running"
-        IMAGES+=("${img%%:*}")
-        docker tag "$img" "${img%%:*}:rollback-v$CURRENT" \
-            || finish 1 "failed: cannot tag ${img%%:*}:rollback-v$CURRENT; v$CURRENT is still running"
+        if ! img="$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null)" \
+            || ! id="$(docker inspect -f '{{.Image}}' "$c" 2>/dev/null)"; then
+            finish 1 "failed: cannot read the image of $c; v$CURRENT is still running"
+        fi
+        IMAGES+=("$(image_base "$img")")
+        docker tag "$id" "$(image_base "$img"):rollback-v$CURRENT" \
+            || finish 1 "failed: cannot tag $(image_base "$img"):rollback-v$CURRENT; v$CURRENT is still running"
     done
     log "tagged the running images as rollback-v$CURRENT"
+    CHANGED=yes
 
     git checkout -q --detach "$TAG" || finish 1 "failed: cannot check out $TAG; v$CURRENT is still running"
     log "building $TAG"
-    if ! "${DC[@]}" build; then
+    if ! bg "${DC[@]}" build; then
+        trap '' INT TERM HUP
+        # Services that did build moved :latest; the running containers still
+        # use the old images, and so will the next recreate.
+        restore_latest || finish 1 "failed: build failed and the rollback-v$CURRENT images could not be retagged as latest"
         git checkout -q "$OLD_REF"
         finish 1 "failed: build failed; v$CURRENT is still running"
     fi
@@ -292,10 +381,10 @@ main() {
     STARTED_AT="$(date -u '+%Y-%m-%d %H:%M:%S')"
     if [[ "$MIGRATION" == yes ]]; then
         log "starting the backend (applies the migration)"
-        "${DC[@]}" up -d --wait backend || rollback "start failed: the backend did not come up"
+        bg "${DC[@]}" up -d --wait backend || rollback "start failed: the backend did not come up"
     fi
     log "starting the stack"
-    "${DC[@]}" up -d --wait || rollback "start failed: docker compose up returned an error"
+    bg "${DC[@]}" up -d --wait || rollback "start failed: docker compose up returned an error"
 
     log "health gate (up to ${DEPLOY_HEALTH_TIMEOUT:-300} s)"
     GATE_REASON=""

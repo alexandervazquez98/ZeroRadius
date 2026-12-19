@@ -49,6 +49,9 @@ def save():
 if args[0] == "compose":
     if "downgrade" in args:
         code = 1 if cfg.get("downgrade_fails") else 0
+    elif "build" in args and cfg.get("build_sleep"):
+        import time
+        time.sleep(cfg["build_sleep"])
     elif "build" in args and cfg.get("build_fails"):
         code = 1
     elif "up" in args:
@@ -67,14 +70,14 @@ elif args[0] == "inspect":
     if "Config.Image" in text:
         out = "zeroradius-" + {{"radius-backend": "backend", "radius-frontend": "frontend",
                                "radius-server": "radius", "radius-syslog": "syslog"}}[name] + "\n"
+    elif "{{{{.Image}}}}" in text:
+        out = "sha256:id-" + name + "\n"
     elif "containers" in fail:
         out = "running unhealthy\n"
     else:
         out = "running healthy\n" if name in ("radius-backend", "radius-db") else "running \n"
 elif args[0] == "exec":
-    if "main.py" in text:
-        out = (cfg["old"] if "version" in fail else version) + "\n"
-    elif "alembic current" in text:
+    if "alembic current" in text:
         rev = cfg["old_rev"] if "alembic" in fail else st["rev"]
         out = rev + (" (head)" if rev == head else "") + "\n"
     elif "alembic heads" in text:
@@ -86,7 +89,7 @@ elif args[0] == "exec":
             st["rev"] = args[-1]
             save()
     elif "/health" in text:
-        out = ("degraded" if "health" in fail else "ok") + "\n"
+        out = ("degraded" if "health" in fail else "ok") + " " + (cfg["old"] if "version" in fail else version) + "\n"
     elif "radclient" in text:
         out = ("failed" if "status_server" in fail else cfg.get("status_server", "ok")) + "\n"
     elif "mariadb-dump" in text:
@@ -149,9 +152,9 @@ class Node:
         _git(tmp, "clone", "-q", str(origin), str(self.repo))
         _git(self.repo, "checkout", "-q", "--detach", "v1.0.0")
         if role:
-            (self.repo / ".env").write_text(f"NODE_ROLE={role}\nNODE_NAME=site-a\n")
+            (self.repo / ".env").write_text(f"NODE_ROLE={role}\nNODE_NAME=site-a\nHEARTBEAT_INTERVAL=1\n")
         else:
-            (self.repo / ".env").write_text("NODE_NAME=site-a\n")
+            (self.repo / ".env").write_text("NODE_NAME=site-a\nHEARTBEAT_INTERVAL=1\n")
         self.old_commit = _git(self.repo, "rev-parse", "HEAD")
         self.new_commit = _git(self.repo, "rev-parse", "v1.1.0^{commit}")
         self.cfg = {
@@ -178,6 +181,7 @@ class Node:
             "DEPLOY_BACKUP_DIR": str(self.backups),
             "DEPLOY_HEALTH_TIMEOUT": "2",
             "DEPLOY_POLL_INTERVAL": "0",
+            "DEPLOY_HEARTBEAT_MARGIN": "0",
         }
         base.update(env)
         return subprocess.run(
@@ -225,7 +229,8 @@ def test_deploys_a_release_without_migration(tmp_path):
     for c in CONTAINERS:
         image = "zeroradius-" + {"radius-backend": "backend", "radius-frontend": "frontend",
                                  "radius-server": "radius", "radius-syslog": "syslog"}[c]
-        assert ["tag", image, f"{image}:rollback-v1.0.0"] in node.calls
+        # The image the container runs (its ID), not whatever :latest is now.
+        assert ["tag", f"sha256:id-{c}", f"{image}:rollback-v1.0.0"] in node.calls
     assert node.index("tag") < node.index("compose", "build") < node.index("compose", "up")
     assert not node.calls_with("compose", "--no-build")
     assert not any("mariadb-dump" in " ".join(c) for c in node.calls)
@@ -349,6 +354,8 @@ def test_failed_build_leaves_the_running_version(tmp_path):
     assert _result(proc) == "RESULT: failed: build failed; v1.0.0 is still running"
     assert node.head == node.old_commit
     assert not node.calls_with("compose", "up")
+    # A partial build may have moved :latest: point it back at the running images.
+    assert ["tag", "zeroradius-backend:rollback-v1.0.0", "zeroradius-backend:latest"] in node.calls
 
 
 def test_failed_dump_stops_before_any_change(tmp_path):
@@ -455,3 +462,64 @@ def test_lock_is_released_after_a_run(tmp_path):
 def test_script_is_executable_and_passes_bash_syntax_check():
     assert os.access(SCRIPT, os.X_OK)
     assert subprocess.run(["bash", "-n", str(SCRIPT)]).returncode == 0
+
+
+# -------------------------------------------- verifier findings (#250) ---
+
+
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_interrupt_during_the_build_rolls_back(tmp_path, sig):
+    import signal
+    import time
+
+    node = Node(tmp_path, build_sleep=20)
+    env = {
+        "PATH": f"{node.bin}:/usr/bin:/bin", "HOME": str(tmp_path),
+        "DEPLOY_ROOT": str(node.repo), "DEPLOY_COMPOSE": "docker compose",
+        "DEPLOY_BACKUP_DIR": str(node.backups), "DEPLOY_HEALTH_TIMEOUT": "2",
+        "DEPLOY_POLL_INTERVAL": "0", "DEPLOY_HEARTBEAT_MARGIN": "0",
+    }
+    proc = subprocess.Popen(
+        ["bash", str(SCRIPT), "--yes", "v1.1.0"], env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    deadline = time.time() + 20
+    while not node.calls_with("compose", "build"):
+        assert time.time() < deadline, "build never started"
+        time.sleep(0.1)
+    started = time.time()
+    proc.send_signal(getattr(signal, sig))
+    out, err = proc.communicate(timeout=30)
+
+    assert time.time() - started < 15, "the script waited for the build to finish"
+    assert proc.returncode == 3, out + err
+    assert _result(subprocess.CompletedProcess([], 3, out, err)) == (
+        f"RESULT: rolled_back to v1.0.0: interrupted ({sig})"
+    )
+    assert node.head == node.old_commit
+    assert ["tag", "zeroradius-backend:rollback-v1.0.0", "zeroradius-backend:latest"] in node.calls
+    assert not (node.repo / ".deploy.lock").exists()
+
+
+def test_refuses_a_gate_shorter_than_the_heartbeat_interval(tmp_path):
+    node = Node(tmp_path)
+    (node.repo / ".env").write_text("NODE_NAME=site-a\nHEARTBEAT_INTERVAL=600\n")
+    proc = node.run("--yes", "v1.1.0", DEPLOY_HEARTBEAT_MARGIN="60", DEPLOY_HEALTH_TIMEOUT="300")
+    assert proc.returncode == 2
+    assert "DEPLOY_HEALTH_TIMEOUT (300 s) must be at least HEARTBEAT_INTERVAL + 60 s (660 s)" in proc.stderr
+    assert not node.calls_with("compose")
+
+
+@pytest.mark.parametrize("line", ["NODE_ROLE='primary'", 'NODE_ROLE="primary"', "NODE_ROLE=primary\r"])
+def test_quoted_or_crlf_role_is_read_as_primary(tmp_path, line):
+    node = Node(tmp_path)
+    (node.repo / ".env").write_text(f"{line}\nNODE_NAME=site-a\nHEARTBEAT_INTERVAL=1\n")
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_role_from_the_environment_wins_like_start_sh(tmp_path):
+    node = Node(tmp_path)
+    proc = node.run("--yes", "v1.1.0", NODE_ROLE="replica")
+    assert proc.returncode == 2
+    assert "replica" in proc.stderr

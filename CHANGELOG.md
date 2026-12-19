@@ -23,7 +23,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gate (containers, `/health`, app version, Alembic head, Status-Server, a
   heartbeat on the new version) and automatic rollback, with an Alembic
   downgrade first when a migration ran. Operator-run from the CLI; see
-  `docs/deployment.md` 6.5 (#250).
+  `docs/deployment.md` 6.5 (#250). `GET /health` now also returns the running
+  `version`.
 
 ---
 

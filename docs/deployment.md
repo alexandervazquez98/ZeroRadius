@@ -375,6 +375,20 @@ The last line says what happened: `RESULT: deployed ...` (exit 0),
 `RESULT: rolled_back to ...: <failed check>` (exit 3) or `RESULT: failed: ...`
 (exit 1, read the lines above it).
 
+- Run it inside `tmux` (or with `nohup ... > deploy.log`): Ctrl-C, `SIGTERM`
+  or a dropped SSH session after the images were tagged makes it roll back
+  (`RESULT: rolled_back to ...: interrupted (SIGHUP)`), which you then have
+  to start again.
+- The gate waits for a heartbeat on the new version, so
+  `DEPLOY_HEALTH_TIMEOUT` must be at least `HEARTBEAT_INTERVAL` + 60 s; it
+  refuses to start otherwise.
+- The app version is read from the backend's `/health`, that is from the
+  running process: the backend bind-mounts the checkout, so its files show the
+  new release as soon as the tag is checked out.
+- A migration that failed half-way on MariaDB (DDL is not transactional) is
+  not undone by the downgrade when Alembic never recorded it; restore the dump
+  in that case.
+
 
 v1.10.0 brings the HA work. A single server keeps working as before
 (`NODE_ROLE` defaults to `primary`; replicas and monitoring are opt-in), but
