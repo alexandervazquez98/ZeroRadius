@@ -341,6 +341,43 @@ CREATE TABLE IF NOT EXISTS notifications (
     INDEX idx_notifications_acked_at (acked_at)
 ) ENGINE=InnoDB;
 
+-- Staged CD (#251): replica update orders authorized by a superadmin. The
+-- primary writes pending / cancelled; the replica's update agent (#252) the
+-- rest. expires_at is on the primary clock (UTC).
+CREATE TABLE IF NOT EXISTS update_orders (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    node_name VARCHAR(64) NOT NULL,
+    version VARCHAR(32) NOT NULL,
+    tag VARCHAR(64) NOT NULL,
+    commit_sha VARCHAR(40) NOT NULL,
+    authorized_by VARCHAR(50) NOT NULL,
+    authorized_at DATETIME(6) NOT NULL,     -- primary clock, UTC
+    expires_at DATETIME(6) NOT NULL,        -- primary clock, UTC
+    state VARCHAR(16) NOT NULL,             -- pending | running | succeeded | rolled_back | failed | cancelled
+    updated_at DATETIME(6) NOT NULL,
+    INDEX idx_update_orders_node_name (node_name)
+) ENGINE=InnoDB;
+
+-- One row per successful deploy of the primary (scripts/deploy/deploy.sh).
+CREATE TABLE IF NOT EXISTS deployments (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    node_name VARCHAR(64) NOT NULL,
+    version VARCHAR(32) NOT NULL,
+    tag VARCHAR(64) NOT NULL,
+    commit_sha VARCHAR(40) NOT NULL,
+    deployed_at DATETIME(6) NOT NULL,       -- UTC
+    result VARCHAR(16) NOT NULL,            -- deployed
+    INDEX idx_deployments_version (version)
+) ENGINE=InnoDB;
+
+-- Row 1: how long the primary has been green on its version (soak clock).
+CREATE TABLE IF NOT EXISTS primary_health (
+    id INT NOT NULL PRIMARY KEY,            -- always 1
+    version VARCHAR(32) NULL,
+    healthy_since DATETIME(6) NULL,         -- UTC; NULL while not green
+    updated_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB;
+
 -- IAM & NAC RBAC tables
 
 CREATE TABLE IF NOT EXISTS network_segments (

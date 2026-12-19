@@ -18,6 +18,9 @@
 #      running process, not the bind-mounted files), Alembic at the release
 #      head, Status-Server answers (unless disabled), and a heartbeat from
 #      this node carrying the new version sent after the deploy started.
+#      Once it passes, the deploy is recorded in the `deployments` table
+#      (tag, commit SHA), which the replica update orders read (#251); a
+#      failed write only prints a warning.
 #   6. On a failed gate: with a migration, `alembic downgrade` to the revision
 #      the database had before (run by the new backend); then the rollback
 #      images go back to :latest, the previous checkout is restored and the
@@ -249,6 +252,24 @@ health_gate() {
     done
 }
 
+# Records this deploy for the replica update orders (#251): the backend has no
+# git access, so the tag and commit SHA of the primary's running release come
+# from this table. A failure only warns: the node is already running the release.
+record_deployment() {
+    local sha
+    if ! sha="$(git rev-parse "$TAG^{commit}")"; then
+        echo "WARNING: cannot read the commit of $TAG; the deployments table was not updated" >&2
+        return 0
+    fi
+    # shellcheck disable=SC2016  # expanded by the container's shell
+    if ! printf "INSERT INTO deployments (node_name, version, tag, commit_sha, deployed_at, result) VALUES ('%s', '%s', '%s', '%s', UTC_TIMESTAMP(6), 'deployed');\n" \
+        "$(sql_quote "$NODE_NAME")" "$(sql_quote "$TARGET")" "$(sql_quote "$TAG")" "$(sql_quote "$sha")" \
+        | t docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -N "$MYSQL_DATABASE"' >/dev/null; then
+        echo "WARNING: could not record $TAG in the deployments table; replica update orders will not be offered until it is recorded" >&2
+    fi
+    return 0
+}
+
 rollback() {
     local why="$1"
     trap '' INT TERM HUP
@@ -394,6 +415,7 @@ main() {
     log "health gate (up to ${DEPLOY_HEALTH_TIMEOUT:-300} s)"
     GATE_REASON=""
     health_gate || rollback "health check failed: $GATE_REASON"
+    record_deployment
     [[ -n "$DUMP_FILE" ]] && echo "Database dump kept at $DUMP_FILE"
     finish 0 "deployed $TAG (was v$CURRENT)"
 }

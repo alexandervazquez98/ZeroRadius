@@ -102,6 +102,8 @@ elif args[0] == "exec":
             code = 2
         else:
             out = "-- MariaDB dump\nCREATE TABLE nas (id int);\n-- Dump completed on 2026-12-19 12:00:00\n"
+    elif "INSERT INTO deployments" in text:
+        code = 1 if cfg.get("deployments_insert_fails") else 0
     elif "node_heartbeats" in text:
         out = (cfg["old"] if "heartbeat" in fail else version) + "\n"
     else:
@@ -195,6 +197,14 @@ class Node:
         )
 
     @property
+    def deployment_inserts(self) -> list[str]:
+        """Standard input of every `INSERT INTO deployments` sent to the database."""
+        if not self.calls_path.exists():
+            return []
+        entries = [json.loads(line) for line in self.calls_path.read_text().splitlines()]
+        return [e["stdin"] for e in entries if "INSERT INTO deployments" in e["stdin"]]
+
+    @property
     def calls(self) -> list[list[str]]:
         if not self.calls_path.exists():
             return []
@@ -276,6 +286,66 @@ def test_disabled_status_server_does_not_block(tmp_path):
     node = Node(tmp_path, status_server="disabled")
     proc = node.run("--yes", "v1.1.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+# ------------------------------------------------- deployments record (#251) ---
+
+
+def test_a_successful_deploy_records_the_release_for_update_orders(tmp_path):
+    node = Node(tmp_path)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert sql.startswith("INSERT INTO deployments (node_name, version, tag, commit_sha, deployed_at, result) VALUES (")
+    assert f"('site-a', '1.1.0', 'v1.1.0', '{node.new_commit}', UTC_TIMESTAMP(6), 'deployed');" in sql
+    # Written after the health gate passed, and the result is still the last line.
+    assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"
+    assert proc.stdout.strip().splitlines()[-1] == _result(proc)
+
+
+def test_a_failed_record_only_warns_and_does_not_change_the_result(tmp_path):
+    node = Node(tmp_path, deployments_insert_fails=True)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"
+    assert "WARNING" in proc.stdout + proc.stderr
+    assert "deployments" in proc.stdout + proc.stderr
+    assert len(node.deployment_inserts) == 1
+
+
+@pytest.mark.parametrize("fail", [["heartbeat"], ["health"]])
+def test_a_rolled_back_deploy_records_nothing(tmp_path, fail):
+    node = Node(tmp_path, fail_on_new=fail)
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert node.deployment_inserts == []
+
+
+def test_a_failed_build_records_nothing(tmp_path):
+    node = Node(tmp_path, build_fails=True)
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert node.deployment_inserts == []
+
+
+def test_a_dry_run_records_nothing(tmp_path):
+    node = Node(tmp_path)
+    proc = node.run("--dry-run", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert node.deployment_inserts == []
+
+
+def test_the_node_name_is_quoted_in_the_record(tmp_path):
+    node = Node(tmp_path)
+    (node.repo / ".env").write_text("NODE_NAME=o'brien\nHEARTBEAT_INTERVAL=1\n")
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "('o''brien', '1.1.0'" in sql
 
 
 # ----------------------------------------------------------- rolled back ---

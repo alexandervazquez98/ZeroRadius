@@ -678,3 +678,67 @@ class Notification(Base):
         MySQLDATETIME(fsp=6), nullable=True
     )
     acked_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+
+
+# Staged CD (#251). Update orders: a superadmin's authorization to update one
+# replica to the primary's release. The primary writes `pending` and
+# `cancelled`; `expired` is computed on read from expires_at. The replica's
+# update agent (#252) moves an order through running / succeeded /
+# rolled_back / failed. Replication carries the table to the replicas.
+class UpdateOrder(Base):
+    __tablename__ = "update_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    node_name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    tag: Mapped[str] = mapped_column(String(64), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    authorized_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    # Primary clock, UTC.
+    authorized_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    # Primary clock, UTC: an order not started by then is expired.
+    expires_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    # pending | running | succeeded | rolled_back | failed | cancelled
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+
+
+# One row per successful deploy of the primary, written by
+# scripts/deploy/deploy.sh (the backend has no git access). An update order
+# takes its tag and commit SHA from the latest row of the primary's version.
+class Deployment(Base):
+    __tablename__ = "deployments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    node_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    tag: Mapped[str] = mapped_column(String(64), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    # UTC.
+    deployed_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    # deployed
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+# Single row (id 1) kept by the primary's beacon loop: how long the primary
+# has been green on its current version (the soak clock of #251).
+class PrimaryHealth(Base):
+    __tablename__ = "primary_health"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # UTC; NULL while the primary is not green.
+    healthy_since: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )

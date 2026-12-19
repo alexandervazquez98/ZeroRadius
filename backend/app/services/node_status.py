@@ -140,8 +140,23 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
 
 
 async def list_nodes(db: AsyncSession) -> dict:
+    # Imported here: update_orders builds on build_nodes.
+    from app.services.update_orders import (
+        load_context,
+        primary_health_info,
+        update_info,
+    )
+
     rows = (await db.execute(select(NodeHeartbeat))).scalars().all()
-    return {"nodes": build_nodes(rows), "thresholds": get_thresholds()}
+    nodes = build_nodes(rows)
+    ctx = await load_context(db, nodes)
+    for node in nodes:
+        node["update"] = update_info(node, ctx)
+    return {
+        "nodes": nodes,
+        "thresholds": get_thresholds(),
+        "primary_health": primary_health_info(ctx),
+    }
 
 
 async def write_beacon(db: AsyncSession) -> None:

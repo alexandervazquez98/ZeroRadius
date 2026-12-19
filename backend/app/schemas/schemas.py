@@ -883,6 +883,54 @@ class NotificationAckAllResponse(BaseModel):
     acked: int
 
 
+class UpdateOfferResponse(BaseModel):
+    version: str
+    tag: str
+    commit_sha: str
+
+
+class NodeUpdateResponse(BaseModel):
+    """Update state of one replica (#251)."""
+
+    # up to date | update available | updating | updated | rolled back |
+    # failed | expired | cancelled | unknown
+    state: str
+    target_version: Optional[str] = None
+    order_id: Optional[int] = None
+    # pending | running | succeeded | rolled_back | failed | cancelled | expired
+    order_state: Optional[str] = None
+    authorized_by: Optional[str] = None
+    authorized_at: Optional[str] = None
+    expires_at: Optional[str] = None
+    offer: Optional[UpdateOfferResponse] = None
+    blocked_reason: Optional[str] = None
+
+
+class PrimaryHealthResponse(BaseModel):
+    version: Optional[str] = None
+    healthy_since: Optional[str] = None
+    healthy_seconds: Optional[int] = None
+    soak_seconds: int
+
+
+class UpdateOrderPasswordRequest(BaseModel):
+    """Password re-entry of the superadmin authorizing or cancelling an order."""
+
+    password: str
+
+
+class UpdateOrderResponse(BaseModel):
+    id: int
+    node_name: str
+    version: str
+    tag: str
+    commit_sha: str
+    authorized_by: str
+    authorized_at: str
+    expires_at: str
+    state: str
+
+
 class NodeStatusResponse(BaseModel):
     node_name: str
     node_role: str
@@ -895,6 +943,7 @@ class NodeStatusResponse(BaseModel):
     queue_backlog: Optional[int] = None
     status_server: str
     version: Optional[str] = None  # #249
+    update: Optional[NodeUpdateResponse] = None  # #251; replicas only
 
 
 class NodeThresholdsResponse(BaseModel):
@@ -906,6 +955,7 @@ class NodeThresholdsResponse(BaseModel):
 class NodesResponse(BaseModel):
     nodes: List[NodeStatusResponse]
     thresholds: NodeThresholdsResponse
+    primary_health: Optional[PrimaryHealthResponse] = None  # #251
 
 
 class ContainerStatsResponse(BaseModel):
