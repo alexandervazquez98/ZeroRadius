@@ -77,7 +77,9 @@ elif args[0] == "inspect":
     else:
         out = "running healthy\n" if name in ("radius-backend", "radius-db") else "running \n"
 elif args[0] == "exec":
-    if "alembic current" in text:
+    if "main.py" in text:
+        out = version + "\n"
+    elif "alembic current" in text:
         rev = cfg["old_rev"] if "alembic" in fail else st["rev"]
         out = rev + (" (head)" if rev == head else "") + "\n"
     elif "alembic heads" in text:
@@ -89,7 +91,10 @@ elif args[0] == "exec":
             st["rev"] = args[-1]
             save()
     elif "/health" in text:
-        out = ("degraded" if "health" in fail else "ok") + " " + (cfg["old"] if "version" in fail else version) + "\n"
+        if not new and cfg.get("old_health_without_version"):
+            out = "ok None\n"
+        else:
+            out = ("degraded" if "health" in fail else "ok") + " " + (cfg["old"] if "version" in fail else version) + "\n"
     elif "radclient" in text:
         out = ("failed" if "status_server" in fail else cfg.get("status_server", "ok")) + "\n"
     elif "mariadb-dump" in text:
@@ -523,3 +528,12 @@ def test_role_from_the_environment_wins_like_start_sh(tmp_path):
     proc = node.run("--yes", "v1.1.0", NODE_ROLE="replica")
     assert proc.returncode == 2
     assert "replica" in proc.stderr
+
+
+def test_running_release_without_version_in_health_is_read_from_its_files(tmp_path):
+    # Releases before #250 return no version in /health; before the deploy
+    # the bind-mounted main.py is the running code.
+    node = Node(tmp_path, old_health_without_version=True)
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"

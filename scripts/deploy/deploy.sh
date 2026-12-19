@@ -144,12 +144,17 @@ backend_health() {
     t docker exec radius-backend python -c 'import json, urllib.request; h = json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5)); print(h.get("status"), h.get("version"))' 2>/dev/null
 }
 
+# Version of the running backend, before the deploy. Releases before #250
+# return no version in /health: then main.py, bind-mounted from the checkout,
+# which is still the running code at this point.
 running_version() {
     local out
     out="$(backend_health)"
-    [[ "$out" == *" "* ]] || return 0
     out="${out#* }"
-    [[ "$out" == None ]] || printf '%s' "$out"
+    if [[ -z "$out" || "$out" == None ]]; then
+        out="$(t docker exec radius-backend sed -n 's/^    version="\([0-9.]*\)",$/\1/p' /app/app/main.py 2>/dev/null | head -n 1)"
+    fi
+    printf '%s' "$out"
 }
 
 alembic_rev() {
