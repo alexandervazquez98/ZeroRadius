@@ -160,4 +160,32 @@ describe('Nodes page', () => {
       'Succeeded, finished 2026-12-05 02:31:40 UTC'
     )
   })
+
+  it('shows each node version and the drift reason (#249)', async () => {
+    renderPage({
+      thresholds: THRESHOLDS,
+      nodes: [
+        { ...BASE, node_name: 'radius-a', node_role: 'primary', status: 'green', version: '1.12.0' },
+        {
+          ...BASE,
+          node_name: 'radius-b',
+          status: 'yellow',
+          version: '1.11.1',
+          reasons: ['version 1.11.1 differs from primary 1.12.0'],
+        },
+        { ...BASE, node_name: 'radius-c', status: 'green', version: null },
+      ],
+    })
+    expect(await screen.findByRole('columnheader', { name: 'Version' })).toBeInTheDocument()
+    const versions = screen.getAllByTestId('node-version').map((c) => c.textContent)
+    expect(versions).toEqual(['1.12.0', '1.11.1', '—'])
+    const [, rowB] = screen.getAllByTestId('node-row')
+    expect(within(rowB).getByTestId('node-reasons')).toHaveTextContent(
+      'version 1.11.1 differs from primary 1.12.0'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details for radius-b' }))
+    const panel = screen.getByRole('dialog', { name: 'Node radius-b' })
+    expect(within(panel).getByTestId('detail-version')).toHaveTextContent('1.11.1')
+  })
 })

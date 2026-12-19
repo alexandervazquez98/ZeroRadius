@@ -51,8 +51,15 @@ EMPTY_UNRELEASED = CHANGELOG.replace(
 )
 
 
-def _make_repo(tmp_path: Path, changelog: str = CHANGELOG, backend_version: str = "1.11.0") -> Path:
+def _make_repo(
+    tmp_path: Path,
+    changelog: str = CHANGELOG,
+    backend_version: str = "1.11.0",
+    radius_version: str = "1.11.0",
+) -> Path:
     (tmp_path / "frontend").mkdir()
+    (tmp_path / "radius").mkdir()
+    (tmp_path / "radius" / "VERSION").write_text(f"{radius_version}\n")
     (tmp_path / "backend" / "app").mkdir(parents=True)
     (tmp_path / "CHANGELOG.md").write_text(changelog)
     (tmp_path / "frontend" / "package.json").write_text(
@@ -76,7 +83,7 @@ def _run(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _snapshot(repo: Path) -> dict[str, str]:
-    files = ["CHANGELOG.md", "frontend/package.json", "backend/app/main.py", "README.md"]
+    files = ["CHANGELOG.md", "frontend/package.json", "backend/app/main.py", "README.md", "radius/VERSION"]
     return {f: (repo / f).read_text() for f in files}
 
 
@@ -105,6 +112,7 @@ def test_prepare_minor_moves_unreleased_and_bumps_every_file(tmp_path):
     assert json.loads((repo / "frontend" / "package.json").read_text())["version"] == "1.12.0"
     assert 'version="1.12.0",' in (repo / "backend" / "app" / "main.py").read_text()
     assert "badge/version-1.12.0-blue" in (repo / "README.md").read_text()
+    assert (repo / "radius" / "VERSION").read_text() == "1.12.0\n"
 
 
 def test_prepare_patch_bumps_the_patch_number(tmp_path):
@@ -150,6 +158,16 @@ def test_prepare_refuses_mismatched_versions(tmp_path):
         "Version mismatch: frontend/package.json has 1.11.0, backend/app/main.py has 1.10.4."
     )
     assert _snapshot(repo) == before
+
+
+def test_current_refuses_a_radius_version_mismatch(tmp_path):
+    # #249: the radius image reports radius/VERSION in the node heartbeat.
+    result = _run(_make_repo(tmp_path, radius_version="1.10.4"), "current")
+
+    assert result.returncode == 1
+    assert result.stderr.strip() == (
+        "Version mismatch: frontend/package.json has 1.11.0, radius/VERSION has 1.10.4."
+    )
 
 
 def test_notes_prints_the_release_section(tmp_path):
