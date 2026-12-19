@@ -148,7 +148,7 @@ Then start it and copy the database from the primary:
 | Watch | How | Healthy |
 |---|---|---|
 | Alerts by email, history | monitoring host ([monitoring.md](monitoring.md)) | no alert email; Grafana dashboards show every node |
-| Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green; yellow = lag, backlog or Status-Server; red = no heartbeat for `NODE_STALE_SECONDS`, or two primaries reporting |
+| Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green, same version on every node; yellow = lag, backlog, Status-Server or a version different from the primary's; red = no heartbeat for `NODE_STALE_SECONDS`, or two primaries reporting |
 | Replication on each replica | `./scripts/ha/replication-status.sh` from monitoring | exit `0`; `1` = not replicating, `2` = MariaDB unreachable |
 | Each RADIUS node | Status-Server, `RADIUS_STATUS_SECRET` ([deployment.md](deployment.md) §6.1) | Access-Accept with counters |
 | Backups | **Backup** indicator (tooltip says why when red) | green |

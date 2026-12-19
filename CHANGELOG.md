@@ -11,6 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Nodes page shows the version each node runs and marks a node degraded when
+  its version differs from the primary's. The radius image reports its version
+  (`radius/VERSION`, bumped by the release script) in the node heartbeat
+  (#249). Upgrade: Alembic `k0123dc -> l0123dd` adds the nullable column
+  `node_heartbeats.app_version`; rebuild `radius` on every node, primary first.
+
 ---
 
 ## [v1.12.0] - 2026-12-19

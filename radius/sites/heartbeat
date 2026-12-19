@@ -22,9 +22,11 @@
 #   Connect-Info        Status-Server probe: ok | failed | disabled
 #   Acct-Output-Packets replication lag in seconds, added by the heartbeat
 #                       server on a replica (absent = unknown/primary = NULL)
+#   Acct-Multi-Session-Id  image version X.Y.Z (#249; absent or malformed =
+#                       NULL, as sent by nodes older than this field)
 #
-# Values reach SQL only as integers or as fixed literals chosen below, never
-# as raw packet strings.
+# Values reach SQL only as integers, as fixed literals chosen below, or as a
+# version that matched a digits-and-dots pattern; never as raw packet strings.
 
 server heartbeat {
 	listen {
@@ -78,6 +80,7 @@ server buffered-heartbeat {
 			Tmp-String-2 := "failed"
 			Tmp-String-3 := "NULL"
 			Tmp-String-4 := "NULL"
+			Tmp-String-5 := ""
 		}
 		if (&Connect-Info == "ok") {
 			update control {
@@ -99,6 +102,13 @@ server buffered-heartbeat {
 				Tmp-String-4 := "%{integer:Acct-Input-Packets}"
 			}
 		}
+		# The version reaches SQL inside fixed quotes; an empty value is NULL.
+		# Digits and dots pass the sql module's escaping unchanged.
+		if (&Acct-Multi-Session-Id =~ /^([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})$/) {
+			update control {
+				Tmp-String-5 := "%{1}"
+			}
+		}
 
 		# Upsert by node. first_seen_at is set only on insert. A heartbeat
 		# older than the stored one (a late replay) keeps every stored
@@ -106,7 +116,7 @@ server buffered-heartbeat {
 		# assignments left to right and later ones see the earlier results.
 		# The result is the number of affected rows (0 when nothing changed).
 		update control {
-			Tmp-String-0 := "%{sql_primary:INSERT INTO node_heartbeats (node_name, node_role, sent_at, received_at, first_seen_at, replication_lag_seconds, queue_backlog, status_server) VALUES ('$ENV{NODE_NAME}', '$ENV{NODE_ROLE}', TIMESTAMPADD(SECOND, %{%{integer:Event-Timestamp}:-%l}, '1970-01-01 00:00:00'), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), %{control:Tmp-String-3}, %{control:Tmp-String-4}, '%{control:Tmp-String-2}') ON DUPLICATE KEY UPDATE node_role = IF(VALUES(sent_at) >= sent_at, VALUES(node_role), node_role), received_at = IF(VALUES(sent_at) >= sent_at, VALUES(received_at), received_at), replication_lag_seconds = IF(VALUES(sent_at) >= sent_at, VALUES(replication_lag_seconds), replication_lag_seconds), queue_backlog = IF(VALUES(sent_at) >= sent_at, VALUES(queue_backlog), queue_backlog), status_server = IF(VALUES(sent_at) >= sent_at, VALUES(status_server), status_server), sent_at = IF(VALUES(sent_at) >= sent_at, VALUES(sent_at), sent_at)}"
+			Tmp-String-0 := "%{sql_primary:INSERT INTO node_heartbeats (node_name, node_role, sent_at, received_at, first_seen_at, replication_lag_seconds, queue_backlog, status_server, app_version) VALUES ('$ENV{NODE_NAME}', '$ENV{NODE_ROLE}', TIMESTAMPADD(SECOND, %{%{integer:Event-Timestamp}:-%l}, '1970-01-01 00:00:00'), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), %{control:Tmp-String-3}, %{control:Tmp-String-4}, '%{control:Tmp-String-2}', NULLIF('%{control:Tmp-String-5}', '')) ON DUPLICATE KEY UPDATE node_role = IF(VALUES(sent_at) >= sent_at, VALUES(node_role), node_role), received_at = IF(VALUES(sent_at) >= sent_at, VALUES(received_at), received_at), replication_lag_seconds = IF(VALUES(sent_at) >= sent_at, VALUES(replication_lag_seconds), replication_lag_seconds), queue_backlog = IF(VALUES(sent_at) >= sent_at, VALUES(queue_backlog), queue_backlog), status_server = IF(VALUES(sent_at) >= sent_at, VALUES(status_server), status_server), app_version = IF(VALUES(sent_at) >= sent_at, VALUES(app_version), app_version), sent_at = IF(VALUES(sent_at) >= sent_at, VALUES(sent_at), sent_at)}"
 		}
 
 		# A failed write expands to nothing: fail keeps the record queued and

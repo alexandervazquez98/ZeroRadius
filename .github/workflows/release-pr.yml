@@ -64,6 +64,6 @@ jobs:
             --body "Release v$VERSION — $NAME.
 
           - \`CHANGELOG.md\`: Unreleased moved to \`[v$VERSION]\`.
-          - Version bumped to $VERSION in \`frontend/package.json\`, \`backend/app/main.py\` and the README badge.
+          - Version bumped to $VERSION in \`frontend/package.json\`, \`backend/app/main.py\`, \`radius/VERSION\` and the README badge.
 
           Before merging, add a one-line summary and an **Upgrade note** (migrations, services to rebuild) under the new heading; that commit also runs CI. Without an edit, use **Approve workflows to run** on this PR, since runs for PRs opened by GitHub Actions wait for approval. Merging publishes the tag \`v$VERSION\` and the GitHub Release with that section as notes."
