@@ -53,6 +53,8 @@ override is added when `NODE_ROLE=replica`.
 | `NODE_STALE_SECONDS` | Nodes page: a node whose last heartbeat is older is red (unreachable). Default `180`. | `app/services/node_status.py` |
 | `NODE_LAG_WARN_SECONDS` | Nodes page: yellow when a replica's replication lag is higher. Default `60`. | same |
 | `NODE_BACKLOG_WARN` | Nodes page: yellow when more records wait in a node's queue. Default `100`. | same |
+| `UPDATE_SOAK_MINUTES` | Replica updates: minutes the primary must stay green on its version before a superadmin can authorize updating a replica. Default `60`. | `app/services/update_orders.py` |
+| `UPDATE_ORDER_TTL_MINUTES` | Replica updates: an order the replica has not started within this time expires. Default `30`. | same |
 | `METRICS_BIND_ADDRESS` | Address the `metrics` profile exporters publish on (9104 MariaDB, 9812 RADIUS); set the address the monitoring host reaches and firewall it ([monitoring.md](monitoring.md)). Default `127.0.0.1`. | `docker-compose.yml` → `mysqld-exporter`, `radius-exporter` |
 | `METRICS_DB_USER` / `METRICS_DB_PASSWORD` | Read-only monitoring database account used by `mysqld-exporter`, created on the primary with `scripts/monitoring/create-exporter-user.sh`. Default user `zr_metrics`. | same, `scripts/monitoring/` |
 | `METRICS_TOKEN` | Primary only: bearer token Prometheus sends to `/api/metrics`. Unset: the endpoint is disabled (404). | `app/routers/metrics.py` |
@@ -370,6 +372,10 @@ already running or older. Otherwise:
    `latest`, restores the previous checkout and starts the stack without
    building. It never restores the dump by itself: if the downgrade fails it
    stops and prints the dump path.
+6. When the gate passes it records the release (node, version, tag, commit SHA)
+   in the `deployments` table. The Nodes page reads it to offer replica updates
+   ([ha-guide.md](ha-guide.md) "Authorize a replica update"); a failed write only
+   prints a warning and does not change the result.
 
 The last line says what happened: `RESULT: deployed ...` (exit 0),
 `RESULT: rolled_back to ...: <failed check>` (exit 3) or `RESULT: failed: ...`

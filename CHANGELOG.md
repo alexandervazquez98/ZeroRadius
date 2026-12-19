@@ -13,6 +13,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Replica update orders (#251): a superadmin authorizes updating one replica to
+  the primary's release from the Nodes page (password re-entry, audited as
+  `update_order_authorize` / `update_order_cancel`). The API enforces the
+  rules: the primary must stay green on its version for `UPDATE_SOAK_MINUTES`
+  (default 60), one update at a time, an order expires after
+  `UPDATE_ORDER_TTL_MINUTES` (default 30), and a failed update of another node
+  blocks new orders. `GET /nodes` adds `update` per replica and
+  `primary_health`; new `POST /nodes/{node_name}/update-orders` and
+  `POST /nodes/update-orders/{order_id}/cancel`. `scripts/deploy/deploy.sh`
+  now records each successful deploy (tag, commit SHA) in the new
+  `deployments` table, so deploy the primary with it before updating replicas.
+  Upgrade: Alembic `l0123dd -> m0123de` adds the tables `update_orders`,
+  `deployments` and `primary_health` (additive). The replica-side agent that
+  applies an order is #252.
 - Nodes page shows the version each node runs and marks a node degraded when
   its version differs from the primary's. The radius image reports its version
   (`radius/VERSION`, bumped by the release script) in the node heartbeat

@@ -155,6 +155,28 @@ Then start it and copy the database from the primary:
 | Clock | **NTP** indicator | green |
 | Queued writes on a replica | queue directory ([deployment.md](deployment.md) §6.3) | empty |
 
+### Authorize a replica update
+
+After deploying a release on the primary with `scripts/deploy/deploy.sh`, each
+replica is updated by an order that a **superadmin** authorizes on the **Nodes**
+page (#251). The page shows the update state of every replica and, next to
+the button, how long the primary has been healthy on its version.
+
+1. The button **Update to vX.Y.Z** appears for one replica once the primary
+   has been green on that version for `UPDATE_SOAK_MINUTES` (default `60`). The
+   clock restarts when the primary turns yellow or red. Wait longer when you
+   want to cover a peak of traffic: the order is yours to give.
+2. Confirm with your password. The order is audited (`update_order_authorize`).
+3. Only one replica is updated at a time. While an order is pending or
+   running, no other can be created; after a failed or rolled back update, fix
+   or retry that node first. A replica that does not start an order within
+   `UPDATE_ORDER_TTL_MINUTES` (default `30`) shows `expired`; the button comes
+   back. **Cancel update** withdraws a pending order (also with your password).
+
+The page offers nothing until `scripts/deploy/deploy.sh` has recorded the
+primary's version, and the rules are enforced by the API, not only by the page.
+The replica itself applies the order with its own update agent (#252).
+
 Make every configuration change on the primary. Test a restore now and then
 (on a spare server, see "Restore on a new server" in the backup runbook): a
 backup you never restored is not proven.
