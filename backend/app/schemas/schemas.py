@@ -894,6 +894,7 @@ class NodeStatusResponse(BaseModel):
     replication_lag_seconds: Optional[int] = None
     queue_backlog: Optional[int] = None
     status_server: str
+    version: Optional[str] = None  # #249
 
 
 class NodeThresholdsResponse(BaseModel):

@@ -29,6 +29,7 @@ def _hb(name, role, age=5, **kw):
         replication_lag_seconds=kw.get("lag"),
         queue_backlog=kw.get("backlog", 0),
         status_server=kw.get("ss", "ok"),
+        app_version=kw.get("version"),
     )
 
 
@@ -60,6 +61,24 @@ async def test_admin_lists_nodes_with_status(async_client, admin_token, test_db)
         "lag_warn_seconds": 60,
         "backlog_warn": 100,
     }
+
+
+async def test_nodes_report_version_and_drift(async_client, admin_token, test_db):
+    # #249
+    await _seed(
+        test_db,
+        _hb("radius-a", "primary", version="1.12.0"),
+        _hb("radius-b", "replica", version="1.11.1"),
+    )
+    resp = await async_client.get(
+        "/nodes", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    assert resp.status_code == 200
+    by_name = {n["node_name"]: n for n in resp.json()["nodes"]}
+    assert by_name["radius-a"]["version"] == "1.12.0"
+    assert by_name["radius-b"]["version"] == "1.11.1"
+    assert by_name["radius-b"]["status"] == "yellow"
+    assert by_name["radius-b"]["reasons"] == ["version 1.11.1 differs from primary 1.12.0"]
 
 
 async def test_superadmin_gets_empty_list_without_heartbeats(

@@ -11,6 +11,8 @@ dayjs.extend(relativeTime);
 
 // Read-only view of the HA nodes (#158). Nodes appear after their first heartbeat.
 // #199: latest backup card and a details panel per node (click its name).
+// #249: version per node; a node on another version than the primary is
+// degraded, with the reason from the API.
 const STATUS = {
     green: { label: 'Healthy', dot: '#16A34A', fg: 'text-green-700' },
     yellow: { label: 'Degraded', dot: '#D97706', fg: 'text-amber-700' },
@@ -64,6 +66,7 @@ const NodesPage = () => {
                                 <th className={TH}>Status</th>
                                 <th className={TH}>Node</th>
                                 <th className={TH}>Role</th>
+                                <th className={TH}>Version</th>
                                 <th className={TH}>Last heartbeat</th>
                                 <th className={TH}>Replication lag</th>
                                 <th className={TH}>Queue backlog</th>
@@ -110,6 +113,9 @@ const NodesPage = () => {
                                             </button>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">{n.node_role}</td>
+                                        <td data-testid="node-version" className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">
+                                            {n.version || '—'}
+                                        </td>
                                         <td
                                             data-testid="node-last-heartbeat"
                                             title={sent ? sent.format('YYYY-MM-DD HH:mm:ss') : undefined}

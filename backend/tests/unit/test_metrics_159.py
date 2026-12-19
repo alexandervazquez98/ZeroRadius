@@ -25,6 +25,7 @@ def row(name="radius-a", role="primary", age=10, lag=None, backlog=0, ss="ok"):
         node_name=name, node_role=role, sent_at=sent, received_at=sent,
         first_seen_at=NAIVE_NOW - timedelta(days=3),
         replication_lag_seconds=lag, queue_backlog=backlog, status_server=ss,
+        app_version=None,
     )
 
 
