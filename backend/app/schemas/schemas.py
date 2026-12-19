@@ -833,11 +833,19 @@ class BackupRunResponse(BaseModel):
     size_bytes: Optional[int] = None
 
 
+class BackupProgressResponse(BaseModel):
+    started_at: Optional[str] = None
+    percent: Optional[int] = None
+    eta_seconds: Optional[int] = None
+
+
 class BackupStatusResponse(BaseModel):
     alert: bool
     reasons: List[str]
     full: Optional[BackupRunResponse] = None
     binlogs: Optional[BackupRunResponse] = None
+    # A full backup in progress (#194), null otherwise.
+    running: Optional[BackupProgressResponse] = None
 
 
 class NotificationOut(BaseModel):

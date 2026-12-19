@@ -10,6 +10,9 @@ reads them and decides whether the panel shows an alert:
   BACKUP_MAX_AGE_HOURS (default 26);
 - the last binlog copy failed, or the last successful one is older than
   BACKUP_BINLOG_MAX_AGE_MINUTES (default 30).
+
+While a full backup runs, the job also writes full.progress.json (#194); it is
+returned as `running`, never as an alert.
 """
 
 import json
@@ -25,6 +28,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_STATE_DIR = "/var/lib/zr-backup"
 DEFAULT_MAX_AGE_HOURS = 26
 DEFAULT_BINLOG_MAX_AGE_MINUTES = 30
+# A progress file not updated for this long was left by a stopped service.
+PROGRESS_STALE_AFTER = timedelta(minutes=10)
 
 
 @dataclass
@@ -42,11 +47,22 @@ class BackupRun:
 
 
 @dataclass
+class BackupProgress:
+    """A full backup in progress (#194). percent and eta_seconds are None while
+    unknown; percent stops at 100 while the backup finishes."""
+
+    started_at: Optional[str]
+    percent: Optional[int]
+    eta_seconds: Optional[int]
+
+
+@dataclass
 class BackupStatus:
     alert: bool
     reasons: list[str] = field(default_factory=list)
     full: Optional[BackupRun] = None
     binlogs: Optional[BackupRun] = None
+    running: Optional[BackupProgress] = None
 
 
 class _Unreadable(Exception):
@@ -97,6 +113,30 @@ def _read(path: Path) -> Optional[BackupRun]:
         raise _Unreadable(path.name) from e
 
 
+def _int_or_none(value) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _read_progress(path: Path, now: datetime) -> Optional[BackupProgress]:
+    """The running full backup, or None when there is none or the file is
+    stale or unreadable (progress is informative: it never raises an alert)."""
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        updated = _parse_time(data.get("updated_at"))
+    except (OSError, ValueError, AttributeError) as e:
+        logger.warning("Cannot read backup progress %s: %s", path, e)
+        return None
+    if updated is None or now - updated > PROGRESS_STALE_AFTER:
+        return None
+    return BackupProgress(
+        started_at=data.get("started_at"),
+        percent=_int_or_none(data.get("percent")),
+        eta_seconds=_int_or_none(data.get("eta_seconds")),
+    )
+
+
 def _too_old(run: BackupRun, limit: timedelta, now: datetime) -> bool:
     last = _parse_time(run.last_success)
     return last is None or now - last > limit
@@ -106,6 +146,12 @@ def get_backup_status(state_dir: Optional[Path] = None, now: Optional[datetime] 
     """Current backup status read from the state directory."""
     directory = Path(state_dir or os.getenv("BACKUP_STATE_DIR", DEFAULT_STATE_DIR))
     now = now or datetime.now(timezone.utc)
+    status = _evaluate(directory, now)
+    status.running = _read_progress(directory / "full.progress.json", now)
+    return status
+
+
+def _evaluate(directory: Path, now: datetime) -> BackupStatus:
     max_age_hours = _positive_int("BACKUP_MAX_AGE_HOURS", DEFAULT_MAX_AGE_HOURS)
     binlog_max_minutes = _positive_int("BACKUP_BINLOG_MAX_AGE_MINUTES", DEFAULT_BINLOG_MAX_AGE_MINUTES)
 

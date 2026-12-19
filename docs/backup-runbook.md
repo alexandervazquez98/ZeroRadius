@@ -66,6 +66,17 @@ together with the full backups they belong to.
   record.
 - `full.json` in the state directory records each full backup's
   `started_at`, `finished_at`, `duration_seconds` and `size_bytes` (#197).
+- While a full backup runs (#194) the indicator is **blue** and its tooltip
+  says how far it is, for example `Full backup running: 40 %, about 4 min
+  left` (`finishing` once the stream reaches the data size). The log shows a
+  line every 10 %, for example `Full backup 40 % (ETA 4 min)`, and the state
+  directory holds `full.progress.json` (`started_at`, `updated_at`,
+  `bytes_done`, `bytes_total`, `percent`, `eta_seconds`), removed when the run
+  ends. The total is the size of the data directory without the binlogs,
+  the redo log (`ib_logfile*`) and the temporary tablespace (`ibtmp*`), and
+  the ETA comes from the average rate so far, so both are estimates. The
+  panel ignores a progress file not updated for 10 minutes (left by a
+  stopped service); binlog copies have no progress.
 - Run a backup now: `docker exec radius-backup bash /usr/local/bin/zr-backup.sh full`
   (or `binlogs`). A run started while the service is busy waits for it.
 
