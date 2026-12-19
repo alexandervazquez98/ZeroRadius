@@ -97,6 +97,29 @@ class TestSystemBackupStatus:
         assert body["full"]["ok"] is False
         assert body["binlogs"] is None
 
+    async def test_backup_status_returns_the_full_run_details(self, async_client, admin_token, tmp_path, monkeypatch):
+        state = tmp_path / "state"
+        state.mkdir()
+        (state / "full.json").write_text(
+            '{"kind": "full", "ok": true, "last_attempt": "2026-12-05T02:30:40Z", '
+            '"last_success": "2026-12-05T02:30:40Z", "file": "20261205T023000Z.mbstream.gz", '
+            '"error": null, "started_at": "2026-12-05T02:30:00Z", '
+            '"finished_at": "2026-12-05T02:30:40Z", "duration_seconds": 40, "size_bytes": 2048}'
+        )
+        monkeypatch.setenv("BACKUP_STATE_DIR", str(state))
+
+        resp = await async_client.get(
+            "/system/backup-status", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+
+        assert resp.status_code == 200
+        full = resp.json()["full"]
+        assert full["started_at"] == "2026-12-05T02:30:00Z"
+        assert full["finished_at"] == "2026-12-05T02:30:40Z"
+        assert full["duration_seconds"] == 40
+        assert full["size_bytes"] == 2048
+        assert full["file"] == "20261205T023000Z.mbstream.gz"
+
     async def test_helpdesk_cannot_read_the_backup_status(self, async_client, helpdesk_token):
         resp = await async_client.get(
             "/system/backup-status", headers={"Authorization": f"Bearer {helpdesk_token}"}

@@ -325,6 +325,21 @@ CREATE TABLE IF NOT EXISTS ha_beacon (
     beat_at DATETIME(6) NOT NULL            -- primary clock, UTC
 ) ENGINE=InnoDB;
 
+-- Global notifications (#197): created by the primary's backend; acknowledging
+-- marks one read for every admin.
+CREATE TABLE IF NOT EXISTS notifications (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),  -- UTC
+    level VARCHAR(16) NOT NULL,             -- info | warning | error
+    source VARCHAR(32) NOT NULL,            -- backup
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    dedup_key VARCHAR(191) NOT NULL UNIQUE, -- event that produced it
+    acked_at DATETIME(6) NULL,
+    acked_by VARCHAR(50) NULL,
+    INDEX idx_notifications_acked_at (acked_at)
+) ENGINE=InnoDB;
+
 -- IAM & NAC RBAC tables
 
 CREATE TABLE IF NOT EXISTS network_segments (

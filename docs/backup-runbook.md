@@ -55,6 +55,17 @@ together with the full backups they belong to.
 - The **Backup** indicator in the panel header is green when the last full
   backup and the last binlog copy succeeded and are recent, red otherwise;
   its tooltip says why.
+- The **bell** next to it (#197) counts unread notifications. The primary's
+  backend checks the backup state every minute and adds one notification per
+  finished full backup (`info` "Full backup completed" with start, end,
+  duration and size, or `error` "Full backup failed" with the error) and one
+  `warning` "Backup alert" each time the indicator turns red. Staying red adds
+  no more. **Mark as read** acknowledges a notification for every admin and
+  records who and when; **Mark all as read** acknowledges all of them. The
+  first check after an upgrade also reports the last full backup already on
+  record.
+- `full.json` in the state directory records each full backup's
+  `started_at`, `finished_at`, `duration_seconds` and `size_bytes` (#197).
 - Run a backup now: `docker exec radius-backup bash /usr/local/bin/zr-backup.sh full`
   (or `binlogs`). A run started while the service is busy waits for it.
 

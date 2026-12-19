@@ -50,6 +50,27 @@ def test_recent_successful_runs_raise_no_alert(state: Path):
     assert status.binlogs.ok is True
 
 
+def test_full_run_details_are_read_when_present(state: Path):
+    data = json.loads((state / "full.json").read_text())
+    data.update(started_at="2026-12-05T02:30:00Z", finished_at="2026-12-05T02:30:40Z",
+                duration_seconds=40, size_bytes=123456)
+    (state / "full.json").write_text(json.dumps(data))
+
+    full = get_backup_status(state, now=NOW).full
+
+    assert full.started_at == "2026-12-05T02:30:00Z"
+    assert full.finished_at == "2026-12-05T02:30:40Z"
+    assert full.duration_seconds == 40
+    assert full.size_bytes == 123456
+
+
+def test_state_written_before_197_has_no_run_details(state: Path):
+    full = get_backup_status(state, now=NOW).full
+
+    assert full.started_at is None and full.finished_at is None
+    assert full.duration_seconds is None and full.size_bytes is None
+
+
 def test_no_state_means_no_backup_was_ever_recorded(tmp_path: Path):
     status = get_backup_status(tmp_path / "missing", now=NOW)
 

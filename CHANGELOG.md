@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Backup notifications (#197): `full.json` and `GET /system/backup-status`
+  now record each full backup's start, end, duration and size. The primary's
+  backend creates a notification for every finished full backup (`info` or
+  `error`) and one `warning` when the backup status turns to alert; a
+  restart or a second worker never repeats one. A bell in the header shows
+  the unread count and acknowledges for every admin (who and when are
+  recorded). New table `notifications` (Alembic `k0123dc`) and admin API
+  `/notifications` (see `docs/api-reference.md`).
+
 ---
 
 ## [v1.11.1] - 2026-12-17

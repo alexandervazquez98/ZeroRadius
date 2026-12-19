@@ -21,6 +21,7 @@ from app.routers import (
     circuits,
     nodes,
     metrics,
+    notifications,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -453,6 +454,7 @@ app.include_router(access_policies.router)
 app.include_router(device_registry.router)
 app.include_router(circuits.router)
 app.include_router(nodes.router)
+app.include_router(notifications.router)
 app.include_router(metrics.router)
 
 
@@ -513,6 +515,7 @@ async def _syslog_integrity_loop() -> None:
 
 _syslog_partition_task: asyncio.Task | None = None
 _ha_beacon_task: asyncio.Task | None = None
+_backup_watch_task: asyncio.Task | None = None
 HA_BEACON_INTERVAL_SECONDS = 10
 SYSLOG_PARTITION_INTERVAL_SECONDS = 24 * 60 * 60
 
@@ -547,11 +550,28 @@ async def _ha_beacon_loop() -> None:
         await asyncio.sleep(HA_BEACON_INTERVAL_SECONDS)
 
 
+async def _backup_watch_loop() -> None:
+    """Primary only: turn backup runs and alerts into notifications (#197)."""
+    from app.db.session import SessionLocal  # type: ignore[attr-defined]
+    from app.services.backup_status import get_backup_status
+    from app.services.notifications import WATCH_INTERVAL_SECONDS, BackupWatcher
+
+    watcher = BackupWatcher(SessionLocal)
+    while True:
+        try:
+            # Blocking (file reads): run off the event loop.
+            await watcher.check(await asyncio.to_thread(get_backup_status))
+        except Exception as exc:  # pragma: no cover
+            logger.error("Backup notification job error: %s", exc)
+
+        await asyncio.sleep(WATCH_INTERVAL_SECONDS)
+
+
 @app.on_event("startup")
 async def start_background_jobs() -> None:
     """Start the integrity hash background loop on application startup."""
     global _integrity_task, _syslog_integrity_task, _syslog_partition_task
-    global _ha_beacon_task
+    global _ha_beacon_task, _backup_watch_task
     _integrity_task = asyncio.create_task(_integrity_hash_loop())
     logger.info("Background integrity hash job started.")
     # The syslog hash chain has one writer: the primary (#156). A backend
@@ -562,6 +582,9 @@ async def start_background_jobs() -> None:
         # Replicas measure their replication lag against this row (#158).
         _ha_beacon_task = asyncio.create_task(_ha_beacon_loop())
         logger.info("Background HA beacon job started.")
+        # The backup service runs only on the primary (#157).
+        _backup_watch_task = asyncio.create_task(_backup_watch_loop())
+        logger.info("Background backup notification job started.")
     else:
         logger.warning(
             "NODE_ROLE=%s: syslog hash chain job not started (only the primary appends to it).",
@@ -575,7 +598,7 @@ async def start_background_jobs() -> None:
 async def stop_background_jobs() -> None:
     """Cancel background tasks gracefully on shutdown."""
     global _integrity_task, _syslog_integrity_task, _syslog_partition_task
-    global _ha_beacon_task
+    global _ha_beacon_task, _backup_watch_task
     if _integrity_task and not _integrity_task.done():
         _integrity_task.cancel()
         try:
@@ -600,6 +623,15 @@ async def stop_background_jobs() -> None:
             pass
     _ha_beacon_task = None
     logger.info("Background HA beacon job stopped.")
+
+    if _backup_watch_task and not _backup_watch_task.done():
+        _backup_watch_task.cancel()
+        try:
+            await _backup_watch_task
+        except asyncio.CancelledError:
+            pass
+    _backup_watch_task = None
+    logger.info("Background backup notification job stopped.")
 
     if _syslog_partition_task and not _syslog_partition_task.done():
         _syslog_partition_task.cancel()

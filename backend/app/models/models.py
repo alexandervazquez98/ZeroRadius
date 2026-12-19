@@ -650,3 +650,29 @@ class HaBeacon(Base):
     beat_at: Mapped[datetime.datetime] = mapped_column(
         MySQLDATETIME(fsp=6), nullable=False
     )
+
+
+# Global notifications (#197). Acknowledging is global: one admin marks a
+# notification read for every admin. dedup_key identifies the event that
+# produced it, so a restarted backend or a second worker never repeats it.
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # UTC.
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+    )
+    # info | warning | error
+    level: Mapped[str] = mapped_column(String(16), nullable=False)
+    # backup (for now)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    dedup_key: Mapped[str] = mapped_column(String(191), nullable=False, unique=True)
+    acked_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    acked_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
