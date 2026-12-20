@@ -15,6 +15,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.13.0] - 2026-12-20
 
+Staged deploys: the primary updates itself with a health gate and automatic
+rollback, nodes report their version, and a superadmin authorizes each
+replica update, which an agent on the replica applies and rolls back on its
+own.
+
+> **Upgrade note:** three database migrations, Alembic `k0123dc -> l0123dd ->
+> m0123de -> n0123df -> o0123e0` (new column `node_heartbeats.app_version`,
+> tables `update_orders`, `deployments`, `primary_health`, and the report
+> columns), all additive, applied by the backend on start. Every service is
+> rebuilt, `radius` included (version file and heartbeat site).
+>
+> - **Primary:** this release brings `scripts/deploy/deploy.sh`. Run it from
+>   a copy of the tag, not from the checkout it updates (the backend
+>   bind-mounts the checkout, so a rollback must restore it):
+>   `git -C ~/zeroradius fetch --tags origin && mkdir -p /tmp/zr-deploy &&
+>   git -C ~/zeroradius archive v1.13.0 scripts/deploy | tar -x -C /tmp/zr-deploy &&
+>   DEPLOY_ROOT=~/zeroradius bash /tmp/zr-deploy/scripts/deploy/deploy.sh v1.13.0`
+>   (set `DEPLOY_COMPOSE` if the stack is not started with `scripts/start.sh`).
+>   It dumps the database, tags `rollback-v1.12.0`, and rolls back by itself
+>   (Alembic downgrade to `k0123dc` included) if the health check fails.
+> - **Replicas:** update by hand this time (`git checkout v1.13.0`,
+>   `bash scripts/start.sh build`, `bash scripts/start.sh up -d`): older
+>   radius images do not send the update report. Then install the update
+>   agent (`sudo scripts/deploy/install-update-agent.sh`, then
+>   `bash scripts/start.sh up -d` so radius mounts `.update-agent`). From the
+>   next release on, replicas are updated by order from the Nodes page.
+
 ### Added
 
 - Schema compatibility rule and staged update docs (#253): migrations stay
