@@ -20,7 +20,7 @@ rollback, nodes report their version, and a superadmin authorizes each
 replica update, which an agent on the replica applies and rolls back on its
 own.
 
-> **Upgrade note:** three database migrations, Alembic `k0123dc -> l0123dd ->
+> **Upgrade note:** four database migrations, Alembic `k0123dc -> l0123dd ->
 > m0123de -> n0123df -> o0123e0` (new column `node_heartbeats.app_version`,
 > tables `update_orders`, `deployments`, `primary_health`, and the report
 > columns), all additive, applied by the backend on start. Every service is
