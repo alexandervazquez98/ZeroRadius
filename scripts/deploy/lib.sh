@@ -77,7 +77,13 @@ replica_incompatible_reason() {
             print
             exit
         }')" || true
-    printf '%s' "${reason:0:255}"
+    reason="${reason:0:255}"
+    # In a non-UTF-8 locale the cut counts bytes and can split a character,
+    # which MariaDB would reject: drop an incomplete trailing sequence.
+    if command -v iconv >/dev/null 2>&1; then
+        reason="$(printf '%s' "$reason" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null)" || true
+    fi
+    printf '%s' "$reason"
 }
 
 # db_query: runs the SQL on stdin in the node's database (password and

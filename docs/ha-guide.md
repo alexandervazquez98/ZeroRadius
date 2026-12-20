@@ -243,7 +243,8 @@ caught up.
   or the data is damaged, restore the pre-deploy dump that `deploy.sh` printed
   (`~/zr-deploy-backups/db-pre-<tag>-<time>.sql.gz`) by following
   [deployment.md](deployment.md) §6.5. Restoring discards what was written
-  after the dump, so decide that with the whole team.
+  after the dump, so decide that with the whole team. The restore runs on the
+  primary and replicates to every replica like any other write.
 
 ## 5. When something fails
 

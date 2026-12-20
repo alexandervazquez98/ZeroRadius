@@ -448,6 +448,21 @@ def test_the_reason_is_quoted_and_truncated_to_255(tmp_path):
     assert "x" * 251 not in sql
 
 
+def test_a_multibyte_reason_is_cut_to_valid_utf8_in_the_c_locale(tmp_path):
+    # Under LC_ALL=C bash cuts bytes: the cut must not leave half a character,
+    # or MariaDB rejects the INSERT and the release is silently not flagged.
+    node = Node(tmp_path, changelog=_changelog("\n**Replica-incompatible:** " + "\u00e9" * 200 + "\n"))
+
+    proc = node.run("--yes", "v1.1.0", LC_ALL="C")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    reason = sql.split("', '")[-1].rsplit("');", 1)[0]
+    reason.encode("utf-8")  # no lone surrogates from undecodable bytes
+    assert reason and set(reason) == {"\u00e9"}
+    assert len(reason.encode("utf-8")) <= 255
+
+
 # ----------------------------------------------------------- rolled back ---
 
 
