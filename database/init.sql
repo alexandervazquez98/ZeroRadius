@@ -381,6 +381,15 @@ CREATE TABLE IF NOT EXISTS primary_health (
     updated_at DATETIME(6) NOT NULL
 ) ENGINE=InnoDB;
 
+-- Optional modules (#264): one row per module a superadmin has toggled. A
+-- missing row means disabled, so every module is off after an upgrade.
+CREATE TABLE IF NOT EXISTS modules (
+    `key` VARCHAR(64) NOT NULL PRIMARY KEY, -- config_backup | credential_rotation | ...
+    enabled TINYINT(1) NOT NULL DEFAULT 0,
+    updated_at DATETIME(6) NOT NULL,        -- UTC
+    updated_by VARCHAR(50) NOT NULL
+) ENGINE=InnoDB;
+
 -- IAM & NAC RBAC tables
 
 CREATE TABLE IF NOT EXISTS network_segments (

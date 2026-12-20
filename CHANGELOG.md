@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Optional modules** (#264): a superadmin enables or disables the NetDevOps
+  modules (config backup, credential rotation, change control, compliance)
+  on the new **Modules** page. Every module is off after the upgrade; a
+  disabled module's endpoints answer `404`, its pages and menu entries are
+  hidden, and its background jobs run only while it is enabled and only on
+  the primary. Each change is in the admin audit log with the old and new
+  state. Migration `p0123e1` adds the `modules` table. Guide:
+  [docs/netdevops/](docs/netdevops/README.md).
+
 ---
 
 ## [v1.13.1] - 2026-12-20

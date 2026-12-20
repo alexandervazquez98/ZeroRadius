@@ -1020,3 +1020,17 @@ class LoginAttemptOut(BaseModel):
     attempted_at: Optional[datetime] = None
     success: int
     model_config = ConfigDict(from_attributes=True)
+
+
+# --- Optional modules (#264) ---
+
+
+class ModuleOut(BaseModel):
+    key: str
+    name: str
+    description: str
+    enabled: bool
+
+
+class ModuleToggle(BaseModel):
+    enabled: bool

@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     Integer,
     BigInteger,
+    Boolean,
     String,
     DateTime,
     Text,
@@ -751,3 +752,21 @@ class PrimaryHealth(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         MySQLDATETIME(fsp=6), nullable=False
     )
+
+
+# Optional modules (#264). A missing row means disabled: the registry of
+# known modules lives in app.services.modules.
+class Module(Base):
+    __tablename__ = "modules"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    # UTC.
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+    )
+    updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
