@@ -9,6 +9,11 @@
 #   Event-Timestamp     send time
 #   Acct-Input-Packets  records waiting in the acct and postauth queues
 #   Connect-Info        Status-Server probe of this node: ok | failed | disabled
+#   Acct-Multi-Session-Id  version of this node's image (X.Y.Z, #249); left
+#                       out when the version file is missing or malformed
+#   Called-Station-Id   report of the node's update agent (#252), "<order>:<state>"
+#                       with state claim | succeeded | rolled_back | failed;
+#                       left out when the report file is missing or malformed
 #
 # Environment:
 #   HEARTBEAT_SECRET     shared secret of the local `heartbeat` client (required;
@@ -18,6 +23,10 @@
 #   RADIUS_STATUS_SECRET / RADIUS_STATUS_PORT   Status-Server probe (secret
 #                        empty = probe disabled)
 #   NODE_NAME            this node's name
+#   HEARTBEAT_VERSION_FILE  version file (default /usr/local/lib/zr/VERSION,
+#                        copied from radius/VERSION at build time)
+#   HEARTBEAT_UPDATE_FILE   update agent report (default /var/lib/zr-update/report,
+#                        mounted read-only from the host's .update-agent/)
 # Test hooks: HEARTBEAT_BUFFER_DIR, HEARTBEAT_ITERATIONS (stop after N sends),
 # HEARTBEAT_START_DELAY (seconds before the first send, default 10).
 #
@@ -74,9 +83,40 @@ hb_status() {
     fi
 }
 
+# Prints the image version when the file holds exactly X.Y.Z, else nothing.
+hb_version() {
+    v=$(head -n 1 "${HEARTBEAT_VERSION_FILE:-/usr/local/lib/zr/VERSION}" 2>/dev/null | tr -d '\r')
+    case "$v" in
+        *[!0-9.]*|.*|*.|*..*) return 0 ;;
+    esac
+    case "$v" in
+        *.*.*.*) return 0 ;;
+        *.*.*) echo "$v" ;;
+    esac
+}
+
+# Prints the first line of the update agent's report when it is exactly
+# <order id>:<claim|succeeded|rolled_back|failed>, else nothing.
+hb_update() {
+    u=$(head -n 1 "${HEARTBEAT_UPDATE_FILE:-/var/lib/zr-update/report}" 2>/dev/null | tr -d '\r')
+    case "$u" in
+        ''|*[!0-9a-z_:]*|:*|*:*:*) return 0 ;;
+    esac
+    id=${u%%:*}
+    state=${u#*:}
+    case "$id" in
+        ''|*[!0-9]*|???????????*) return 0 ;;
+    esac
+    case "$state" in
+        claim|succeeded|rolled_back|failed) echo "$u" ;;
+    esac
+}
+
 hb_once() {
     backlog=$(hb_backlog)
     status=$(hb_status)
+    version=$(hb_version)
+    update=$(hb_update)
     {
         printf 'Acct-Status-Type = Interim-Update\n'
         printf 'Acct-Session-Id = "heartbeat"\n'
@@ -84,6 +124,8 @@ hb_once() {
         printf 'Event-Timestamp = %s\n' "$(date +%s)"
         printf 'Acct-Input-Packets = %s\n' "$backlog"
         printf 'Connect-Info = "%s"\n' "$status"
+        [ -n "$version" ] && printf 'Acct-Multi-Session-Id = "%s"\n' "$version"
+        [ -n "$update" ] && printf 'Called-Station-Id = "%s"\n' "$update"
         printf 'Message-Authenticator = 0x00\n'
     } | radclient -t 3 -r 1 "127.0.0.1:${HEARTBEAT_PORT:-18122}" acct "$HEARTBEAT_SECRET" >/dev/null 2>&1
 }

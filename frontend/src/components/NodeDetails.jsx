@@ -58,6 +58,7 @@ const NodeDetails = ({ node, thresholds, statusLabel, onClose }) => {
                 </div>
                 <dl className="mt-4 divide-y divide-slate-100">
                     <Row id="role" label="Role">{node.node_role}</Row>
+                    <Row id="version" label="Version">{node.version || '—'}</Row>
                     <Row id="status" label="Status">
                         {statusLabel}
                         {node.reasons?.length > 0 && (
@@ -82,6 +83,13 @@ const NodeDetails = ({ node, thresholds, statusLabel, onClose }) => {
                         {node.queue_backlog == null ? '—' : `${node.queue_backlog} (warn above ${thresholds.backlog_warn})`}
                     </Row>
                     <Row id="status-server" label="Status-Server">{node.status_server}</Row>
+                    {!isPrimary && (
+                        <Row id="update-report" label="Update agent report">
+                            {node.update_report
+                                ? `#${node.update_report.order_id} ${node.update_report.state}`
+                                : '—'}
+                        </Row>
+                    )}
                     {isPrimary && <PrimaryBackup />}
                 </dl>
             </aside>

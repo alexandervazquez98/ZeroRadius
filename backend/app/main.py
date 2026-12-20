@@ -536,9 +536,11 @@ async def _syslog_partition_loop() -> None:
 
 
 async def _ha_beacon_loop() -> None:
-    """Primary only: rewrite ha_beacon every 10 s so replicas can measure lag (#158)."""
+    """Primary only: rewrite ha_beacon every 10 s so replicas can measure lag (#158),
+    and keep the primary_health soak clock (#251)."""
     from app.db.session import SessionLocal  # type: ignore[attr-defined]
     from app.services.node_status import write_beacon
+    from app.services.update_orders import apply_update_reports, refresh_primary_health
 
     while True:
         try:
@@ -546,6 +548,19 @@ async def _ha_beacon_loop() -> None:
                 await write_beacon(db)
         except Exception as exc:  # pragma: no cover
             logger.error("HA beacon job error: %s", exc)
+        # Soak clock of the replica update orders (#251). Separate from the
+        # beacon: a failure here must never delay ha_beacon.
+        try:
+            async with SessionLocal() as db:  # type: ignore[attr-defined]
+                await refresh_primary_health(db)
+        except Exception as exc:  # pragma: no cover
+            logger.error("Primary health job error: %s", exc)
+        # Reports of the replicas' update agents (#252), same isolation.
+        try:
+            async with SessionLocal() as db:  # type: ignore[attr-defined]
+                await apply_update_reports(db)
+        except Exception as exc:  # pragma: no cover
+            logger.error("Update reports job error: %s", exc)
 
         await asyncio.sleep(HA_BEACON_INTERVAL_SECONDS)
 
@@ -653,7 +668,10 @@ async def health_check():
 
     Returns service status for all critical dependencies.
     """
-    status = {"status": "ok", "services": {}}
+    # version: the code this process loaded, which the deploy runner (#250)
+    # compares with the release tag (the checkout is bind-mounted, so the
+    # files on disk can already be the next release).
+    status = {"status": "ok", "version": app.version, "services": {}}
 
     # Check database connectivity
     try:

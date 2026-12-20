@@ -148,16 +148,103 @@ Then start it and copy the database from the primary:
 | Watch | How | Healthy |
 |---|---|---|
 | Alerts by email, history | monitoring host ([monitoring.md](monitoring.md)) | no alert email; Grafana dashboards show every node |
-| Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green; yellow = lag, backlog or Status-Server; red = no heartbeat for `NODE_STALE_SECONDS`, or two primaries reporting |
+| Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green, same version on every node; yellow = lag, backlog, Status-Server or a version different from the primary's; red = no heartbeat for `NODE_STALE_SECONDS`, or two primaries reporting |
 | Replication on each replica | `./scripts/ha/replication-status.sh` from monitoring | exit `0`; `1` = not replicating, `2` = MariaDB unreachable |
 | Each RADIUS node | Status-Server, `RADIUS_STATUS_SECRET` ([deployment.md](deployment.md) §6.1) | Access-Accept with counters |
 | Backups | **Backup** indicator (tooltip says why when red) | green |
 | Clock | **NTP** indicator | green |
 | Queued writes on a replica | queue directory ([deployment.md](deployment.md) §6.3) | empty |
 
+### Authorize a replica update
+
+After deploying a release on the primary with `scripts/deploy/deploy.sh`, each
+replica is updated by an order that a **superadmin** authorizes on the **Nodes**
+page (#251). The page shows the update state of every replica and, next to
+the button, how long the primary has been healthy on its version.
+
+1. The button **Update to vX.Y.Z** appears for one replica once the primary
+   has been green on that version for `UPDATE_SOAK_MINUTES` (default `60`). The
+   clock restarts when the primary turns yellow or red. Wait longer when you
+   want to cover a peak of traffic: the order is yours to give.
+2. Confirm with your password. The order is audited (`update_order_authorize`).
+3. Only one replica is updated at a time. While an order is pending or
+   running, no other can be created; after a failed or rolled back update, fix
+   or retry that node first. A replica that does not start an order within
+   `UPDATE_ORDER_TTL_MINUTES` (default `30`) shows `expired`; the button comes
+   back. **Cancel update** withdraws a pending order (also with your password).
+
+The page offers nothing until `scripts/deploy/deploy.sh` has recorded the
+primary's version, and the rules are enforced by the API, not only by the page.
+The replica itself applies the order with its own update agent (#252). A
+release flagged replica-incompatible is refused with the reason and a pointer
+to the manual update below (#253).
+
 Make every configuration change on the primary. Test a restore now and then
 (on a spare server, see "Restore on a new server" in the backup runbook): a
 backup you never restored is not proven.
+
+### The staged update, end to end
+
+One release reaches the system in this order. Each step has a gate, and a
+failure stops the chain before the next node is touched.
+
+1. **Primary.** On the primary, from its checkout:
+   `scripts/deploy/deploy.sh vX.Y.Z` (add `--dry-run` to see the plan). It
+   dumps the database when the release has a migration, builds, applies it and
+   checks health. A failed check rolls the primary back by itself.
+2. **Soak.** The primary must stay green on the new version for
+   `UPDATE_SOAK_MINUTES`. Nothing is offered to replicas before that.
+3. **Authorization.** A superadmin presses **Update to vX.Y.Z** for one replica
+   on the **Nodes** page and confirms with a password (see above).
+4. **Agent.** The replica's update agent applies the order and reports the
+   result through its heartbeat; a failed check rolls the replica back.
+   Install and behavior: [deployment.md](deployment.md) §6.5, "Replica update
+   agent".
+5. **Next replica.** Repeat step 3, one replica at a time.
+
+The **Nodes** page shows, per replica: `update available` (with the button, or
+the reason there is none), `updating`, `updated`, `rolled back`, `failed`,
+`expired` or `cancelled`.
+
+### Manual replica update
+
+Some releases cannot be applied by an order. Update the replica by hand when:
+
+- the **Nodes** page says the release "cannot be applied to replicas by an
+  update order" (the release is flagged **Replica-incompatible** in the
+  CHANGELOG, and `deploy.sh` printed `replicas: manual update required` when
+  it ran);
+- the update agent is not installed on that replica;
+- an order ended `failed` or `rolled back` and you want to apply the release
+  yourself.
+
+On the replica, from its checkout:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z
+bash scripts/start.sh build
+bash scripts/start.sh up -d
+```
+
+A replica never runs migrations: the schema arrives by replication. For a
+flagged release, read its CHANGELOG note first; it says what breaks. Then
+check the **Nodes** page: same version as the primary, green, replication
+caught up.
+
+### Roll back
+
+- **Primary.** `deploy.sh` rolls back by itself when its health check fails,
+  including `alembic downgrade` when the release had a migration. To go back
+  later, check out the previous tag and start it with the rollback images:
+  `rollback-v<old>` is tagged on every image at each deploy.
+- **Replica.** The update agent rolls back by itself on a failed check. By
+  hand, check out the previous tag and run `bash scripts/start.sh up -d`.
+- **Database.** Nothing restores the dump automatically. If a downgrade fails
+  or the data is damaged, restore the pre-deploy dump that `deploy.sh` printed
+  (`~/zr-deploy-backups/db-pre-<tag>-<time>.sql.gz`) by following
+  [deployment.md](deployment.md) §6.5. Restoring discards what was written
+  after the dump, so decide that with the whole team. The restore runs on the
+  primary and replicates to every replica like any other write.
 
 ## 5. When something fails
 

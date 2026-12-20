@@ -18,7 +18,7 @@ def _clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def row(name="radius-a", role="primary", age=10, lag=None, backlog=0, ss="ok"):
+def row(name="radius-a", role="primary", age=10, lag=None, backlog=0, ss="ok", version=None):
     sent = NOW - timedelta(seconds=age)
     return SimpleNamespace(
         node_name=name,
@@ -29,6 +29,7 @@ def row(name="radius-a", role="primary", age=10, lag=None, backlog=0, ss="ok"):
         replication_lag_seconds=lag,
         queue_backlog=backlog,
         status_server=ss,
+        app_version=version,
     )
 
 
@@ -211,3 +212,63 @@ async def test_beacon_loop_does_not_start_on_a_replica(monkeypatch):
     assert "beacon" not in started
     assert task is None
     assert "syslog" not in started  # existing behavior unchanged
+
+
+# ------------------------------------------------- version drift (#249) ---
+
+
+def by_name(*rows):
+    return {n["node_name"]: n for n in node_status.build_nodes(rows, now=NOW)}
+
+
+def test_version_is_returned_per_node():
+    nodes = by_name(row(version="1.12.0"), row("radius-b", "replica", version="1.12.0"))
+    assert nodes["radius-a"]["version"] == "1.12.0"
+    assert nodes["radius-b"]["version"] == "1.12.0"
+    assert nodes["radius-b"]["status"] == "green"
+
+
+def test_replica_on_another_version_than_the_primary_is_yellow():
+    nodes = by_name(row(version="1.12.0"), row("radius-b", "replica", version="1.11.1"))
+    assert nodes["radius-b"]["status"] == "yellow"
+    assert nodes["radius-b"]["reasons"] == ["version 1.11.1 differs from primary 1.12.0"]
+    assert nodes["radius-a"]["status"] == "green"
+    assert nodes["radius-a"]["reasons"] == []
+
+
+def test_drift_is_listed_with_other_yellow_reasons():
+    nodes = by_name(row(version="1.12.0"), row("radius-b", "replica", lag=90, version="1.11.1"))
+    assert nodes["radius-b"]["reasons"] == [
+        "replication lag 90 s",
+        "version 1.11.1 differs from primary 1.12.0",
+    ]
+
+
+def test_missing_version_is_not_flagged():
+    nodes = by_name(row(version="1.12.0"), row("radius-b", "replica"))
+    assert nodes["radius-b"]["version"] is None
+    assert nodes["radius-b"]["status"] == "green"
+    nodes = by_name(row(), row("radius-b", "replica", version="1.11.1"))
+    assert nodes["radius-b"]["status"] == "green"
+
+
+def test_unreachable_node_keeps_only_the_unreachable_reason():
+    nodes = by_name(row(version="1.12.0"), row("radius-b", "replica", age=600, version="1.11.1"))
+    assert nodes["radius-b"]["status"] == "red"
+    assert len(nodes["radius-b"]["reasons"]) == 1
+    assert nodes["radius-b"]["reasons"][0].startswith("unreachable")
+
+
+def test_stale_primary_version_is_not_used_for_drift():
+    nodes = by_name(row(age=600, version="1.12.0"), row("radius-b", "replica", version="1.11.1"))
+    assert nodes["radius-b"]["status"] == "green"
+
+
+def test_no_drift_check_when_two_primaries_report():
+    nodes = by_name(
+        row(version="1.12.0"),
+        row("radius-b", "primary", version="1.11.1"),
+        row("radius-c", "replica", version="1.11.1"),
+    )
+    assert nodes["radius-c"]["status"] == "green"
+    assert not any("differs" in r for r in nodes["radius-b"]["reasons"])

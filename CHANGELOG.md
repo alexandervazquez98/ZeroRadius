@@ -11,6 +11,59 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Schema compatibility rule and staged update docs (#253): migrations stay
+  backward compatible for one version, and a release that cannot be is flagged
+  in its CHANGELOG section with `**Replica-incompatible:** <reason>`.
+  `scripts/deploy/deploy.sh` reads the marker for the deployed tag, prints it in
+  the plan and at the end, and records it in the new nullable
+  `deployments.replica_incompatible` (migration `o0123e0`); replica update
+  orders for that release are refused with the reason and a pointer to the
+  manual update. `docs/ha-guide.md` documents the staged update, the manual
+  replica update and rollback including the database restore;
+  `docs/releasing.md` documents the rule and the marker.
+- Replica update agent (#252): `scripts/deploy/update-agent.sh`, run on each
+  replica by a systemd timer (`scripts/deploy/install-update-agent.sh`), applies
+  the node's update order. It accepts an order only when its tag exists in
+  origin and resolves to the recorded commit SHA, claims it and waits for the
+  primary to mark it `running` (a cancel and a claim cannot both win), then
+  tags rollback images, checks out, builds and starts the replica services.
+  Health gate: containers, replication IO/SQL and lag (`UPDATE_AGENT_MAX_LAG`),
+  Status-Server and a heartbeat on the new version; any failure, signal or
+  interrupted run rolls back. The agent reports progress through the heartbeat
+  (new `node_heartbeats.update_order_id` / `update_state`, migration
+  `n0123df`); the primary applies it to the order, marks a `running` order
+  with no result after `UPDATE_RUNNING_TIMEOUT_MINUTES` (default 120) as
+  failed, and the Nodes page shows the last report. Shared shell helpers moved
+  to `scripts/deploy/lib.sh`.
+- Replica update orders (#251): a superadmin authorizes updating one replica to
+  the primary's release from the Nodes page (password re-entry, audited as
+  `update_order_authorize` / `update_order_cancel`). The API enforces the
+  rules: the primary must stay green on its version for `UPDATE_SOAK_MINUTES`
+  (default 60), one update at a time, an order expires after
+  `UPDATE_ORDER_TTL_MINUTES` (default 30), and a failed update of another node
+  blocks new orders. `GET /nodes` adds `update` per replica and
+  `primary_health`; new `POST /nodes/{node_name}/update-orders` and
+  `POST /nodes/update-orders/{order_id}/cancel`. `scripts/deploy/deploy.sh`
+  now records each successful deploy (tag, commit SHA) in the new
+  `deployments` table, so deploy the primary with it before updating replicas.
+  Upgrade: Alembic `l0123dd -> m0123de` adds the tables `update_orders`,
+  `deployments` and `primary_health` (additive). The replica-side agent that
+  applies an order is #252.
+- Nodes page shows the version each node runs and marks a node degraded when
+  its version differs from the primary's. The radius image reports its version
+  (`radius/VERSION`, bumped by the release script) in the node heartbeat
+  (#249). Upgrade: Alembic `k0123dc -> l0123dd` adds the nullable column
+  `node_heartbeats.app_version`; rebuild `radius` on every node, primary first.
+- `scripts/deploy/deploy.sh` applies a release tag on the primary: database
+  dump when the release has a migration, rollback image tags, build, health
+  gate (containers, `/health`, app version, Alembic head, Status-Server, a
+  heartbeat on the new version) and automatic rollback, with an Alembic
+  downgrade first when a migration ran. Operator-run from the CLI; see
+  `docs/deployment.md` 6.5 (#250). `GET /health` now also returns the running
+  `version`.
+
 ---
 
 ## [v1.12.0] - 2026-12-19

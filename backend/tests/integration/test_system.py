@@ -21,6 +21,17 @@ class TestRootEndpoint:
         assert "message" in resp.json()
 
 
+class TestHealthVersion:
+    """GET /health reports the version of the running code (#250)."""
+
+    async def test_health_reports_the_app_version(self, async_client):
+        from app.main import app
+
+        resp = await async_client.get("/health")
+        assert resp.status_code == 200
+        assert resp.json()["version"] == app.version
+
+
 class TestSystemNTPStatus:
     """GET /system/ntp-status — admin/superadmin only."""
 

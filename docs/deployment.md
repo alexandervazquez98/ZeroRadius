@@ -53,6 +53,8 @@ override is added when `NODE_ROLE=replica`.
 | `NODE_STALE_SECONDS` | Nodes page: a node whose last heartbeat is older is red (unreachable). Default `180`. | `app/services/node_status.py` |
 | `NODE_LAG_WARN_SECONDS` | Nodes page: yellow when a replica's replication lag is higher. Default `60`. | same |
 | `NODE_BACKLOG_WARN` | Nodes page: yellow when more records wait in a node's queue. Default `100`. | same |
+| `UPDATE_SOAK_MINUTES` | Replica updates: minutes the primary must stay green on its version before a superadmin can authorize updating a replica. Default `60`. | `app/services/update_orders.py` |
+| `UPDATE_ORDER_TTL_MINUTES` | Replica updates: an order the replica has not started within this time expires. Default `30`. | same |
 | `METRICS_BIND_ADDRESS` | Address the `metrics` profile exporters publish on (9104 MariaDB, 9812 RADIUS); set the address the monitoring host reaches and firewall it ([monitoring.md](monitoring.md)). Default `127.0.0.1`. | `docker-compose.yml` → `mysqld-exporter`, `radius-exporter` |
 | `METRICS_DB_USER` / `METRICS_DB_PASSWORD` | Read-only monitoring database account used by `mysqld-exporter`, created on the primary with `scripts/monitoring/create-exporter-user.sh`. Default user `zr_metrics`. | same, `scripts/monitoring/` |
 | `METRICS_TOKEN` | Primary only: bearer token Prometheus sends to `/api/metrics`. Unset: the endpoint is disabled (404). | `app/routers/metrics.py` |
@@ -337,7 +339,164 @@ docker exec radius-backend python -m scripts.alembic current   # check the revis
   with `env_file`). Either briefly cuts FreeRADIUS off from the database: do
   it in a maintenance window.
 
-#### Upgrading an existing server to v1.10.0
+#### Automated deploy on the primary (`scripts/deploy/deploy.sh`)
+
+The primary can apply a release with one command that does
+the steps above, checks the result and rolls back on its own (#250). Replicas
+are not updated by it.
+
+```bash
+cd ~/zeroradius
+export DEPLOY_COMPOSE="$DC"                        # how this server's stack is started
+scripts/deploy/deploy.sh --dry-run v1.13.0         # plan only: versions, migration, dump path
+scripts/deploy/deploy.sh v1.13.0                   # asks for confirmation; --yes skips it
+```
+
+It refuses (exit 2, nothing changed) on a replica, on a checkout with
+uncommitted changes, while another deploy runs, or for a tag that is missing,
+already running or older. Otherwise:
+
+1. When the release adds a migration, it dumps the database to
+   `DEPLOY_BACKUP_DIR` (default `~/zr-deploy-backups`, mode 600;
+   `syslog_events` left out unless `DEPLOY_BACKUP_SYSLOG=yes`).
+2. Tags the running images `rollback-v<running version>`.
+3. Checks out the tag and builds; a failed build leaves the running version
+   untouched. Starts the backend first when there is a migration, then the
+   rest.
+4. Health gate, for up to `DEPLOY_HEALTH_TIMEOUT` seconds (default 300):
+   containers running and not unhealthy, backend `/health` ok, app version
+   equal to the tag, Alembic at the release head, Status-Server answering
+   (unless disabled), and a heartbeat from this node carrying the new version.
+5. If the gate fails: with a migration it first runs `alembic downgrade` to
+   the revision from before the deploy, then puts the rollback images back as
+   `latest`, restores the previous checkout and starts the stack without
+   building. It never restores the dump by itself: if the downgrade fails it
+   stops and prints the dump path.
+6. When the gate passes it records the release (node, version, tag, commit SHA)
+   in the `deployments` table. The Nodes page reads it to offer replica updates
+   ([ha-guide.md](ha-guide.md) "Authorize a replica update"); a failed write only
+   prints a warning and does not change the result. When the tag's CHANGELOG
+   section has a `**Replica-incompatible:** <reason>` line
+   ([releasing.md](releasing.md)), the reason is printed in the plan and at the
+   end, and stored with the record: replica update orders for that release are
+   refused and the replicas are updated by hand.
+
+The last line says what happened: `RESULT: deployed ...` (exit 0),
+`RESULT: rolled_back to ...: <failed check>` (exit 3) or `RESULT: failed: ...`
+(exit 1, read the lines above it).
+
+- Run it inside `tmux` (or with `nohup ... > deploy.log`): Ctrl-C, `SIGTERM`
+  or a dropped SSH session after the images were tagged makes it roll back
+  (`RESULT: rolled_back to ...: interrupted (SIGHUP)`), which you then have
+  to start again.
+- The gate waits for a heartbeat on the new version, so
+  `DEPLOY_HEALTH_TIMEOUT` must be at least `HEARTBEAT_INTERVAL` + 60 s; it
+  refuses to start otherwise.
+- The app version is read from the backend's `/health`, that is from the
+  running process: the backend bind-mounts the checkout, so its files show the
+  new release as soon as the tag is checked out.
+- Restoring the pre-deploy dump is manual, with the stack running on the
+  previous release (writes since the dump are lost):
+
+  ```bash
+  gzip -dc ~/zr-deploy-backups/db-pre-vX.Y.Z-<time>.sql.gz \
+    | docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot "$MYSQL_DATABASE"'
+  ```
+
+- A migration that failed half-way on MariaDB (DDL is not transactional) is
+  not undone by the downgrade when Alembic never recorded it; restore the dump
+  in that case.
+
+#### Replica update agent (`scripts/deploy/update-agent.sh`)
+
+A replica applies a release by itself, but only when a superadmin ordered it
+for that node on the primary (#251, #252). The agent is a systemd timer on
+the replica host, outside the compose stack it updates, so `up -d` never
+restarts it. It has no network listener and the panel gains no remote
+execution capability: the primary only writes an `update_orders` row, and the
+agent acts only on a row addressed to its own `NODE_NAME` that it validates
+itself. Docker access stays local to the agent. Without an order it does
+nothing.
+
+What one run does (every 30 s):
+
+1. Reads the latest `pending` or `running` order for this node from the local
+   replicated database, together with `ha_beacon.beat_at`. An order whose
+   `expires_at` is not after the beacon is expired and ignored (both times
+   are the primary's clock, never the replica's).
+2. `pending`: accepts it only if the tag matches `vX.Y.Z`, the version is the
+   tag without `v`, the tag exists in `origin` and resolves to the recorded
+   commit SHA, and the checkout is clean. It writes `<id>:claim` to
+   `.update-agent/report`; the primary moves the order to `running` after the
+   next heartbeat. A refused order is reported `failed` and nothing else
+   changes.
+3. `running` with the claim: tags the running images as `rollback-v<old>`,
+   checks out the tag, builds, `up -d --wait`, then the health gate:
+   containers running and not unhealthy, replication IO/SQL running with a lag
+   below `UPDATE_AGENT_MAX_LAG`, Status-Server answering, and a heartbeat from
+   this node on the new version. No migration or downgrade runs on a replica:
+   the schema arrives by replication.
+4. A failed gate, or a stop signal, rolls back to the rollback images and the
+   previous checkout. A crash or reboot in the middle leaves
+   `.update-agent/progress` (written once the rollback images are tagged, with
+   the order, versions and image names); the next run rolls back before
+   anything else, even if the lock of the killed run is still there (a lock
+   whose pid is gone is reclaimed). A progress file that cannot be read is
+   reported `failed` and moved to `.update-agent/progress.bad`; if the
+   rollback images it names are missing, the order is reported `failed` and the
+   progress file is cleared. A failed `git fetch` is not a refusal: the run
+   exits 1 without a report and tries again on the next tick.
+
+Install (once per replica, from its checkout, as the operator who is in the
+`docker` group):
+
+```bash
+cd ~/zeroradius
+sudo scripts/deploy/install-update-agent.sh
+bash scripts/start.sh up -d      # as the operator: recreates radius so it mounts .update-agent
+systemctl status zr-update-agent.timer
+journalctl -u zr-update-agent -n 50
+```
+
+The `start.sh up -d` step matters: the replica overlay mounts `./.update-agent`
+read-only into the `radius` container, which exists only after that container
+is recreated. Without it the claim never reaches the heartbeat and the order
+expires. The installer prints the same command, and refuses a checkout path
+with characters outside `A-Za-z0-9._/-`.
+
+Remove it with `sudo scripts/deploy/install-update-agent.sh --uninstall`
+(`.update-agent/` stays). The installer refuses on a primary. A run by hand,
+`scripts/deploy/update-agent.sh --dry-run`, prints what it would do.
+
+Reading the log: a run with nothing to do prints nothing, or one line while it
+waits. A run that did something ends with `RESULT: ...` (exit 0 claimed or
+updated, 3 rolled back, 1 failed, 2 refused). The same outcome shows on the
+primary's Nodes page, from the `update_state` the replica sends in its
+heartbeat:
+
+| Report | Meaning |
+|--------|---------|
+| `claim` | The agent validated the order and waits for the primary to mark it `running`. |
+| `succeeded` | Updated, health gate passed. |
+| `rolled_back` | The gate failed (or the run was interrupted); the previous release is running again. The `RESULT` line and the journal say which check failed. |
+| `failed` | The order was refused (bad tag, unknown tag, SHA mismatch, another node's version, dirty checkout), the build or image tagging failed, or the rollback itself failed (then check the stack by hand: `.update-agent/progress` is kept and the next run retries the rollback). |
+
+Settings (environment of the unit; defaults in the script header):
+`UPDATE_AGENT_COMPOSE` (default `bash scripts/start.sh`, which applies the
+replica overlay), `UPDATE_AGENT_HEALTH_TIMEOUT` (300 s, at least
+`HEARTBEAT_INTERVAL` + `UPDATE_AGENT_HEARTBEAT_MARGIN`, else the run is
+refused), `UPDATE_AGENT_POLL_INTERVAL`, `UPDATE_AGENT_MAX_LAG`.
+
+The agent and the primary runner share a lock with `.deploy.lock`: while a
+deploy runs on the same checkout the agent refuses to start.
+
+**First agent-capable release.** The radius image of releases before the agent
+does not send the report, so the first release that contains the agent must be
+installed on each replica by hand (`bash scripts/start.sh` after checking out
+the tag), then run the installer. From the next release on, the order and the
+agent do the update.
+
+#### Upgrading to v1.10.0 (manual)
 
 v1.10.0 brings the HA work. A single server keeps working as before
 (`NODE_ROLE` defaults to `primary`; replicas and monitoring are opt-in), but

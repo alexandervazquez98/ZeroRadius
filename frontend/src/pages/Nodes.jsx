@@ -6,11 +6,18 @@ import api from '../api';
 import { parseServerTime } from '../utils/serverTime';
 import LatestBackupCard from '../components/LatestBackupCard';
 import NodeDetails from '../components/NodeDetails';
+import UpdateOrderModal from '../components/UpdateOrderModal';
+import { useAuth } from '../context/AuthContext';
 
 dayjs.extend(relativeTime);
 
 // Read-only view of the HA nodes (#158). Nodes appear after their first heartbeat.
 // #199: latest backup card and a details panel per node (click its name).
+// #249: version per node; a node on another version than the primary is
+// degraded, with the reason from the API.
+// #251: update state per replica; a superadmin authorizes updating one replica
+// to the primary's release (password-confirmed) or cancels a pending order.
+// The server enforces every rule; the page only shows its answer.
 const STATUS = {
     green: { label: 'Healthy', dot: '#16A34A', fg: 'text-green-700' },
     yellow: { label: 'Degraded', dot: '#D97706', fg: 'text-amber-700' },
@@ -19,10 +26,31 @@ const STATUS = {
 
 const TH = 'px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase';
 
+const UPDATE_TONE = {
+    'up to date': 'text-green-700',
+    'update available': 'text-indigo-700',
+    updating: 'text-indigo-700',
+    updated: 'text-green-700',
+    'rolled back': 'text-amber-700',
+    failed: 'text-red-700',
+    expired: 'text-slate-600',
+    cancelled: 'text-slate-600',
+};
+
+// "3 h 12 min", "45 min", "less than 1 min".
+const duration = (seconds) => {
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 1) return 'less than 1 min';
+    const h = Math.floor(minutes / 60);
+    return h > 0 ? `${h} h ${minutes % 60} min` : `${minutes} min`;
+};
+
 const when = (value) => (value ? parseServerTime(value) : null);
 
 const NodesPage = () => {
     const [selected, setSelected] = useState(null);
+    const [modal, setModal] = useState(null); // { mode, node, offer?, orderId? }
+    const canUpdate = useAuth()?.role === 'superadmin';
     const { data, isLoading, isError } = useQuery({
         queryKey: ['nodes'],
         queryFn: () => api.get('/nodes').then((r) => r.data),
@@ -40,6 +68,7 @@ const NodesPage = () => {
     }
 
     const nodes = data?.nodes ?? [];
+    const primary = data?.primary_health;
     // Looked up on every poll so the open panel shows fresh values.
     const current = nodes.find((n) => n.node_name === selected);
 
@@ -64,6 +93,8 @@ const NodesPage = () => {
                                 <th className={TH}>Status</th>
                                 <th className={TH}>Node</th>
                                 <th className={TH}>Role</th>
+                                <th className={TH}>Version</th>
+                                <th className={TH}>Update</th>
                                 <th className={TH}>Last heartbeat</th>
                                 <th className={TH}>Replication lag</th>
                                 <th className={TH}>Queue backlog</th>
@@ -110,6 +141,60 @@ const NodesPage = () => {
                                             </button>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">{n.node_role}</td>
+                                        <td data-testid="node-version" className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">
+                                            {n.version || '—'}
+                                        </td>
+                                        <td className="px-6 py-4 text-sm text-gray-700 align-top">
+                                            {n.update && (
+                                                <div className="space-y-1">
+                                                    <div
+                                                        data-testid="node-update-state"
+                                                        className={`font-medium ${UPDATE_TONE[n.update.state] || 'text-slate-600'}`}
+                                                    >
+                                                        {n.update.state}
+                                                        {n.update.target_version && n.update.state !== 'up to date' && (
+                                                            <span className="font-normal text-slate-500"> (v{n.update.target_version})</span>
+                                                        )}
+                                                    </div>
+                                                    {n.update.order_id && (
+                                                        <div data-testid="update-order" className="text-xs text-slate-500">
+                                                            authorized by {n.update.authorized_by}
+                                                            {n.update.authorized_at && ` at ${when(n.update.authorized_at).format('YYYY-MM-DD HH:mm')}`}
+                                                        </div>
+                                                    )}
+                                                    {canUpdate && n.update.offer && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setModal({ mode: 'authorize', node: n, offer: n.update.offer })}
+                                                            className="px-3 py-1 text-xs rounded bg-indigo-600 text-white hover:bg-indigo-700"
+                                                        >
+                                                            {`Update to v${n.update.offer.version}`}
+                                                        </button>
+                                                    )}
+                                                    {canUpdate && n.update.order_state === 'pending' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setModal({ mode: 'cancel', node: n, orderId: n.update.order_id })}
+                                                            className="px-3 py-1 text-xs rounded border border-slate-300 hover:bg-slate-50"
+                                                        >
+                                                            Cancel update
+                                                        </button>
+                                                    )}
+                                                    {n.update.blocked_reason && (
+                                                        <div data-testid="update-blocked" className="text-xs text-slate-500">
+                                                            {n.update.blocked_reason}
+                                                        </div>
+                                                    )}
+                                                    {primary?.version &&
+                                                        ['update available', 'expired', 'cancelled', 'failed', 'rolled back', 'updated'].includes(n.update.state) &&
+                                                        primary.healthy_seconds != null && (
+                                                            <div data-testid="primary-healthy" className="text-xs text-slate-500">
+                                                                primary healthy on v{primary.version} for {duration(primary.healthy_seconds)}
+                                                            </div>
+                                                        )}
+                                                </div>
+                                            )}
+                                        </td>
                                         <td
                                             data-testid="node-last-heartbeat"
                                             title={sent ? sent.format('YYYY-MM-DD HH:mm:ss') : undefined}
@@ -133,6 +218,16 @@ const NodesPage = () => {
                         </tbody>
                     </table>
                 </div>
+            )}
+
+            {modal && (
+                <UpdateOrderModal
+                    mode={modal.mode}
+                    node={modal.node}
+                    offer={modal.offer}
+                    orderId={modal.orderId}
+                    onClose={() => setModal(null)}
+                />
             )}
 
             {current && (

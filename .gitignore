@@ -4,6 +4,11 @@
 # ─── Secrets & environment ────────────────────────────────────────────────────
 .env
 .env.*
+# scripts/deploy/deploy.sh lock (#250)
+.deploy.lock/
+# scripts/deploy/update-agent.sh lock and report directory (#252)
+.update-agent.lock/
+.update-agent/
 !.env.example
 !.env.test.example
 # Host-specific compose overrides (e.g. an HA primary publishing MariaDB)

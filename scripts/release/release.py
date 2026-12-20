@@ -22,6 +22,8 @@ PACKAGE_JSON = "frontend/package.json"
 MAIN_PY = "backend/app/main.py"
 README = "README.md"
 CHANGELOG = "CHANGELOG.md"
+# Read by the radius image, which reports it in the node heartbeat (#249).
+RADIUS_VERSION = "radius/VERSION"
 
 MAIN_PY_VERSION = re.compile(r'^(    version=")(\d+\.\d+\.\d+)(",)$', re.MULTILINE)
 README_BADGE = re.compile(r"(badge/version-)(\d+\.\d+\.\d+)(-blue)")
@@ -51,6 +53,11 @@ def current_version(root: Path) -> str:
     if frontend != backend:
         raise ReleaseError(
             f"Version mismatch: {PACKAGE_JSON} has {frontend}, {MAIN_PY} has {backend}."
+        )
+    radius = _read(root, RADIUS_VERSION).strip()
+    if frontend != radius:
+        raise ReleaseError(
+            f"Version mismatch: {PACKAGE_JSON} has {frontend}, {RADIUS_VERSION} has {radius}."
         )
     return frontend
 
@@ -107,6 +114,7 @@ def prepare(root: Path, bump: str, date: str) -> str:
     (root / PACKAGE_JSON).write_text(json.dumps(package, indent=indent, ensure_ascii=False) + "\n", encoding="utf-8")
     (root / MAIN_PY).write_text(main_py, encoding="utf-8")
     (root / README).write_text(readme, encoding="utf-8")
+    (root / RADIUS_VERSION).write_text(f"{version}\n", encoding="utf-8")
     return version
 
 

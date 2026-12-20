@@ -13,6 +13,9 @@ default with a warning):
   may be split between them;
 - yellow: replication lag above NODE_LAG_WARN_SECONDS (60), queue backlog
   above NODE_BACKLOG_WARN (100), or Status-Server `failed`;
+- yellow: the node runs another version than the primary (#249). Checked only
+  when exactly one fresh primary reports a version and the node reports one;
+  nodes older than the version field report none and are not flagged;
 - green otherwise.
 
 The primary's backend also rewrites `ha_beacon` (row 1) every few seconds;
@@ -100,12 +103,26 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
         if row.node_role == "primary"
         and (now - _utc(row.sent_at)).total_seconds() <= limits["stale_seconds"]
     ]
+    primary_version = None
+    if len(live_primaries) == 1:
+        primary_version = next(
+            row.app_version for row in rows if row.node_name == live_primaries[0]
+        )
     nodes = []
     for row, status, reasons in evaluated:
         if len(live_primaries) > 1 and row.node_name in live_primaries:
             others = ", ".join(n for n in live_primaries if n != row.node_name)
             status = "red"
             reasons = [f"another primary is also reporting: {others}"] + reasons
+        version = row.app_version
+        # Rows from before #252 (or test doubles) may lack the report columns.
+        report_id = getattr(row, "update_order_id", None)
+        report_state = getattr(row, "update_state", None)
+        if status != "red" and primary_version and version and version != primary_version:
+            status = "yellow"
+            reasons = reasons + [
+                f"version {version} differs from primary {primary_version}"
+            ]
         nodes.append(
             {
                 "node_name": row.node_name,
@@ -118,6 +135,12 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
                 "replication_lag_seconds": row.replication_lag_seconds,
                 "queue_backlog": row.queue_backlog,
                 "status_server": row.status_server,
+                "version": version,
+                "update_report": (
+                    {"order_id": report_id, "state": report_state}
+                    if report_id is not None and report_state
+                    else None
+                ),
             }
         )
     nodes.sort(key=lambda n: (n["node_role"] != "primary", n["node_name"]))
@@ -125,8 +148,23 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
 
 
 async def list_nodes(db: AsyncSession) -> dict:
+    # Imported here: update_orders builds on build_nodes.
+    from app.services.update_orders import (
+        load_context,
+        primary_health_info,
+        update_info,
+    )
+
     rows = (await db.execute(select(NodeHeartbeat))).scalars().all()
-    return {"nodes": build_nodes(rows), "thresholds": get_thresholds()}
+    nodes = build_nodes(rows)
+    ctx = await load_context(db, nodes)
+    for node in nodes:
+        node["update"] = update_info(node, ctx)
+    return {
+        "nodes": nodes,
+        "thresholds": get_thresholds(),
+        "primary_health": primary_health_info(ctx),
+    }
 
 
 async def write_beacon(db: AsyncSession) -> None:
