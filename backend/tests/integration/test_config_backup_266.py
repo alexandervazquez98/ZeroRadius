@@ -335,3 +335,31 @@ async def test_status_roles(async_client, maker, on, request, token):
     resp = await async_client.get("/config-backup/status", headers=auth(request.getfixturevalue(token)))
 
     assert resp.status_code == 403
+
+
+async def test_simultaneous_events_for_a_new_nas_both_apply(async_client, maker, on, monkeypatch):
+    """Oxidized fires node_success and post_store at once: the second insert
+    of the status row must not fail (seen on MariaDB: duplicate key, 500)."""
+    from sqlalchemy.ext.asyncio import AsyncSession as _Session
+
+    nas_id = await seed(maker)
+    await post_event(async_client, node=f"nas-{nas_id}", event="node_success")
+    real_get = _Session.get
+    seen = {"n": 0}
+
+    async def stale_get(self, entity, ident, **kw):
+        # Pretend the row did not exist yet, as the concurrent request saw it.
+        if entity is NasBackupStatus and seen["n"] == 0:
+            seen["n"] += 1
+            return None
+        return await real_get(self, entity, ident, **kw)
+
+    monkeypatch.setattr(_Session, "get", stale_get)
+    resp = await post_event(async_client, node=f"nas-{nas_id}", event="post_store", commitref="c0ffee")
+
+    assert resp.status_code == 204
+    monkeypatch.setattr(_Session, "get", real_get)
+    async with maker() as db:
+        row = await db.get(NasBackupStatus, nas_id)
+    assert row.last_commit == "c0ffee"
+    assert row.last_status == "ok"

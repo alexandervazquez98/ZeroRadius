@@ -17,6 +17,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request, Response
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import Role, require_roles
@@ -99,6 +100,25 @@ async def oxidized_nodes(response: Response, db: AsyncSession = Depends(get_db))
     return nodes
 
 
+async def _status_row(db: AsyncSession, nas_id: int) -> NasBackupStatus:
+    """The NAS's status row, locked. Oxidized sends node_success and
+    post_store at the same time, so two requests may both try to create it."""
+    if await db.get(NasBackupStatus, nas_id) is None:
+        try:
+            async with db.begin_nested():
+                db.add(NasBackupStatus(nas_id=nas_id))
+        except IntegrityError:
+            pass  # created by the concurrent request
+    return (
+        await db.execute(
+            select(NasBackupStatus)
+            .where(NasBackupStatus.nas_id == nas_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
 @internal.post("/events", status_code=204)
 async def oxidized_event(
     node: str = Form(...),
@@ -115,10 +135,7 @@ async def oxidized_event(
     nas_id = oxidized.nas_id_of(node)
     if nas_id is None or await db.get(Nas, nas_id) is None:
         raise HTTPException(status_code=404, detail="Unknown node")
-    row = await db.get(NasBackupStatus, nas_id)
-    if row is None:
-        row = NasBackupStatus(nas_id=nas_id)
-        db.add(row)
+    row = await _status_row(db, nas_id)
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     if event == "node_success":
         row.last_status = "ok"
