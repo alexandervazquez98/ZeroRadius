@@ -320,6 +320,62 @@ async def test_uses_the_latest_deployment_of_the_version(async_client, superadmi
     assert resp.json()["commit_sha"] == "b" * 40
 
 
+# #253 replica-incompatible releases ------------------------------------------
+
+REASON = "drops nodes.legacy_flag, which v1.12.0 still reads"
+
+
+async def flag_deployment(db, reason=REASON):
+    await db.execute(update(Deployment).values(replica_incompatible=reason))
+    await db.commit()
+
+
+async def test_refuses_a_replica_incompatible_release(async_client, superadmin_token, test_db, ready):
+    await flag_deployment(test_db)
+
+    resp = await authorize(async_client, superadmin_token)
+
+    assert resp.status_code == 409
+    # Only the first letter is raised: the operator's reason keeps its case.
+    assert resp.json()["detail"] == (
+        f"V1.13.0 cannot be applied to replicas by an update order: {REASON}. "
+        "Update each replica by hand: docs/ha-guide.md (manual replica update)."
+    )
+    assert await orders(test_db) == []
+
+
+async def test_nodes_show_a_replica_incompatible_release_as_blocked(async_client, admin_token, test_db, ready):
+    await flag_deployment(test_db)
+
+    _, nodes = await get_nodes(async_client, admin_token)
+
+    upd = nodes["radius-b"]["update"]
+    assert upd["state"] == "update available"
+    assert upd["offer"] is None
+    assert REASON in upd["blocked_reason"]
+    assert "manual replica update" in upd["blocked_reason"]
+
+
+async def test_an_unflagged_release_is_still_authorized(async_client, superadmin_token, test_db, ready):
+    resp = await authorize(async_client, superadmin_token)
+    assert resp.status_code in (200, 201)
+
+
+async def test_only_the_latest_deployment_of_the_version_decides(async_client, superadmin_token, test_db, ready):
+    await flag_deployment(test_db)
+    test_db.add(
+        Deployment(
+            node_name="radius-a", version="1.13.0", tag="v1.13.0", commit_sha="b" * 40,
+            deployed_at=now() - timedelta(minutes=5), result="deployed",
+        )
+    )
+    await test_db.commit()
+
+    resp = await authorize(async_client, superadmin_token)
+
+    assert resp.status_code in (200, 201)
+
+
 # S5 one at a time ----------------------------------------------------------
 
 

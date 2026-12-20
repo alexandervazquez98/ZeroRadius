@@ -730,6 +730,11 @@ class Deployment(Base):
     )
     # deployed
     result: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Reason from the release's CHANGELOG `**Replica-incompatible:**` marker
+    # (#253); NULL when the release can be applied to replicas by an order.
+    replica_incompatible: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
 
 
 # Single row (id 1) kept by the primary's beacon loop: how long the primary

@@ -152,7 +152,7 @@ async def authorize_update_order(
     ctx = await load_context(db, nodes)
     reason = blocked_reason(node, ctx)
     if reason:
-        raise HTTPException(status_code=409, detail=reason.capitalize())
+        raise HTTPException(status_code=409, detail=reason[:1].upper() + reason[1:])
     now = naive_utc()
     order = UpdateOrder(
         node_name=node_name,

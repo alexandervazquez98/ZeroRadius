@@ -190,8 +190,10 @@ record_deployment() {
         echo "WARNING: cannot read the commit of $TAG; the deployments table was not updated" >&2
         return 0
     fi
-    if ! printf "INSERT INTO deployments (node_name, version, tag, commit_sha, deployed_at, result) VALUES ('%s', '%s', '%s', '%s', UTC_TIMESTAMP(6), 'deployed');\n" \
-        "$(sql_quote "$NODE_NAME")" "$(sql_quote "$TARGET")" "$(sql_quote "$TAG")" "$(sql_quote "$sha")" \
+    local incompatible="NULL"
+    [[ -n "$REPLICA_INCOMPATIBLE" ]] && incompatible="'$(sql_quote "$REPLICA_INCOMPATIBLE")'"
+    if ! printf "INSERT INTO deployments (node_name, version, tag, commit_sha, deployed_at, result, replica_incompatible) VALUES ('%s', '%s', '%s', '%s', UTC_TIMESTAMP(6), 'deployed', %s);\n" \
+        "$(sql_quote "$NODE_NAME")" "$(sql_quote "$TARGET")" "$(sql_quote "$TAG")" "$(sql_quote "$sha")" "$incompatible" \
         | db_query >/dev/null; then
         echo "WARNING: could not record $TAG in the deployments table; replica update orders will not be offered until it is recorded" >&2
     fi
@@ -243,6 +245,7 @@ main() {
     trap 'rmdir "$ROOT/.deploy.lock" 2>/dev/null' EXIT
     CHANGED=no
     DUMP_DONE=no
+    REPLICA_INCOMPATIBLE=""
     CHILD=""
     trap 'on_signal INT' INT
     trap 'on_signal TERM' TERM
@@ -289,6 +292,8 @@ main() {
         echo "  migration: no"
     fi
     echo "  rollback:  images tagged rollback-v$CURRENT"
+    REPLICA_INCOMPATIBLE="$(replica_incompatible_reason "$TAG")"
+    [[ -z "$REPLICA_INCOMPATIBLE" ]] || echo "  replicas: manual update required: $REPLICA_INCOMPATIBLE"
     echo "  compose:   ${DC[*]}"
     if [[ "$dry_run" == yes ]]; then
         echo "dry run: nothing was changed"
@@ -345,6 +350,7 @@ main() {
     health_gate || rollback "health check failed: $GATE_REASON"
     record_deployment
     [[ -n "$DUMP_FILE" ]] && echo "Database dump kept at $DUMP_FILE"
+    [[ -z "$REPLICA_INCOMPATIBLE" ]] || echo "replicas: manual update required: $REPLICA_INCOMPATIBLE (docs/ha-guide.md, manual replica update)"
     finish 0 "deployed $TAG (was v$CURRENT)"
 }
 

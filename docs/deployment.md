@@ -375,7 +375,11 @@ already running or older. Otherwise:
 6. When the gate passes it records the release (node, version, tag, commit SHA)
    in the `deployments` table. The Nodes page reads it to offer replica updates
    ([ha-guide.md](ha-guide.md) "Authorize a replica update"); a failed write only
-   prints a warning and does not change the result.
+   prints a warning and does not change the result. When the tag's CHANGELOG
+   section has a `**Replica-incompatible:** <reason>` line
+   ([releasing.md](releasing.md)), the reason is printed in the plan and at the
+   end, and stored with the record: replica update orders for that release are
+   refused and the replicas are updated by hand.
 
 The last line says what happened: `RESULT: deployed ...` (exit 0),
 `RESULT: rolled_back to ...: <failed check>` (exit 3) or `RESULT: failed: ...`
@@ -391,6 +395,14 @@ The last line says what happened: `RESULT: deployed ...` (exit 0),
 - The app version is read from the backend's `/health`, that is from the
   running process: the backend bind-mounts the checkout, so its files show the
   new release as soon as the tag is checked out.
+- Restoring the pre-deploy dump is manual, with the stack running on the
+  previous release (writes since the dump are lost):
+
+  ```bash
+  gzip -dc ~/zr-deploy-backups/db-pre-vX.Y.Z-<time>.sql.gz \
+    | docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot "$MYSQL_DATABASE"'
+  ```
+
 - A migration that failed half-way on MariaDB (DDL is not transactional) is
   not undone by the downgrade when Alembic never recorded it; restore the dump
   in that case.

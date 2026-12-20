@@ -137,7 +137,8 @@ def _write_release(repo: Path, version: str, migrations: list[str]) -> None:
 
 
 class Node:
-    def __init__(self, tmp: Path, migration: bool = False, role: str | None = None, **cfg):
+    def __init__(self, tmp: Path, migration: bool = False, role: str | None = None,
+                 changelog: str | None = None, **cfg):
         self.tmp = tmp
         origin = tmp / "origin.git"
         seed = tmp / "seed"
@@ -151,6 +152,8 @@ class Node:
         _git(seed, "tag", "v1.0.0")
         _write_release(seed, "1.1.0", ["a1", "b2"] if migration else ["a1"])
         (seed / "CHANGES").write_text("1.1.0\n")
+        if changelog is not None:
+            (seed / "CHANGELOG.md").write_text(changelog)
         _git(seed, "add", "-A")
         _git(seed, "commit", "-q", "-m", "v1.1.0")
         _git(seed, "tag", "v1.1.0")
@@ -298,8 +301,8 @@ def test_a_successful_deploy_records_the_release_for_update_orders(tmp_path):
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     (sql,) = node.deployment_inserts
-    assert sql.startswith("INSERT INTO deployments (node_name, version, tag, commit_sha, deployed_at, result) VALUES (")
-    assert f"('site-a', '1.1.0', 'v1.1.0', '{node.new_commit}', UTC_TIMESTAMP(6), 'deployed');" in sql
+    assert sql.startswith("INSERT INTO deployments (node_name, version, tag, commit_sha, deployed_at, result, replica_incompatible) VALUES (")
+    assert f"('site-a', '1.1.0', 'v1.1.0', '{node.new_commit}', UTC_TIMESTAMP(6), 'deployed', NULL);" in sql
     # Written after the health gate passed, and the result is still the last line.
     assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"
     assert proc.stdout.strip().splitlines()[-1] == _result(proc)
@@ -346,6 +349,103 @@ def test_the_node_name_is_quoted_in_the_record(tmp_path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     (sql,) = node.deployment_inserts
     assert "('o''brien', '1.1.0'" in sql
+
+
+# ---------------------------------------- replica-incompatible marker (#253) ---
+
+MARKER = "**Replica-incompatible:** drops nodes.legacy_flag, which v1.0.0 still reads."
+
+
+def _changelog(section_1_1_0: str = "", section_1_0_0: str = "") -> str:
+    return (
+        "# Changelog\n\n## [Unreleased]\n\n- next\n\n"
+        f"## [v1.1.0] - 2026-12-20\n\n### Added\n\n- thing\n{section_1_1_0}\n"
+        f"## [v1.0.0] - 2026-12-01\n\n- first\n{section_1_0_0}\n"
+    )
+
+
+def test_a_marker_in_the_release_section_is_recorded_and_printed(tmp_path):
+    node = Node(tmp_path, changelog=_changelog(f"\n{MARKER}\n"))
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "replica_incompatible) VALUES (" in sql
+    assert "'drops nodes.legacy_flag, which v1.0.0 still reads.');" in sql
+    assert "replicas: manual update required: drops nodes.legacy_flag" in proc.stdout
+    # Printed in the plan (before anything changes) and again at the end.
+    assert proc.stdout.count("replicas: manual update required") >= 2
+    assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"
+    assert proc.stdout.strip().splitlines()[-1] == _result(proc)
+
+
+def test_the_plan_shows_the_marker_on_a_dry_run(tmp_path):
+    node = Node(tmp_path, changelog=_changelog(f"\n{MARKER}\n"))
+    proc = node.run("--dry-run", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "replicas: manual update required: drops nodes.legacy_flag" in proc.stdout
+
+
+def test_a_release_without_a_marker_records_null(tmp_path):
+    node = Node(tmp_path, changelog=_changelog())
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "'deployed', NULL);" in sql
+    assert "manual update required" not in proc.stdout
+
+
+def test_a_missing_changelog_records_null(tmp_path):
+    node = Node(tmp_path)
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "'deployed', NULL);" in sql
+
+
+def test_a_marker_in_another_versions_section_is_ignored(tmp_path):
+    node = Node(tmp_path, changelog=_changelog(section_1_0_0=f"\n{MARKER}\n"))
+    changelog_unreleased = (node.repo / "CHANGELOG.md")
+    assert not changelog_unreleased.exists()  # still on v1.0.0, which has none
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "'deployed', NULL);" in sql
+    assert "manual update required" not in proc.stdout
+
+
+def test_a_marker_in_the_unreleased_section_is_ignored(tmp_path):
+    changelog = _changelog().replace("- next\n", f"- next\n\n{MARKER}\n")
+    node = Node(tmp_path, changelog=changelog)
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "'deployed', NULL);" in sql
+
+
+def test_the_marker_needs_a_reason(tmp_path):
+    node = Node(tmp_path, changelog=_changelog("\n**Replica-incompatible:**   \n"))
+    proc = node.run("--yes", "v1.1.0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "'deployed', NULL);" in sql
+
+
+def test_the_reason_is_quoted_and_truncated_to_255(tmp_path):
+    long_reason = "it's " + "x" * 300
+    node = Node(tmp_path, changelog=_changelog(f"\n**Replica-incompatible:** {long_reason}\n"))
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (sql,) = node.deployment_inserts
+    assert "'it''s " + "x" * 250 + "');" in sql
+    assert "x" * 251 not in sql
 
 
 # ----------------------------------------------------------- rolled back ---
