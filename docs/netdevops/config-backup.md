@@ -1,6 +1,6 @@
 # Config backup and versioning
 
-> **Status:** sections 1–3 and 6 documented (#266); sections 4–5 pending (#267, #269), the Moxa model pending (#268).
+> **Status:** sections 1–4 and 6 documented (#266, #267); section 5 pending (#269), the Moxa model pending (#268).
 
 Module `config_backup`: Oxidized reads the registered NAS from ZeroRadius and stores every configuration in Git.
 
@@ -127,7 +127,35 @@ that need it (Cisco IOS, Aruba).
 
 ## 4. Backups on configuration change
 
-_Pending (#267)._ Syslog events that trigger a backup outside the schedule.
+Besides the scheduled run (`OXIDIZED_INTERVAL`), a NAS is backed up shortly
+after its syslog reports a configuration change, so each commit sits next to
+the moment of the change. The NAS must send its syslog to ZeroRadius
+([syslog ingestion](../architecture.md#24-syslog-ingestion)) and have Backup on.
+
+| Vendor | Message that triggers a backup |
+|---|---|
+| Cisco IOS / IOS-XE | `%SYS-5-CONFIG_I` (leaving configuration mode) |
+| Cisco NX-OS | `%VSHD-5-VSHD_SYSLOG_CONFIG_I` |
+| MikroTik RouterOS | topic `system`: `... added by <user>`, `changed by`, `removed by`, `moved by` |
+
+Aruba and Cambium are backed up on the schedule only.
+
+- The syslog's source address must be the NAS's `nasname` or its management
+  IP.
+- The first change schedules one backup request after
+  `OXIDIZED_CHANGE_DELAY_SECONDS` (default `60`). Changes that arrive in the
+  meantime are covered by the same request, so a burst of edits makes one
+  backup of the final configuration. A change after the request makes a new one.
+- The request asks Oxidized to back that node up next; the run and its commit
+  then appear on the **Config Backup** page like any other.
+- Syslog keeps being stored when Oxidized is down or the module is disabled:
+  the request is skipped and logged by the backend
+  (`Config backup: could not request a backup of NAS ...`).
+
+```ini
+# .env on the primary (optional)
+OXIDIZED_CHANGE_DELAY_SECONDS=60
+```
 
 ## 5. History, diffs and notifications
 
@@ -140,7 +168,7 @@ _Pending (#269)._ Browsing versions, comparing them and the alerts on change.
 | Enabling Config backup answers `OXIDIZED_API_TOKEN is not set` | Add the token to `.env` and recreate the backend (`docker compose up -d backend`). |
 | Enabling answers `Oxidized is not installed: ...` | The stack runs without the `netdevops` profile: add it to `COMPOSE_PROFILES` and `docker compose up -d`. |
 | Enabling answers `Cannot reach Docker to manage Oxidized` | The backend cannot reach `/var/run/docker.sock`. |
-| Service **missing** or **stopped** on the Config Backup page | As above; a stopped container is started again by the backend within 30 s. |
+| Service **missing** or **stopped** on the Config Backup page | As above; while the module is enabled, a stopped container is started again by the backend within a minute. |
 | A NAS never appears | It needs Backup on, a credential profile and a management address. A subnet `nasname` needs a management IP. |
 | `Timeout::Error` or `Errno::ECONNREFUSED` | The management IP or port is wrong, or a firewall blocks the primary. |
 | `Net::SSH::AuthenticationFailed` | Wrong username or password in the credential profile. |

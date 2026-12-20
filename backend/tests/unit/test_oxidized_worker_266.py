@@ -72,3 +72,12 @@ async def test_a_failed_reload_does_not_stop_the_worker():
 
 def test_worker_is_registered_for_config_backup():
     assert modules.WORKERS.get("config_backup")
+
+
+async def test_a_container_stopped_by_hand_is_started_again():
+    fake = Fake(["a"])
+
+    await run_for(fake, 4)
+
+    # Started at the beginning and checked again on later passes.
+    assert fake.calls.count("start") >= 3

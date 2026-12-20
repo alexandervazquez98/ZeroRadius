@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 TOKEN_ENV = "OXIDIZED_API_TOKEN"
 CONTAINER_NAME = os.getenv("OXIDIZED_CONTAINER", "radius-oxidized")
 RELOAD_URL = "http://oxidized:8888/reload?format=json"
+NEXT_URL = "http://oxidized:8888/node/next/{name}?format=json"
 WORKER_INTERVAL_SECONDS = 60
 NODE_PREFIX = "nas-"
 DOCKER_TIMEOUT = 10
@@ -136,6 +137,13 @@ def reload_nodes() -> None:
         resp.read()
 
 
+def request_backup(nas_id: int) -> None:
+    """Ask Oxidized to back up one node next (#267)."""
+    url = NEXT_URL.format(name=node_name(nas_id))
+    with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310 (fixed host)
+        resp.read()
+
+
 # ---------------------------------------------------------------------------
 # Node list
 # ---------------------------------------------------------------------------
@@ -179,9 +187,10 @@ async def oxidized_worker(
     """Keep Oxidized running and its node list current until cancelled."""
     last: Optional[str] = None
     try:
-        await asyncio.to_thread(start)
         while True:
             try:
+                # Also brings back a container stopped by hand.
+                await asyncio.to_thread(start)
                 current = await fingerprint()
                 if current != last:
                     await asyncio.to_thread(reload)
@@ -189,7 +198,7 @@ async def oxidized_worker(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                # Oxidized still starting, or the database busy: retry next pass.
+                # Docker or Oxidized not ready, or the database busy: retry next pass.
                 logger.warning("Config backup: node list reload failed: %s", exc)
             await asyncio.sleep(interval)
     finally:
