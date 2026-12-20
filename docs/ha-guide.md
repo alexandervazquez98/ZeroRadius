@@ -175,11 +175,76 @@ the button, how long the primary has been healthy on its version.
 
 The page offers nothing until `scripts/deploy/deploy.sh` has recorded the
 primary's version, and the rules are enforced by the API, not only by the page.
-The replica itself applies the order with its own update agent (#252).
+The replica itself applies the order with its own update agent (#252). A
+release flagged replica-incompatible is refused with the reason and a pointer
+to the manual update below (#253).
 
 Make every configuration change on the primary. Test a restore now and then
 (on a spare server, see "Restore on a new server" in the backup runbook): a
 backup you never restored is not proven.
+
+### The staged update, end to end
+
+One release reaches the system in this order. Each step has a gate, and a
+failure stops the chain before the next node is touched.
+
+1. **Primary.** On the primary, from its checkout:
+   `scripts/deploy/deploy.sh vX.Y.Z` (add `--dry-run` to see the plan). It
+   dumps the database when the release has a migration, builds, applies it and
+   checks health. A failed check rolls the primary back by itself.
+2. **Soak.** The primary must stay green on the new version for
+   `UPDATE_SOAK_MINUTES`. Nothing is offered to replicas before that.
+3. **Authorization.** A superadmin presses **Update to vX.Y.Z** for one replica
+   on the **Nodes** page and confirms with a password (see above).
+4. **Agent.** The replica's update agent applies the order and reports the
+   result through its heartbeat; a failed check rolls the replica back.
+   Install and behavior: [deployment.md](deployment.md) §6.5, "Replica update
+   agent".
+5. **Next replica.** Repeat step 3, one replica at a time.
+
+The **Nodes** page shows, per replica: `update available` (with the button, or
+the reason there is none), `updating`, `updated`, `rolled back`, `failed`,
+`expired` or `cancelled`.
+
+### Manual replica update
+
+Some releases cannot be applied by an order. Update the replica by hand when:
+
+- the **Nodes** page says the release "cannot be applied to replicas by an
+  update order" (the release is flagged **Replica-incompatible** in the
+  CHANGELOG, and `deploy.sh` printed `replicas: manual update required` when
+  it ran);
+- the update agent is not installed on that replica;
+- an order ended `failed` or `rolled back` and you want to apply the release
+  yourself.
+
+On the replica, from its checkout:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z
+bash scripts/start.sh build
+bash scripts/start.sh up -d
+```
+
+A replica never runs migrations: the schema arrives by replication. For a
+flagged release, read its CHANGELOG note first; it says what breaks. Then
+check the **Nodes** page: same version as the primary, green, replication
+caught up.
+
+### Roll back
+
+- **Primary.** `deploy.sh` rolls back by itself when its health check fails,
+  including `alembic downgrade` when the release had a migration. To go back
+  later, check out the previous tag and start it with the rollback images:
+  `rollback-v<old>` is tagged on every image at each deploy.
+- **Replica.** The update agent rolls back by itself on a failed check. By
+  hand, check out the previous tag and run `bash scripts/start.sh up -d`.
+- **Database.** Nothing restores the dump automatically. If a downgrade fails
+  or the data is damaged, restore the pre-deploy dump that `deploy.sh` printed
+  (`~/zr-deploy-backups/db-pre-<tag>-<time>.sql.gz`) by following
+  [deployment.md](deployment.md) §6.5. Restoring discards what was written
+  after the dump, so decide that with the whole team. The restore runs on the
+  primary and replicates to every replica like any other write.
 
 ## 5. When something fails
 

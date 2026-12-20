@@ -61,6 +61,31 @@ sql_quote() {
     printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"
 }
 
+# replica_incompatible_reason TAG: prints the reason of the marker line
+# `**Replica-incompatible:** <reason>` (#253) found in the `## [TAG]` section of
+# CHANGELOG.md as committed at TAG, cut to 255 characters (the column size).
+# Prints nothing when the file, the section or the marker is missing. Only the
+# release's own section counts: it ends at the next `## [` heading.
+replica_incompatible_reason() {
+    local reason
+    reason="$(git show "$1:CHANGELOG.md" 2>/dev/null | awk -v head="## [$1]" '
+        index($0, head) == 1 { sec = 1; next }
+        /^## \[/ { sec = 0 }
+        sec && /^\*\*Replica-incompatible:\*\*[ \t]+[^ \t\r]/ {
+            sub(/^\*\*Replica-incompatible:\*\*[ \t]+/, "")
+            sub(/[ \t\r]+$/, "")
+            print
+            exit
+        }')" || true
+    reason="${reason:0:255}"
+    # In a non-UTF-8 locale the cut counts bytes and can split a character,
+    # which MariaDB would reject: drop an incomplete trailing sequence.
+    if command -v iconv >/dev/null 2>&1; then
+        reason="$(printf '%s' "$reason" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null)" || true
+    fi
+    printf '%s' "$reason"
+}
+
 # db_query: runs the SQL on stdin in the node's database (password and
 # database name are expanded inside the container, never on this command line).
 db_query() {

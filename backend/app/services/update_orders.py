@@ -295,6 +295,12 @@ def blocked_reason(node: dict, ctx: UpdateContext) -> Optional[str]:
             f"no deployment record for {ctx.primary_version}: "
             "deploy the primary with scripts/deploy/deploy.sh first"
         )
+    if ctx.deployment.replica_incompatible:
+        return (
+            f"v{ctx.primary_version} cannot be applied to replicas by an update order: "
+            f"{ctx.deployment.replica_incompatible}. "
+            "Update each replica by hand: docs/ha-guide.md (manual replica update)."
+        )
     active = ctx.active
     if active is not None:
         return (

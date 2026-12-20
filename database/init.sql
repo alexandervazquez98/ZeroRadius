@@ -369,6 +369,7 @@ CREATE TABLE IF NOT EXISTS deployments (
     commit_sha VARCHAR(40) NOT NULL,
     deployed_at DATETIME(6) NOT NULL,       -- UTC
     result VARCHAR(16) NOT NULL,            -- deployed
+    replica_incompatible VARCHAR(255) NULL, -- CHANGELOG marker reason (#253)
     INDEX idx_deployments_version (version)
 ) ENGINE=InnoDB;
 

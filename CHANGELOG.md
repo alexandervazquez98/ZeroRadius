@@ -13,6 +13,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Schema compatibility rule and staged update docs (#253): migrations stay
+  backward compatible for one version, and a release that cannot be is flagged
+  in its CHANGELOG section with `**Replica-incompatible:** <reason>`.
+  `scripts/deploy/deploy.sh` reads the marker for the deployed tag, prints it in
+  the plan and at the end, and records it in the new nullable
+  `deployments.replica_incompatible` (migration `o0123e0`); replica update
+  orders for that release are refused with the reason and a pointer to the
+  manual update. `docs/ha-guide.md` documents the staged update, the manual
+  replica update and rollback including the database restore;
+  `docs/releasing.md` documents the rule and the marker.
 - Replica update agent (#252): `scripts/deploy/update-agent.sh`, run on each
   replica by a systemd timer (`scripts/deploy/install-update-agent.sh`), applies
   the node's update order. It accepts an order only when its tag exists in
