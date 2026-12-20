@@ -186,7 +186,9 @@ backup you never restored is not proven.
 ### The staged update, end to end
 
 One release reaches the system in this order. Each step has a gate, and a
-failure stops the chain before the next node is touched.
+failure stops the chain before the next node is touched. The production
+checklist, with the checks before and after each step, is
+[upgrade-runbook.md](upgrade-runbook.md).
 
 1. **Primary.** On the primary, from its checkout:
    `scripts/deploy/deploy.sh vX.Y.Z` (add `--dry-run` to see the plan). It

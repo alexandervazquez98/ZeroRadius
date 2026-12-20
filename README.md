@@ -45,6 +45,7 @@ For a detailed component view, see [`docs/architecture.md`](docs/architecture.md
 - [**HA Guide**](docs/ha-guide.md) — build a multi-site system end to end and what to do for each kind of failure
 - [**HA Runbook**](docs/ha-runbook.md) — join, promote and repoint replicas; bring an old primary back
 - [**Backup Runbook**](docs/backup-runbook.md) — scheduled backups and point-in-time recovery
+- [**Upgrade Runbook**](docs/upgrade-runbook.md) — apply a release to the primary and the replicas, with the checks before and after
 - [**Monitoring**](docs/monitoring.md) — Prometheus, Grafana and Alertmanager; alert reference
 - [**HA Failure Tests**](docs/ha-failure-tests.md) — recovery targets and measured results per failure scenario
 

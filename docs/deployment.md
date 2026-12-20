@@ -55,6 +55,7 @@ override is added when `NODE_ROLE=replica`.
 | `NODE_BACKLOG_WARN` | Nodes page: yellow when more records wait in a node's queue. Default `100`. | same |
 | `UPDATE_SOAK_MINUTES` | Replica updates: minutes the primary must stay green on its version before a superadmin can authorize updating a replica. Default `60`. | `app/services/update_orders.py` |
 | `UPDATE_ORDER_TTL_MINUTES` | Replica updates: an order the replica has not started within this time expires. Default `30`. | same |
+| `UPDATE_RUNNING_TIMEOUT_MINUTES` | Replica updates: an order still `running` with no result from the replica after this time is marked `failed`, so a dead agent cannot block the other replicas. Default `120`. | same |
 | `METRICS_BIND_ADDRESS` | Address the `metrics` profile exporters publish on (9104 MariaDB, 9812 RADIUS); set the address the monitoring host reaches and firewall it ([monitoring.md](monitoring.md)). Default `127.0.0.1`. | `docker-compose.yml` → `mysqld-exporter`, `radius-exporter` |
 | `METRICS_DB_USER` / `METRICS_DB_PASSWORD` | Read-only monitoring database account used by `mysqld-exporter`, created on the primary with `scripts/monitoring/create-exporter-user.sh`. Default user `zr_metrics`. | same, `scripts/monitoring/` |
 | `METRICS_TOKEN` | Primary only: bearer token Prometheus sends to `/api/metrics`. Unset: the endpoint is disabled (404). | `app/routers/metrics.py` |
@@ -341,6 +342,9 @@ docker exec radius-backend python -m scripts.alembic current   # check the revis
 
 #### Automated deploy on the primary (`scripts/deploy/deploy.sh`)
 
+Step-by-step checklist for production, with the checks before and after each
+node: [upgrade-runbook.md](upgrade-runbook.md).
+
 The primary can apply a release with one command that does
 the steps above, checks the result and rolls back on its own (#250). Replicas
 are not updated by it.
@@ -453,15 +457,21 @@ Install (once per replica, from its checkout, as the operator who is in the
 ```bash
 cd ~/zeroradius
 sudo scripts/deploy/install-update-agent.sh
-bash scripts/start.sh up -d      # as the operator: recreates radius so it mounts .update-agent
+bash scripts/start.sh up -d      # as the operator: recreates radius if it lacks the .update-agent mount
 systemctl status zr-update-agent.timer
 journalctl -u zr-update-agent -n 50
 ```
 
 The `start.sh up -d` step matters: the replica overlay mounts `./.update-agent`
-read-only into the `radius` container, which exists only after that container
-is recreated. Without it the claim never reaches the heartbeat and the order
-expires. The installer prints the same command, and refuses a checkout path
+read-only into the `radius` container, and only a container created from that
+overlay has the mount. Without it the claim never reaches the heartbeat and the
+order expires. A replica updated by hand to an agent-capable release already
+has it (compose then reports `radius-server Running` and recreates nothing);
+check with
+`docker inspect -f '{{range .Mounts}}{{.Destination}} {{end}}' radius-server`,
+which must list `/var/lib/zr-update`. Docker creates the directory as root when
+the container starts before the installer runs; the installer gives it to the
+operator. The installer prints the same command, and refuses a checkout path
 with characters outside `A-Za-z0-9._/-`.
 
 Remove it with `sudo scripts/deploy/install-update-agent.sh --uninstall`
