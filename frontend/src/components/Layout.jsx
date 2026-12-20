@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu, Network } from 'lucide-react';
+import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu, Network, Puzzle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useModules } from '../context/ModulesContext';
 import NTPIndicator from './NTPIndicator';
 import BackupIndicator from './BackupIndicator';
 import NotificationBell from './NotificationBell';
@@ -9,9 +10,20 @@ import LogViewer from './LogViewer';
 import SessionManager from './SessionManager';
 import { version } from '../../package.json';
 
+/**
+ * Nav entries the user may see: `allowedRoles` limits an entry to some roles
+ * and `module` hides it while that optional module is disabled (#264).
+ */
+export const filterNavItems = (items, hasRole, isEnabled) =>
+    items.filter(item =>
+        (!item.allowedRoles || hasRole(item.allowedRoles)) &&
+        (!item.module || isEnabled(item.module))
+    );
+
 const Layout = () => {
     const location = useLocation();
     const { logout, user, role, hasRole } = useAuth();
+    const { isEnabled } = useModules();
     const navigate = useNavigate();
     const [logDrawerOpen, setLogDrawerOpen] = useState(false);
 
@@ -21,6 +33,7 @@ const Layout = () => {
     };
 
     // All nav items with optional allowedRoles (undefined = everyone with auth)
+    // and optional module (hidden while that module is disabled)
     const navItems = [
         { name: 'Dashboard', path: '/', icon: LayoutDashboard },
         { name: 'Users', path: '/users', icon: Users },
@@ -35,12 +48,10 @@ const Layout = () => {
         { name: 'Audit Logs', path: '/audit', icon: Shield },
         { name: 'Syslog', path: '/syslog', icon: FileText },
         { name: 'System Users', path: '/admin-users', icon: UserCog, allowedRoles: ['superadmin'] },
+        { name: 'Modules', path: '/modules', icon: Puzzle, allowedRoles: ['superadmin'] },
     ];
 
-    // Filter nav items based on role
-    const visibleNavItems = navItems.filter(item =>
-        !item.allowedRoles || hasRole(item.allowedRoles)
-    );
+    const visibleNavItems = filterNavItems(navItems, hasRole, isEnabled);
 
     return (
         <div className="min-h-screen flex">

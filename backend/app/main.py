@@ -22,6 +22,7 @@ from app.routers import (
     nodes,
     metrics,
     notifications,
+    modules,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -456,6 +457,7 @@ app.include_router(circuits.router)
 app.include_router(nodes.router)
 app.include_router(notifications.router)
 app.include_router(metrics.router)
+app.include_router(modules.router)
 
 
 # ---------------------------------------------------------------------------
@@ -516,6 +518,7 @@ async def _syslog_integrity_loop() -> None:
 _syslog_partition_task: asyncio.Task | None = None
 _ha_beacon_task: asyncio.Task | None = None
 _backup_watch_task: asyncio.Task | None = None
+_module_supervisor_task: asyncio.Task | None = None
 HA_BEACON_INTERVAL_SECONDS = 10
 SYSLOG_PARTITION_INTERVAL_SECONDS = 24 * 60 * 60
 
@@ -586,7 +589,7 @@ async def _backup_watch_loop() -> None:
 async def start_background_jobs() -> None:
     """Start the integrity hash background loop on application startup."""
     global _integrity_task, _syslog_integrity_task, _syslog_partition_task
-    global _ha_beacon_task, _backup_watch_task
+    global _ha_beacon_task, _backup_watch_task, _module_supervisor_task
     _integrity_task = asyncio.create_task(_integrity_hash_loop())
     logger.info("Background integrity hash job started.")
     # The syslog hash chain has one writer: the primary (#156). A backend
@@ -607,13 +610,29 @@ async def start_background_jobs() -> None:
         )
     _syslog_partition_task = asyncio.create_task(_syslog_partition_loop())
     logger.info("Background syslog partition job started.")
+    # Optional modules run their workers only on the primary (#264).
+    from app.services.modules import run_supervisor, should_run_module_workers
+
+    if should_run_module_workers():
+        from app.db.session import SessionLocal  # type: ignore[attr-defined]
+
+        _module_supervisor_task = asyncio.create_task(run_supervisor(SessionLocal))
+        logger.info("Module worker supervisor started.")
 
 
 @app.on_event("shutdown")
 async def stop_background_jobs() -> None:
     """Cancel background tasks gracefully on shutdown."""
     global _integrity_task, _syslog_integrity_task, _syslog_partition_task
-    global _ha_beacon_task, _backup_watch_task
+    global _ha_beacon_task, _backup_watch_task, _module_supervisor_task
+    if _module_supervisor_task and not _module_supervisor_task.done():
+        _module_supervisor_task.cancel()
+        try:
+            await _module_supervisor_task
+        except asyncio.CancelledError:
+            pass
+    _module_supervisor_task = None
+
     if _integrity_task and not _integrity_task.done():
         _integrity_task.cancel()
         try:

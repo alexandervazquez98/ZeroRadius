@@ -43,6 +43,7 @@ For a detailed component view, see [`docs/architecture.md`](docs/architecture.md
 
 ### High Availability & Operations
 - [**HA Guide**](docs/ha-guide.md) — build a multi-site system end to end and what to do for each kind of failure
+- [**NetDevOps Guide**](docs/netdevops/README.md) — optional modules: credential vault, config backup, rotation, change control, compliance *(in progress)*
 - [**HA Runbook**](docs/ha-runbook.md) — join, promote and repoint replicas; bring an old primary back
 - [**Backup Runbook**](docs/backup-runbook.md) — scheduled backups and point-in-time recovery
 - [**Upgrade Runbook**](docs/upgrade-runbook.md) — apply a release to the primary and the replicas, with the checks before and after
