@@ -7,6 +7,7 @@ from app.db.session import get_db
 from app.models.models import Nas, SyslogEvent
 from app.core.security import get_current_active_user
 from app.models.models import AdminUser
+from app.services import config_change
 from typing import Optional, List
 from datetime import datetime, timedelta, timezone
 import asyncio
@@ -294,6 +295,12 @@ async def ingest_syslog_events(
         await db.commit()
 
     logger.debug("Ingested %d syslog events", len(mappings))
+    # Config backup on change (#267). Never fails the ingest: the events are
+    # already stored.
+    try:
+        await config_change.handle_ingested(db, events)
+    except Exception as exc:
+        logger.warning("Config change detection failed: %s", exc)
     return {"ingested": len(mappings)}
 
 

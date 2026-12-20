@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Config backup on change** (#267): a configuration-change syslog message
+  (Cisco `%SYS-5-CONFIG_I`, NX-OS `%VSHD-5-VSHD_SYSLOG_CONFIG_I`, MikroTik
+  `... added/changed/removed by <user>`) from a NAS with Backup on asks
+  Oxidized to back it up next. A burst of changes makes one request after
+  `OXIDIZED_CHANGE_DELAY_SECONDS` (default 60). Syslog ingest is unaffected
+  when Oxidized is down or the module is off.
 - **Config backup with Oxidized** (#266): with the `config_backup` module
   enabled, Oxidized backs up the configuration of every NAS with Backup on
   into a Git repository, one commit per change. Its node list comes from the
