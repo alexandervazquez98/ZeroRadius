@@ -237,7 +237,7 @@ async def test_diff_marks_changed_lines_as_replace(async_client, admin_token, ma
                          "right_no": 4, "right": " description core uplink", "count": None}]
 
 
-@pytest.mark.parametrize("oid", ["xyz", "a" * 41, "../etc", "HEAD"])
+@pytest.mark.parametrize("oid", ["xyz", "a" * 41, "../etc", "HEAD", "abcdef1", "a" * 40 + "%0A"])
 async def test_diff_rejects_invalid_oids(async_client, admin_token, maker, on, repo, oid):
     nas_id = await add_nas(maker)
 

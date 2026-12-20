@@ -240,7 +240,7 @@ async def backup_status(
 
 
 def _check_oid(oid: str) -> str:
-    if not config_history.OID_RE.match(oid):
+    if not config_history.OID_RE.fullmatch(oid):
         raise HTTPException(status_code=422, detail="Invalid version")
     return oid
 
@@ -293,7 +293,7 @@ async def config_versions(
 
 async def _version_date(node: str, oid: str) -> Optional[datetime.datetime]:
     for listed_oid, when in await _git(config_history.repo.log, node, 1000):
-        if listed_oid.startswith(oid):
+        if listed_oid == oid:
             return when
     return None
 

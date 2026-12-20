@@ -29,7 +29,8 @@ from app.services.config_change import is_config_change
 logger = logging.getLogger(__name__)
 
 REPO_PATH = "/home/oxidized/.config/oxidized/repo/configs.git"
-OID_RE = re.compile(r"^[0-9a-f]{7,40}$")
+# Full commit ids only: no prefix or ref name can resolve to another object.
+OID_RE = re.compile(r"[0-9a-f]{40}")
 SOURCE = "config_backup"
 STALE_AFTER_HOURS = 24
 DIFF_CONTEXT = 3
@@ -77,7 +78,7 @@ class DockerGitRepo:
         versions = []
         for line in out.splitlines():
             oid, _, when = line.partition("\t")
-            if OID_RE.match(oid) and when:
+            if OID_RE.fullmatch(oid) and when:
                 versions.append((oid, _utc_naive(datetime.datetime.fromisoformat(when))))
         return versions
 
