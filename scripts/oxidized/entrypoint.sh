@@ -125,5 +125,13 @@ hooks:
     timeout: 30${REMOTE_HOOK}
 YAML
 
+# Custom models shipped with ZeroRadius (Moxa, #268), copied at every start
+# so an upgrade replaces them.
+rm -rf "$DIR/model"
+mkdir -p "$DIR/model"
+if [ -d /usr/local/share/zr-oxidized/model ]; then
+    cp /usr/local/share/zr-oxidized/model/*.rb "$DIR/model/" 2>/dev/null || true
+fi
+
 chown -R oxidized:oxidized "$DIR"
 exec /usr/bin/dumb-init -- runsvdir -P /etc/service

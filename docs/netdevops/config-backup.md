@@ -1,6 +1,6 @@
 # Config backup and versioning
 
-> **Status:** sections 1–4 and 6 documented (#266, #267); section 5 pending (#269), the Moxa model pending (#268).
+> **Status:** sections 1–4 and 6 documented (#266, #267, #268); section 5 pending (#269).
 
 Module `config_backup`: Oxidized reads the registered NAS from ZeroRadius and stores every configuration in Git.
 
@@ -115,12 +115,34 @@ Set the Oxidized model of each NAS on **Device Access → NAS**:
 | ArubaOS (controllers) | `aosw` |
 | MikroTik RouterOS | `routeros` |
 | Cambium ePMP | `cambiumepmp` |
+| Moxa managed switches | `moxa` (shipped with ZeroRadius, see below) |
 
 The model must be one of Oxidized's
 [supported models](https://github.com/ytti/oxidized/blob/master/docs/Supported-OS-Types.md);
 Only models that log in over SSH or Telnet work: the Oxidized `cambium` model
 (PMP web interface) is not supported. An unknown model fails that NAS's backup and the error appears in the panel.
-The custom Moxa model comes with #268.
+### Moxa
+
+Stock Oxidized has no Moxa model, so ZeroRadius ships one:
+`scripts/oxidized/model/moxa.rb`, copied into the container's
+`~/.config/oxidized/model/` at every start. Set the NAS model to `moxa`.
+
+| Series | Firmware | Status |
+|---|---|---|
+| EDS-G516E | V6.7 | Verified (SSH) |
+| Other EDS / IKS series with the same CLI (`terminal length 0`, `show running-config`) | V6.x | Expected to work, not verified |
+
+- The account needs read access to `show running-config`. A RADIUS login
+  through ZeroRadius works like a local user.
+- Stored: `show version` (as a comment) and `show running-config`.
+- Removed before storing: the `Building configuration ...` line and the
+  passwords, RADIUS/TACACS+ shared keys and SNMP communities
+  (`remove_secret`).
+- No volatile lines: two exports without a change are identical, so an
+  unchanged switch makes no commit.
+- The switch accepts one SSH session at a time and refuses logins for 15–30 s
+  after a failed one: a wrong password in the credential profile shows as a
+  connection failure for the next runs too.
 
 An enable secret in the credential profile is used as `enable` for models
 that need it (Cisco IOS, Aruba).

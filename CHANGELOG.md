@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Moxa model for config backup** (#268): ZeroRadius ships an Oxidized model
+  for Moxa managed switches (model `moxa`), verified on EDS-G516E firmware
+  V6.7. Passwords, shared keys and SNMP communities are removed, and an
+  unchanged switch makes no commit.
 - **Config backup on change** (#267): a configuration-change syslog message
   (Cisco `%SYS-5-CONFIG_I`, NX-OS `%VSHD-5-VSHD_SYSLOG_CONFIG_I`, MikroTik
   `... added/changed/removed by <user>`) from a NAS with Backup on asks
