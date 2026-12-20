@@ -1,0 +1,563 @@
+"""Device access module (#265): credential profiles, NAS management data, bulk."""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models.models import (
+    AppAuditLog,
+    CredentialProfile,
+    Module,
+    Nas,
+    NasCategory,
+    NasManagement,
+)
+
+PASSWORD = "Sup3r-Secret-Pass-9f2c"
+ENABLE = "Enabl3-Secret-77ab"
+NEW_PASSWORD = "Rotated-Pass-0000-xyz"
+
+
+def auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def assert_no_secret(resp) -> None:
+    for secret in (PASSWORD, ENABLE, NEW_PASSWORD):
+        assert secret not in resp.text
+
+
+@pytest.fixture
+async def maker(test_engine):
+    m = async_sessionmaker(bind=test_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def wipe():
+        async with m() as db:
+            await db.execute(delete(NasManagement))
+            await db.execute(delete(CredentialProfile))
+            await db.execute(delete(Module))
+            await db.execute(delete(Nas).where(Nas.nasname.like("192.0.2.%")))
+            await db.execute(delete(NasCategory).where(NasCategory.name.like("DA_%")))
+            await db.commit()
+
+    await wipe()
+    yield m
+    await wipe()
+
+
+@pytest.fixture
+def vault_key(monkeypatch):
+    key = Fernet.generate_key().decode()
+    monkeypatch.setenv("ZR_VAULT_KEY", key)
+    return key
+
+
+@pytest.fixture
+async def enabled(maker, vault_key):
+    async with maker() as db:
+        db.add(Module(key="device_access", enabled=True, updated_by="t"))
+        await db.commit()
+
+
+async def make_category(maker) -> int:
+    async with maker() as db:
+        cat = NasCategory(name=f"DA_{uuid.uuid4().hex[:6]}", criticality="standard")
+        db.add(cat)
+        await db.commit()
+        return cat.id
+
+
+async def make_nas(maker, nasname: str, category_id: int | None = None) -> int:
+    async with maker() as db:
+        nas = Nas(nasname=nasname, shortname="sw", secret="radius-secret", type="cisco",
+                  category_id=category_id)
+        db.add(nas)
+        await db.commit()
+        return nas.id
+
+
+async def create_profile(client, token, name="core", **extra):
+    body = {"name": name, "username": "netops", "password": PASSWORD, **extra}
+    return await client.post("/device-access/credential-profiles", json=body, headers=auth(token))
+
+
+async def last_audit(maker, table: str) -> AppAuditLog:
+    async with maker() as db:
+        return (
+            await db.execute(
+                select(AppAuditLog).where(AppAuditLog.table_affected == table)
+                .order_by(AppAuditLog.id.desc())
+            )
+        ).scalars().first()
+
+
+# ── module gating ─────────────────────────────────────────────────────────────
+
+
+async def test_routes_are_404_while_the_module_is_disabled(async_client, superadmin_token, maker, vault_key):
+    resp = await async_client.get("/device-access/credential-profiles", headers=auth(superadmin_token))
+
+    assert resp.status_code == 404
+
+
+async def test_routes_are_503_when_enabled_without_a_key(async_client, superadmin_token, maker, monkeypatch):
+    async with maker() as db:
+        db.add(Module(key="device_access", enabled=True, updated_by="t"))
+        await db.commit()
+    monkeypatch.delenv("ZR_VAULT_KEY", raising=False)
+
+    resp = await async_client.get("/device-access/nas", headers=auth(superadmin_token))
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "Vault key not configured: ZR_VAULT_KEY is not set"
+
+
+async def test_enabling_the_module_without_a_key_is_refused(async_client, superadmin_token, maker, monkeypatch):
+    monkeypatch.delenv("ZR_VAULT_KEY", raising=False)
+
+    resp = await async_client.put("/modules/device_access", json={"enabled": True}, headers=auth(superadmin_token))
+
+    assert resp.status_code == 409
+    assert "ZR_VAULT_KEY" in resp.json()["detail"]
+    async with maker() as db:
+        assert await db.get(Module, "device_access") is None
+
+
+async def test_enabling_with_a_key_works(async_client, superadmin_token, maker, vault_key):
+    resp = await async_client.put("/modules/device_access", json={"enabled": True}, headers=auth(superadmin_token))
+
+    assert resp.status_code == 200
+    assert resp.json()["enabled"] is True
+
+
+@pytest.mark.parametrize("dependent", ["config_backup", "credential_rotation"])
+async def test_dependent_modules_need_device_access(async_client, superadmin_token, maker, vault_key, dependent):
+    refused = await async_client.put(f"/modules/{dependent}", json={"enabled": True}, headers=auth(superadmin_token))
+    await async_client.put("/modules/device_access", json={"enabled": True}, headers=auth(superadmin_token))
+    allowed = await async_client.put(f"/modules/{dependent}", json={"enabled": True}, headers=auth(superadmin_token))
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "Enable Device access first"
+    assert allowed.status_code == 200
+
+
+async def test_device_access_cannot_be_disabled_while_a_dependent_is_on(async_client, superadmin_token, maker, vault_key):
+    await async_client.put("/modules/device_access", json={"enabled": True}, headers=auth(superadmin_token))
+    await async_client.put("/modules/config_backup", json={"enabled": True}, headers=auth(superadmin_token))
+
+    resp = await async_client.put("/modules/device_access", json={"enabled": False}, headers=auth(superadmin_token))
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Disable Config backup first"
+
+
+async def test_disabling_a_module_never_needs_the_key(async_client, superadmin_token, maker, enabled, monkeypatch):
+    monkeypatch.delenv("ZR_VAULT_KEY", raising=False)
+
+    resp = await async_client.put("/modules/device_access", json={"enabled": False}, headers=auth(superadmin_token))
+
+    assert resp.status_code == 200
+
+
+# ── credential profiles ───────────────────────────────────────────────────────
+
+
+async def test_create_profile_never_returns_secrets(async_client, superadmin_token, maker, enabled):
+    resp = await create_profile(async_client, superadmin_token, enable_secret=ENABLE, description="core switches")
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["name"] == "core"
+    assert body["username"] == "netops"
+    assert body["has_password"] is True
+    assert body["has_enable_secret"] is True
+    assert body["nas_count"] == 0
+    assert "password" not in body and "enable_secret" not in body
+    assert_no_secret(resp)
+    listed = await async_client.get("/device-access/credential-profiles", headers=auth(superadmin_token))
+    assert listed.status_code == 200
+    assert [p["name"] for p in listed.json()] == ["core"]
+    assert_no_secret(listed)
+
+
+async def test_stored_credentials_are_not_clear_text(async_client, superadmin_token, maker, enabled):
+    await create_profile(async_client, superadmin_token, enable_secret=ENABLE)
+
+    async with maker() as db:
+        rows = (await db.execute(text("SELECT * FROM credential_profiles"))).mappings().all()
+    dump = json.dumps([dict(r) for r in rows], default=str)
+    assert PASSWORD not in dump
+    assert ENABLE not in dump
+    assert "netops" not in dump
+
+
+async def test_profile_create_is_audited_without_secrets(async_client, superadmin_token, maker, enabled):
+    await create_profile(async_client, superadmin_token, enable_secret=ENABLE)
+
+    entry = await last_audit(maker, "credential_profiles")
+    assert entry.action == "credential_profile_create"
+    assert entry.target_user == "core"
+    assert entry.admin_user == "test_superadmin"
+    stored = f"{entry.old_value} {entry.new_value}"
+    assert PASSWORD not in stored and ENABLE not in stored
+    assert json.loads(entry.new_value)["fields"] == ["username", "password", "enable_secret"]
+
+
+async def test_admin_can_list_but_not_write_profiles(async_client, admin_token, superadmin_token, maker, enabled):
+    created = await create_profile(async_client, superadmin_token)
+    pid = created.json()["id"]
+
+    assert (await async_client.get("/device-access/credential-profiles", headers=auth(admin_token))).status_code == 200
+    assert (await create_profile(async_client, admin_token, name="x")).status_code == 403
+    assert (await async_client.put(f"/device-access/credential-profiles/{pid}", json={"name": "y"},
+                                   headers=auth(admin_token))).status_code == 403
+    assert (await async_client.delete(f"/device-access/credential-profiles/{pid}",
+                                      headers=auth(admin_token))).status_code == 403
+
+
+@pytest.mark.parametrize("token", ["helpdesk_token", "auditor_token", "readonly_token"])
+async def test_other_roles_cannot_read(async_client, maker, enabled, request, token):
+    resp = await async_client.get("/device-access/credential-profiles", headers=auth(request.getfixturevalue(token)))
+
+    assert resp.status_code == 403
+
+
+async def test_duplicate_profile_name_is_409(async_client, superadmin_token, maker, enabled):
+    await create_profile(async_client, superadmin_token)
+
+    resp = await create_profile(async_client, superadmin_token)
+
+    assert resp.status_code == 409
+
+
+async def test_update_without_password_keeps_it_and_empty_enable_clears(async_client, superadmin_token, maker, enabled):
+    from app.services.device_access import reveal_credentials
+
+    pid = (await create_profile(async_client, superadmin_token, enable_secret=ENABLE)).json()["id"]
+    nas_id = await make_nas(maker, "192.0.2.50")
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "credential_profile_id": pid, "backup_enabled": True},
+                           headers=auth(superadmin_token))
+
+    resp = await async_client.put(f"/device-access/credential-profiles/{pid}",
+                                  json={"description": "edited", "enable_secret": ""},
+                                  headers=auth(superadmin_token))
+
+    assert resp.status_code == 200
+    assert resp.json()["has_password"] is True
+    assert resp.json()["has_enable_secret"] is False
+    assert resp.json()["nas_count"] == 1
+    entry = await last_audit(maker, "credential_profiles")
+    assert entry.action == "credential_profile_update"
+    assert json.loads(entry.new_value)["fields"] == ["description", "enable_secret"]
+    async with maker() as db:
+        creds = await reveal_credentials(db, nas_id, actor="test", purpose="unit test")
+    assert creds.password == PASSWORD
+    assert creds.enable_secret is None
+
+
+async def test_update_password_changes_it(async_client, superadmin_token, maker, enabled):
+    from app.services.device_access import reveal_credentials
+
+    pid = (await create_profile(async_client, superadmin_token)).json()["id"]
+    nas_id = await make_nas(maker, "192.0.2.51")
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "credential_profile_id": pid, "backup_enabled": False},
+                           headers=auth(superadmin_token))
+
+    resp = await async_client.put(f"/device-access/credential-profiles/{pid}", json={"password": NEW_PASSWORD},
+                                  headers=auth(superadmin_token))
+
+    assert_no_secret(resp)
+    async with maker() as db:
+        assert (await reveal_credentials(db, nas_id, actor="t", purpose="p")).password == NEW_PASSWORD
+
+
+async def test_profile_in_use_cannot_be_deleted(async_client, superadmin_token, maker, enabled):
+    pid = (await create_profile(async_client, superadmin_token)).json()["id"]
+    nas_id = await make_nas(maker, "192.0.2.52")
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "credential_profile_id": pid, "backup_enabled": False},
+                           headers=auth(superadmin_token))
+
+    in_use = await async_client.delete(f"/device-access/credential-profiles/{pid}", headers=auth(superadmin_token))
+    await async_client.delete(f"/device-access/nas/{nas_id}", headers=auth(superadmin_token))
+    freed = await async_client.delete(f"/device-access/credential-profiles/{pid}", headers=auth(superadmin_token))
+
+    assert in_use.status_code == 409
+    assert freed.status_code == 204
+    assert (await last_audit(maker, "credential_profiles")).action == "credential_profile_delete"
+
+
+# ── service reads ─────────────────────────────────────────────────────────────
+
+
+async def test_service_read_is_audited(async_client, superadmin_token, maker, enabled):
+    from app.services.device_access import reveal_credentials
+
+    pid = (await create_profile(async_client, superadmin_token, enable_secret=ENABLE)).json()["id"]
+    nas_id = await make_nas(maker, "192.0.2.53")
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "credential_profile_id": pid, "backup_enabled": True},
+                           headers=auth(superadmin_token))
+
+    async with maker() as db:
+        creds = await reveal_credentials(db, nas_id, actor="oxidized", purpose="config backup")
+
+    assert (creds.username, creds.password, creds.enable_secret) == ("netops", PASSWORD, ENABLE)
+    entry = await last_audit(maker, "credential_profiles")
+    assert entry.action == "credential_read"
+    assert entry.admin_user == "oxidized"
+    assert entry.target_user == "192.0.2.53"
+    assert json.loads(entry.new_value) == {"profile": "core", "purpose": "config backup"}
+
+
+async def test_service_read_of_unmanaged_nas_fails(maker, enabled):
+    from app.services.device_access import NoCredentials, reveal_credentials
+
+    nas_id = await make_nas(maker, "192.0.2.54")
+
+    async with maker() as db:
+        with pytest.raises(NoCredentials):
+            await reveal_credentials(db, nas_id, actor="t", purpose="p")
+
+
+# ── NAS management data ───────────────────────────────────────────────────────
+
+
+async def test_nas_list_includes_unmanaged_nas(async_client, admin_token, maker, enabled):
+    cat = await make_category(maker)
+    nas_id = await make_nas(maker, "192.0.2.60", category_id=cat)
+
+    resp = await async_client.get(f"/device-access/nas?category_id={cat}", headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 1
+    item = body["items"][0]
+    assert item["nas_id"] == nas_id
+    assert item["managed"] is False
+    assert item["vendor"] is None
+    assert item["effective_mgmt_ip"] == "192.0.2.60"
+
+
+async def test_put_management_data_with_defaults(async_client, admin_token, superadmin_token, maker, enabled):
+    pid = (await create_profile(async_client, superadmin_token)).json()["id"]
+    nas_id = await make_nas(maker, "192.0.2.61/32")
+
+    resp = await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                                  "protocol": "telnet", "credential_profile_id": pid, "backup_enabled": True},
+                                  headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    item = resp.json()
+    assert item["managed"] is True
+    assert item["mgmt_ip"] is None
+    assert item["effective_mgmt_ip"] == "192.0.2.61"
+    assert item["port"] is None
+    assert item["effective_port"] == 23
+    assert item["credential_profile_name"] == "core"
+    assert item["updated_by"] == "test_admin"
+    entry = await last_audit(maker, "nas_management")
+    assert entry.action == "nas_management_update"
+    assert entry.target_user == "192.0.2.61/32"
+
+
+async def test_put_with_explicit_ip_and_port(async_client, admin_token, maker, enabled):
+    nas_id = await make_nas(maker, "192.0.2.62")
+
+    resp = await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "mikrotik", "model": "routeros",
+                                  "mgmt_ip": "198.51.100.7", "protocol": "ssh", "port": 2222,
+                                  "backup_enabled": False}, headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    assert resp.json()["effective_mgmt_ip"] == "198.51.100.7"
+    assert resp.json()["effective_port"] == 2222
+
+
+@pytest.mark.parametrize("bad", [{"protocol": "http"}, {"mgmt_ip": "not-an-ip"}, {"port": 70000}, {"vendor": ""}])
+async def test_put_validates_fields(async_client, admin_token, maker, enabled, bad):
+    nas_id = await make_nas(maker, "192.0.2.63")
+    body = {"vendor": "cisco", "model": "ios", "protocol": "ssh", "backup_enabled": False, **bad}
+
+    resp = await async_client.put(f"/device-access/nas/{nas_id}", json=body, headers=auth(admin_token))
+
+    assert resp.status_code == 422
+
+
+async def test_put_unknown_nas_or_profile(async_client, admin_token, maker, enabled):
+    nas_id = await make_nas(maker, "192.0.2.64")
+    body = {"vendor": "cisco", "model": "ios", "protocol": "ssh", "backup_enabled": False}
+
+    unknown_nas = await async_client.put("/device-access/nas/999999", json=body, headers=auth(admin_token))
+    unknown_profile = await async_client.put(f"/device-access/nas/{nas_id}",
+                                             json={**body, "credential_profile_id": 999999},
+                                             headers=auth(admin_token))
+
+    assert unknown_nas.status_code == 404
+    assert unknown_profile.status_code == 422
+
+
+async def test_delete_management_keeps_the_nas(async_client, admin_token, maker, enabled):
+    nas_id = await make_nas(maker, "192.0.2.65")
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "backup_enabled": False}, headers=auth(admin_token))
+
+    resp = await async_client.delete(f"/device-access/nas/{nas_id}", headers=auth(admin_token))
+
+    assert resp.status_code == 204
+    async with maker() as db:
+        assert await db.get(NasManagement, nas_id) is None
+        assert await db.get(Nas, nas_id) is not None
+
+
+async def test_deleting_a_nas_removes_its_management_data(async_client, admin_token, superadmin_token, maker, enabled):
+    nas_id = await make_nas(maker, "192.0.2.66")
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "backup_enabled": False}, headers=auth(admin_token))
+
+    resp = await async_client.delete(f"/nas/{nas_id}", headers=auth(superadmin_token))
+
+    assert resp.status_code in (200, 204)
+    async with maker() as db:
+        assert await db.get(NasManagement, nas_id) is None
+
+
+async def test_nas_api_is_unchanged_by_management_data(async_client, admin_token, maker, enabled):
+    nas_id = await make_nas(maker, "192.0.2.67")
+    before = (await async_client.get(f"/nas/{nas_id}", headers=auth(admin_token))).json()
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "backup_enabled": False}, headers=auth(admin_token))
+
+    after = (await async_client.get(f"/nas/{nas_id}", headers=auth(admin_token))).json()
+
+    assert after == before
+
+
+# ── bulk ──────────────────────────────────────────────────────────────────────
+
+
+async def test_bulk_by_category(async_client, admin_token, superadmin_token, maker, enabled):
+    pid = (await create_profile(async_client, superadmin_token)).json()["id"]
+    cat = await make_category(maker)
+    a = await make_nas(maker, "192.0.2.70", category_id=cat)
+    b = await make_nas(maker, "192.0.2.71", category_id=cat)
+    other = await make_nas(maker, "192.0.2.72")
+    await async_client.put(f"/device-access/nas/{a}", json={"vendor": "aruba", "model": "aoscx",
+                           "protocol": "ssh", "port": 2200, "backup_enabled": False}, headers=auth(admin_token))
+
+    resp = await async_client.post("/device-access/nas/bulk", json={"category_id": cat, "vendor": "cisco",
+                                   "model": "ios", "credential_profile_id": pid, "backup_enabled": True},
+                                   headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    assert resp.json() == {"created": 1, "updated": 1}
+    async with maker() as db:
+        ma, mb = await db.get(NasManagement, a), await db.get(NasManagement, b)
+        assert (ma.vendor, ma.port, ma.credential_profile_id, ma.backup_enabled) == ("cisco", 2200, pid, True)
+        assert (mb.vendor, mb.protocol, mb.backup_enabled) == ("cisco", "ssh", True)
+        assert await db.get(NasManagement, other) is None
+
+
+async def test_bulk_by_category_needs_vendor_and_model_for_new_rows(async_client, admin_token, maker, enabled):
+    cat = await make_category(maker)
+    await make_nas(maker, "192.0.2.73", category_id=cat)
+
+    resp = await async_client.post("/device-access/nas/bulk", json={"category_id": cat, "backup_enabled": True},
+                                   headers=auth(admin_token))
+
+    assert resp.status_code == 422
+
+
+CSV = (
+    "nasname;vendor;model;mgmt_ip;protocol;port;credential_profile;backup_enabled\n"
+    "192.0.2.80;cisco;ios;;ssh;;core;yes\n"
+    "192.0.2.81;mikrotik;routeros;198.51.100.9;ssh;2222;;no\n"
+    "192.0.2.99;cisco;ios;;ssh;;core;yes\n"
+    "192.0.2.80;cisco;ios;;ssh;;nope;yes\n"
+    "192.0.2.82;cisco;ios;;ftp;;core;yes\n"
+    "192.0.2.83;cisco;ios;;ssh;;nope;yes\n"
+)
+
+
+async def post_csv(client, token, content: str, dry_run: bool = False):
+    return await client.post(f"/device-access/nas/bulk/csv?dry_run={str(dry_run).lower()}",
+                             files={"file": ("m.csv", content.encode(), "text/csv")}, headers=auth(token))
+
+
+async def test_bulk_csv_dry_run_changes_nothing(async_client, admin_token, superadmin_token, maker, enabled):
+    await create_profile(async_client, superadmin_token)
+    for ip in ("192.0.2.80", "192.0.2.81", "192.0.2.82", "192.0.2.83"):
+        await make_nas(maker, ip)
+
+    resp = await post_csv(async_client, admin_token, CSV, dry_run=True)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["dry_run"] is True
+    assert (body["created"], body["updated"]) == (2, 0)
+    assert [(e["row"], e["error"]) for e in body["errors"]] == [
+        (3, "NAS not found"),
+        (4, "duplicate nasname in file"),
+        (5, "protocol must be ssh or telnet"),
+        (6, "Unknown credential profile: nope"),
+    ]
+    async with maker() as db:
+        assert (await db.execute(select(NasManagement))).scalars().all() == []
+
+
+async def test_bulk_csv_applies_valid_rows(async_client, admin_token, superadmin_token, maker, enabled):
+    pid = (await create_profile(async_client, superadmin_token)).json()["id"]
+    ids = {ip: await make_nas(maker, ip) for ip in ("192.0.2.80", "192.0.2.81", "192.0.2.82", "192.0.2.83")}
+
+    resp = await post_csv(async_client, admin_token, CSV)
+
+    assert resp.status_code == 200
+    assert (resp.json()["created"], resp.json()["updated"]) == (2, 0)
+    async with maker() as db:
+        m80 = await db.get(NasManagement, ids["192.0.2.80"])
+        m81 = await db.get(NasManagement, ids["192.0.2.81"])
+        assert (m80.credential_profile_id, m80.backup_enabled) == (pid, True)
+        assert (m81.mgmt_ip, m81.port, m81.credential_profile_id) == ("198.51.100.9", 2222, None)
+        assert await db.get(NasManagement, ids["192.0.2.82"]) is None
+        assert await db.get(NasManagement, ids["192.0.2.83"]) is None
+    entry = await last_audit(maker, "nas_management")
+    assert entry.action == "nas_management_bulk_csv"
+
+
+async def test_bulk_csv_missing_header_is_422(async_client, admin_token, maker, enabled):
+    resp = await post_csv(async_client, admin_token, "nasname,vendor\n192.0.2.80,cisco\n")
+
+    assert resp.status_code == 422
+    assert "model" in resp.json()["detail"]
+
+
+async def test_bulk_template(async_client, admin_token, maker, enabled):
+    resp = await async_client.get("/device-access/nas/bulk/template", headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    assert resp.text.splitlines()[0] == "nasname,vendor,model,mgmt_ip,protocol,port,credential_profile,backup_enabled"
+
+
+@pytest.mark.parametrize("field", ["password", "enable_secret", "username"])
+async def test_rejected_secret_is_not_echoed(async_client, superadmin_token, maker, enabled, field):
+    long_secret = "LeakMe-" + "x" * 300
+    body = {"name": "core", "username": "netops", "password": PASSWORD, field: long_secret}
+
+    resp = await async_client.post("/device-access/credential-profiles", json=body, headers=auth(superadmin_token))
+
+    assert resp.status_code == 422
+    assert "LeakMe" not in resp.text
+    assert field in resp.text
+
+
+async def test_empty_password_is_rejected(async_client, superadmin_token, maker, enabled):
+    resp = await create_profile(async_client, superadmin_token, password="")
+
+    assert resp.status_code == 422

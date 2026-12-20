@@ -23,6 +23,7 @@ from app.routers import (
     metrics,
     notifications,
     modules,
+    device_access,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -458,6 +459,7 @@ app.include_router(nodes.router)
 app.include_router(notifications.router)
 app.include_router(metrics.router)
 app.include_router(modules.router)
+app.include_router(device_access.router)
 
 
 # ---------------------------------------------------------------------------

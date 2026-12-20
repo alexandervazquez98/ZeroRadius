@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models.models import AppAuditLog, Module
 from app.services.modules import MODULES, require_module
 
-KEYS = ["config_backup", "credential_rotation", "change_control", "compliance"]
+KEYS = ["device_access", "config_backup", "credential_rotation", "change_control", "compliance"]
 
 
 def auth(token: str) -> dict:
@@ -81,11 +81,11 @@ async def test_superadmin_enables_a_module_and_it_is_audited(
 
 async def test_disabling_records_old_and_new_state(async_client, superadmin_token, clean_modules):
     await async_client.put(
-        "/modules/config_backup", json={"enabled": True}, headers=auth(superadmin_token)
+        "/modules/change_control", json={"enabled": True}, headers=auth(superadmin_token)
     )
 
     resp = await async_client.put(
-        "/modules/config_backup", json={"enabled": False}, headers=auth(superadmin_token)
+        "/modules/change_control", json={"enabled": False}, headers=auth(superadmin_token)
     )
 
     assert resp.status_code == 200

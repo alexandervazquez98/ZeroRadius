@@ -390,6 +390,37 @@ CREATE TABLE IF NOT EXISTS modules (
     updated_by VARCHAR(50) NOT NULL
 ) ENGINE=InnoDB;
 
+-- Device access module (#265): credential profiles. Username, password and
+-- enable secret are Fernet tokens; the key is ZR_VAULT_KEY, never stored here.
+CREATE TABLE IF NOT EXISTS credential_profiles (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(64) NOT NULL UNIQUE,
+    description VARCHAR(255) NULL,
+    username_enc TEXT NOT NULL,
+    password_enc TEXT NOT NULL,
+    enable_secret_enc TEXT NULL,
+    updated_at DATETIME(6) NOT NULL,        -- UTC
+    updated_by VARCHAR(50) NOT NULL
+) ENGINE=InnoDB;
+
+-- Device access module (#265): how each NAS is managed, one-to-one with nas.
+CREATE TABLE IF NOT EXISTS nas_management (
+    nas_id INT NOT NULL PRIMARY KEY,
+    vendor VARCHAR(32) NOT NULL,
+    model VARCHAR(32) NOT NULL,             -- Oxidized model
+    mgmt_ip VARCHAR(45) NULL,               -- NULL: address in nas.nasname
+    protocol VARCHAR(8) NOT NULL DEFAULT 'ssh',  -- ssh | telnet
+    port INT NULL,                          -- NULL: protocol default
+    credential_profile_id INT NULL,
+    backup_enabled TINYINT(1) NOT NULL DEFAULT 0,
+    updated_at DATETIME(6) NOT NULL,        -- UTC
+    updated_by VARCHAR(50) NOT NULL,
+    INDEX idx_nas_management_profile (credential_profile_id),
+    CONSTRAINT fk_nas_management_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE,
+    CONSTRAINT fk_nas_management_profile FOREIGN KEY (credential_profile_id)
+        REFERENCES credential_profiles(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
 -- IAM & NAC RBAC tables
 
 CREATE TABLE IF NOT EXISTS network_segments (

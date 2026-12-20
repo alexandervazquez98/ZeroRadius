@@ -770,3 +770,59 @@ class Module(Base):
         default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
     )
     updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
+
+
+# Device access module (#265): credential profiles for logging in to NAS.
+# Username, password and enable secret are Fernet tokens (app.services.vault);
+# the key lives in ZR_VAULT_KEY, never in the database.
+class CredentialProfile(Base):
+    __tablename__ = "credential_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    description: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    username_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    password_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    enable_secret_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # UTC.
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+    )
+    updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
+
+
+# Device access module (#265): how each NAS is managed. One-to-one with nas;
+# FreeRADIUS's nas table is not changed.
+class NasManagement(Base):
+    __tablename__ = "nas_management"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True
+    )
+    vendor: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Oxidized model name (ios, nxos, aoscx, routeros, ...).
+    model: Mapped[str] = mapped_column(String(32), nullable=False)
+    # NULL: the address in nas.nasname.
+    mgmt_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    # ssh | telnet
+    protocol: Mapped[str] = mapped_column(String(8), nullable=False, default="ssh")
+    # NULL: the protocol's default port.
+    port: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    credential_profile_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        ForeignKey("credential_profiles.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    backup_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    # UTC.
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+    )
+    updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
