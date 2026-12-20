@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.13.1] - 2026-12-20
+
 ### Documentation
 
 - Upgrade runbook (`docs/upgrade-runbook.md`): the order to apply a release in
