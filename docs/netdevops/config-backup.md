@@ -124,8 +124,8 @@ Only models that log in over SSH or Telnet work: the Oxidized `cambium` model
 ### Moxa
 
 Stock Oxidized has no Moxa model, so ZeroRadius ships one:
-`scripts/oxidized/model/moxa.rb`, mounted read-only into the container at
-`~/.config/oxidized/model/`. Set the NAS model to `moxa`.
+`scripts/oxidized/model/moxa.rb`, copied into the container's
+`~/.config/oxidized/model/` at every start. Set the NAS model to `moxa`.
 
 | Series | Firmware | Status |
 |---|---|---|
