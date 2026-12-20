@@ -846,5 +846,10 @@ class NasBackupStatus(Base):
         MySQLDATETIME(fsp=6), nullable=True
     )
     last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # UTC. First failure since the last success (#269): one notification per
+    # failure streak. NULL while backups succeed.
+    failing_since: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
     # Git commit of the last stored change.
     last_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

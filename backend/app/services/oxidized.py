@@ -182,6 +182,7 @@ async def oxidized_worker(
     start: Callable[[], None] = start_container,
     stop: Callable[[], None] = stop_container,
     reload: Callable[[], None] = reload_nodes,
+    housekeeping: Optional[Callable[[], Awaitable[None]]] = None,
     interval: float = WORKER_INTERVAL_SECONDS,
 ) -> None:
     """Keep Oxidized running and its node list current until cancelled."""
@@ -200,6 +201,13 @@ async def oxidized_worker(
             except Exception as exc:
                 # Docker or Oxidized not ready, or the database busy: retry next pass.
                 logger.warning("Config backup: node list reload failed: %s", exc)
+            if housekeeping is not None:
+                try:
+                    await housekeeping()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Config backup: stale backup check failed: %s", exc)
             await asyncio.sleep(interval)
     finally:
         try:
@@ -218,8 +226,16 @@ def _session_fingerprint():
     return fingerprint
 
 
+async def _notify_stale() -> None:
+    from app.db.session import SessionLocal  # type: ignore[attr-defined]
+    from app.services.config_history import notify_stale
+
+    async with SessionLocal() as db:
+        await notify_stale(db)
+
+
 async def _run_worker() -> None:
-    await oxidized_worker(fingerprint=_session_fingerprint())
+    await oxidized_worker(fingerprint=_session_fingerprint(), housekeeping=_notify_stale)
 
 
 async def _stop_when_disabled() -> None:
