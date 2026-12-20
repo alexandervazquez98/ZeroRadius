@@ -26,6 +26,7 @@ SCRIPT = REPO_ROOT / "scripts" / "deploy" / "update-agent.sh"
 INSTALLER = REPO_ROOT / "scripts" / "deploy" / "install-update-agent.sh"
 
 USER = getpass.getuser()
+PROGRESS_IMAGES = "zeroradius-radius zeroradius-syslog"
 IMAGES = {"radius-server": "zeroradius-radius", "radius-syslog": "zeroradius-syslog"}
 
 FAKE_DOCKER = r'''#!{python}
@@ -70,7 +71,9 @@ elif args[0] == "tag":
         code = 1
 elif args[0] == "inspect":
     name = args[-1]
-    if "Config.Image" in text:
+    if cfg.get("inspect_fails"):
+        code = 1
+    elif "Config.Image" in text:
         out = {{"radius-server": "zeroradius-radius", "radius-syslog": "zeroradius-syslog"}}[name] + "\n"
     elif "{{{{.Image}}}}" in text:
         out = "sha256:id-" + name + "\n"
@@ -296,6 +299,22 @@ def test_a_refused_order_is_reported_failed_and_changes_nothing(tmp_path, fields
     node.assert_nothing_changed()
 
 
+def test_a_transient_fetch_failure_is_retried_not_reported(tmp_path):
+    node = Node(tmp_path)
+    _git(node.repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    proc = node.run()
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "cannot fetch tags" in _result(proc)
+    assert node.report is None
+    node.assert_nothing_changed()
+    # The same for an order that is already claimed.
+    _running(node)
+    proc = node.run()
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert node.report == "7:claim"
+    assert not (node.report_dir / "progress").exists()
+
+
 def test_a_dirty_worktree_refuses_the_order(tmp_path):
     node = Node(tmp_path)
     (node.repo / "VERSION.txt").write_text("edited\n")
@@ -423,6 +442,9 @@ def test_progress_is_written_before_anything_changes(tmp_path):
     proc.kill()
     proc.communicate()
     assert progress[:2] == ["7", "1.0.0"]
+    assert progress[3:] == ["zeroradius-radius", "zeroradius-syslog"]
+    # Written only after every rollback tag succeeded.
+    assert len(node.calls_with("tag")) == 2
 
 
 def test_dry_run_of_a_running_order_prints_the_plan_and_changes_nothing(tmp_path):
@@ -575,7 +597,7 @@ def test_progress_file_at_start_rolls_back_first(tmp_path):
     # A previous run died after checking out v1.1.0 and starting it.
     _git(node.repo, "checkout", "-q", "--detach", "v1.1.0")
     (tmp_path / "state.json").write_text(json.dumps({"deployed": "new"}))
-    (node.report_dir / "progress").write_text(f"7 1.0.0 {node.old_commit}\n")
+    (node.report_dir / "progress").write_text(f"7 1.0.0 {node.old_commit} {PROGRESS_IMAGES}\n")
 
     proc = node.run()
 
@@ -592,7 +614,7 @@ def test_progress_file_at_start_rolls_back_first(tmp_path):
 
 def test_progress_of_an_order_already_reported_succeeded_is_just_removed(tmp_path):
     node = Node(tmp_path, order=None, report="7:succeeded")
-    (node.report_dir / "progress").write_text(f"7 1.0.0 {node.old_commit}\n")
+    (node.report_dir / "progress").write_text(f"7 1.0.0 {node.old_commit} {PROGRESS_IMAGES}\n")
     proc = node.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert not (node.report_dir / "progress").exists()
@@ -601,13 +623,97 @@ def test_progress_of_an_order_already_reported_succeeded_is_just_removed(tmp_pat
     assert not node.calls_with("compose")
 
 
-def test_unreadable_progress_stops_without_touching_the_stack(tmp_path):
+def test_unreadable_progress_with_a_readable_order_is_reported_failed_and_moved_aside(tmp_path):
+    node = _running(Node(tmp_path))
+    (node.report_dir / "progress").write_text("7 garbage\n")
+    proc = node.run()
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "progress is unreadable" in _result(proc)
+    assert node.report == "7:failed"
+    assert not (node.report_dir / "progress").exists()
+    assert (node.report_dir / "progress.bad").read_text() == "7 garbage\n"
+    assert not node.calls_with("compose")
+    # The next run is not stuck on it.
+    assert node.run().returncode == 0
+
+
+def test_unreadable_progress_without_an_order_id_is_moved_aside(tmp_path):
     node = Node(tmp_path)
     (node.report_dir / "progress").write_text("garbage\n")
     proc = node.run()
     assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "progress is unreadable" in _result(proc)
-    assert not node.calls_with("compose")
+    assert node.report is None
+    assert (node.report_dir / "progress.bad").exists()
+    assert not (node.report_dir / "progress").exists()
+
+
+def test_recovery_without_the_rollback_tags_reports_failed_and_clears_progress(tmp_path):
+    # A crash after the progress file but before the tags existed (B2 probe 1).
+    node = _running(Node(tmp_path, tag_fails=True))
+    _git(node.repo, "checkout", "-q", "--detach", "v1.1.0")
+    (node.report_dir / "progress").write_text(f"7 1.0.0 {node.old_commit} {PROGRESS_IMAGES}\n")
+
+    proc = node.run()
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "rollback-v1.0.0" in _result(proc)
+    assert node.report == "7:failed"
+    assert not (node.report_dir / "progress").exists()
+    assert node.head == node.old_commit
+    assert not node.calls_with("compose", "up")
+
+
+def test_recovery_does_not_depend_on_the_running_containers(tmp_path):
+    # `up -d` killed mid-recreate: radius-server is gone (B2 probe 2).
+    node = _running(Node(tmp_path, inspect_fails=True))
+    _git(node.repo, "checkout", "-q", "--detach", "v1.1.0")
+    (tmp_path / "state.json").write_text(json.dumps({"deployed": "new"}))
+    (node.report_dir / "progress").write_text(f"7 1.0.0 {node.old_commit} {PROGRESS_IMAGES}\n")
+
+    proc = node.run()
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert node.report == "7:rolled_back"
+    assert not (node.report_dir / "progress").exists()
+    assert node.head == node.old_commit
+    assert ["tag", "zeroradius-radius:rollback-v1.0.0", "zeroradius-radius:latest"] in node.calls
+    assert ["tag", "zeroradius-syslog:rollback-v1.0.0", "zeroradius-syslog:latest"] in node.calls
+
+
+def test_a_stale_lock_does_not_block_crash_recovery(tmp_path):
+    # A run killed with SIGKILL leaves its lock behind (B1 probe).
+    for n, owner in enumerate([None, "999999", "garbage"]):
+        node = _running(Node(tmp_path / f"n{n}") if (tmp_path / f"n{n}").mkdir() is None else None)
+        _git(node.repo, "checkout", "-q", "--detach", "v1.1.0")
+        (node.tmp / "state.json").write_text(json.dumps({"deployed": "new"}))
+        (node.report_dir / "progress").write_text(f"7 1.0.0 {node.old_commit} {PROGRESS_IMAGES}\n")
+        lock = node.repo / ".update-agent.lock"
+        lock.mkdir()
+        if owner:
+            (lock / "pid").write_text(owner + "\n")
+
+        proc = node.run()
+
+        assert proc.returncode == 3, proc.stdout + proc.stderr
+        assert node.report == "7:rolled_back"
+        assert not (node.report_dir / "progress").exists()
+        assert node.head == node.old_commit
+        assert not lock.exists()
+
+
+def test_the_lock_records_the_owner_pid(tmp_path):
+    node = _running(Node(tmp_path, build_sleep=20))
+    proc = subprocess.Popen(
+        ["bash", str(SCRIPT)], env=node.env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    deadline = time.time() + 20
+    while not node.calls_with("compose", "build"):
+        assert time.time() < deadline, "build never started"
+        time.sleep(0.1)
+    assert (node.repo / ".update-agent.lock" / "pid").read_text().strip() == str(proc.pid)
+    proc.kill()
+    proc.communicate()
 
 
 # ---------------------------------------------------------- locks, setup ---
@@ -616,6 +722,7 @@ def test_unreadable_progress_stops_without_touching_the_stack(tmp_path):
 def test_refuses_while_another_agent_run_is_active(tmp_path):
     node = Node(tmp_path)
     (node.repo / ".update-agent.lock").mkdir()
+    (node.repo / ".update-agent.lock" / "pid").write_text(f"{os.getpid()}\n")
     proc = node.run()
     assert proc.returncode == 2
     assert "another update agent run is active" in proc.stderr
@@ -711,6 +818,7 @@ def test_installer_renders_the_units_and_enables_the_timer(tmp_path):
     assert f"WorkingDirectory={inst.root}" in service
     assert f"ExecStart=/usr/bin/env bash {inst.root}/scripts/deploy/update-agent.sh" in service
     assert "Type=oneshot" in service and "TimeoutStartSec=3600" in service
+    assert "TimeoutStopSec=600" in service
     assert "KillSignal=SIGTERM" in service
     assert "@USER@" not in service and "@ROOT@" not in service
     timer = (inst.units / "zr-update-agent.timer").read_text()
@@ -718,6 +826,8 @@ def test_installer_renders_the_units_and_enables_the_timer(tmp_path):
     assert inst.systemctl_calls == ["daemon-reload", "enable --now zr-update-agent.timer"]
     report_dir = inst.root / ".update-agent"
     assert report_dir.is_dir() and report_dir.stat().st_mode & 0o777 == 0o755
+    # The radius container must be recreated to mount .update-agent.
+    assert f"cd {inst.root} && bash scripts/start.sh up -d" in proc.stdout
 
 
 @pytest.mark.parametrize(
@@ -743,6 +853,16 @@ def test_installer_refuses_root_without_a_sudo_user(tmp_path, sudo_user):
     proc = inst.run(sudo_user=sudo_user)
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert "not as root" in proc.stderr
+    assert inst.systemctl_calls == []
+
+
+@pytest.mark.parametrize("name", ["a&b", "a|b", "with space"])
+def test_installer_refuses_a_root_path_it_cannot_render(tmp_path, name):
+    inst = Install(tmp_path / name if (tmp_path / name).mkdir() is None else None)
+    proc = inst.run()
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "characters" in proc.stderr
+    assert not inst.units.exists()
     assert inst.systemctl_calls == []
 
 

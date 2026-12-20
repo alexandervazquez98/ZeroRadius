@@ -29,8 +29,10 @@
 #   4. On a failed gate (or SIGINT/SIGTERM/SIGHUP, e.g. a systemd stop) the
 #      rollback images go back to :latest, the previous checkout is restored
 #      and the stack is started without building. An update interrupted by a
-#      crash or reboot leaves .update-agent/progress; the next run rolls it
-#      back before anything else.
+#      crash or reboot leaves .update-agent/progress (order id, running
+#      version, previous checkout and image names, written once the rollback
+#      images are tagged); the next run rolls it back before anything else.
+#      A lock left by a killed run is reclaimed when its pid is gone.
 #
 # The result of each order is written to .update-agent/report as one line
 # `<order_id>:<state>` (claim, succeeded, rolled_back, failed); the radius
@@ -95,16 +97,6 @@ report_content() {
     printf '%s' "${line%$'\r'}"
 }
 
-# load_images: image name (without tag) of each container, as it is running.
-load_images() {
-    local c img
-    IMAGES=()
-    for c in "${CONTAINERS[@]}"; do
-        img="$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null)" || return 1
-        IMAGES+=("$(image_base "$img")")
-    done
-}
-
 restore_latest() {
     local img
     for img in "${IMAGES[@]}"; do
@@ -136,6 +128,12 @@ rollback() {
     log "rolling back: $why"
     if ! restore_latest; then
         write_report failed
+        if [[ "${RECOVERING:-no}" == yes ]]; then
+            # Crash before the rollback tags existed: nothing was changed but
+            # the checkout. Do not retry forever.
+            git checkout -q "$OLD_REF" 2>/dev/null
+            rm -f "$REPORT_DIR/progress"
+        fi
         finish 1 "failed: $why; could not retag the rollback-v$CURRENT images"
     fi
     if ! git checkout -q "$OLD_REF"; then
@@ -152,12 +150,24 @@ rollback() {
 }
 
 # recover: a progress file means a run died mid-update; roll it back first.
+# Its content is "<order> <version> <ref> <image>...": nothing is read from
+# the running containers, which may be half recreated.
 recover() {
-    local line
+    local line fields
     IFS= read -r line <"$REPORT_DIR/progress"
-    read -r ORDER_ID CURRENT OLD_REF <<<"$line"
-    if [[ ! "$ORDER_ID" =~ ^[0-9]+$ || ! "$CURRENT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || -z "$OLD_REF" ]]; then
-        finish 1 "failed: $REPORT_DIR/progress is unreadable; remove it after checking the stack by hand"
+    read -ra fields <<<"$line"
+    ORDER_ID="${fields[0]:-}"
+    CURRENT="${fields[1]:-}"
+    OLD_REF="${fields[2]:-}"
+    IMAGES=()
+    ((${#fields[@]} > 3)) && IMAGES=("${fields[@]:3}")
+    if [[ ! "$ORDER_ID" =~ ^[0-9]+$ || ! "$CURRENT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || -z "$OLD_REF" || ${#IMAGES[@]} -ne ${#CONTAINERS[@]} ]]; then
+        log "$REPORT_DIR/progress is unreadable; moved to progress.bad (check the stack by hand)"
+        if [[ "$DRY" != yes ]]; then
+            [[ "$ORDER_ID" =~ ^[0-9]+$ ]] && write_report failed
+            mv -f "$REPORT_DIR/progress" "$REPORT_DIR/progress.bad"
+        fi
+        finish 1 "failed: $REPORT_DIR/progress is unreadable"
     fi
     if [[ "$(report_content)" == "$ORDER_ID:succeeded" ]]; then
         rm -f "$REPORT_DIR/progress"
@@ -167,7 +177,7 @@ recover() {
         echo "dry run: would roll back order $ORDER_ID to v$CURRENT ($OLD_REF)"
         exit 0
     fi
-    load_images || finish 1 "failed: cannot read the container images to roll back order $ORDER_ID"
+    RECOVERING=yes
     rollback "an earlier run of order $ORDER_ID was interrupted"
 }
 
@@ -199,7 +209,7 @@ validate_order() {
     fi
     if ! git fetch -q --tags origin; then
         REASON="cannot fetch tags from origin"
-        return 1
+        return 2
     fi
     local sha
     if ! sha="$(git rev-parse -q --verify "refs/tags/$ORDER_TAG^{commit}")"; then
@@ -266,7 +276,13 @@ health_gate() {
 
 # claim_order: validates a pending order and reports the claim (or the refusal).
 claim_order() {
-    if ! validate_order; then
+    validate_order
+    local rc=$?
+    if ((rc == 2)); then
+        # Transient: no report, the next run tries again (the order still expires).
+        finish 1 "failed: $REASON; will retry"
+    fi
+    if ((rc != 0)); then
         log "order $ORDER_ID refused: $REASON"
         write_report failed
         finish 2 "refused order $ORDER_ID: $REASON"
@@ -280,8 +296,13 @@ claim_order() {
 }
 
 run_update() {
-    local c img id
-    if ! validate_order; then
+    local c img id rc
+    validate_order
+    rc=$?
+    if ((rc == 2)); then
+        finish 1 "failed: $REASON; will retry"
+    fi
+    if ((rc != 0)); then
         log "order $ORDER_ID refused: $REASON"
         write_report failed
         finish 2 "refused order $ORDER_ID: $REASON"
@@ -312,21 +333,25 @@ run_update() {
         finish 1 "failed: v$TARGET is already running but the health check failed: $GATE_REASON"
     fi
 
-    printf '%s %s %s\n' "$ORDER_ID" "$CURRENT" "$OLD_REF" >"$REPORT_DIR/progress" \
-        || finish 1 "failed: cannot write $REPORT_DIR/progress; v$CURRENT is still running"
-    PROGRESS_SET=yes
     IMAGES=()
     for c in "${CONTAINERS[@]}"; do
         if ! img="$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null)" \
             || ! id="$(docker inspect -f '{{.Image}}' "$c" 2>/dev/null)" \
             || ! docker tag "$id" "$(image_base "$img"):rollback-v$CURRENT"; then
-            rm -f "$REPORT_DIR/progress"
             write_report failed
             finish 1 "failed: cannot tag the image of $c; v$CURRENT is still running"
         fi
         IMAGES+=("$(image_base "$img")")
     done
     log "tagged the running images as rollback-v$CURRENT"
+    # Only now is there something to roll back to: record what recovery needs.
+    if ! printf '%s %s %s %s\n' "$ORDER_ID" "$CURRENT" "$OLD_REF" "${IMAGES[*]}" >"$REPORT_DIR/progress.tmp" \
+        || ! mv -f "$REPORT_DIR/progress.tmp" "$REPORT_DIR/progress"; then
+        rm -f "$REPORT_DIR/progress.tmp"
+        write_report failed
+        finish 1 "failed: cannot write $REPORT_DIR/progress; v$CURRENT is still running"
+    fi
+    PROGRESS_SET=yes
     CHANGED=yes
 
     if ! git checkout -q --detach "$ORDER_TAG"; then
@@ -363,6 +388,31 @@ run_update() {
     finish 0 "updated to $ORDER_TAG (was v$CURRENT)"
 }
 
+# take_lock: mkdir lock holding the owner's pid. A lock whose owner is gone
+# (SIGKILL, power loss) is stale: it is moved aside (atomic, so only one of
+# several racing runs wins) and taken again.
+take_lock() {
+    local lock=.update-agent.lock pid="" tries=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        # The owner writes its pid right after mkdir: give it a moment.
+        pid=""
+        for _ in 1 2 3; do
+            [[ -f "$lock/pid" ]] && IFS= read -r pid <"$lock/pid"
+            [[ -n "$pid" ]] && break
+            sleep 0.2
+        done
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            refuse "another update agent run is active (pid $pid; remove $ROOT/.update-agent.lock if it is not)"
+        fi
+        ((++tries < 5)) || refuse "cannot take $ROOT/.update-agent.lock"
+        if mv "$lock" "$lock.stale.$$" 2>/dev/null; then
+            log "removing the stale lock of a run that is gone (pid ${pid:-unknown})"
+            rm -rf "$lock.stale.$$"
+        fi
+    done
+    echo "$$" >"$lock/pid"
+}
+
 main() {
     local arg
     DRY=no
@@ -395,8 +445,8 @@ main() {
         || refuse "UPDATE_AGENT_HEALTH_TIMEOUT ($TIMEOUT s) must be at least HEARTBEAT_INTERVAL + $margin s ($((interval + margin)) s): the gate waits for a heartbeat on the new version"
 
     [[ ! -e .deploy.lock ]] || refuse "a deploy is running (remove $ROOT/.deploy.lock if it is not)"
-    mkdir .update-agent.lock 2>/dev/null || refuse "another update agent run is active (remove $ROOT/.update-agent.lock if it is not)"
-    trap 'rmdir "$ROOT/.update-agent.lock" 2>/dev/null' EXIT
+    take_lock
+    trap 'rm -rf "$ROOT/.update-agent.lock"' EXIT
     CHANGED=no
     PROGRESS_SET=no
     CHILD=""

@@ -58,6 +58,9 @@ main() {
         exit 0
     fi
 
+    # The units are rendered with sed: refuse what it would mangle.
+    [[ "$ROOT" =~ ^[A-Za-z0-9._/-]+$ ]] \
+        || refuse "the checkout path '$ROOT' has characters outside A-Z a-z 0-9 . _ / -; move it to a plain path"
     AGENT_USER="${SUDO_USER:-}"
     [[ -n "$AGENT_USER" && "$AGENT_USER" != root ]] \
         || refuse "run it with sudo from the operator's account, not as root: the agent runs as that user"
@@ -75,6 +78,8 @@ main() {
     "$SYSTEMCTL" daemon-reload || refuse "systemctl daemon-reload failed"
     "$SYSTEMCTL" enable --now zr-update-agent.timer || refuse "cannot enable zr-update-agent.timer"
     echo "Update agent installed for $AGENT_USER in $ROOT."
+    echo "The radius container must be recreated once to mount .update-agent (as $AGENT_USER):"
+    echo "  cd $ROOT && bash scripts/start.sh up -d"
     echo "Check it with: systemctl status zr-update-agent.timer; journalctl -u zr-update-agent"
     exit 0
 }
