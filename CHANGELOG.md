@@ -11,6 +11,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.13.1] - 2026-12-20
+
+Documentation release: the production upgrade runbook.
+
+> **Upgrade note:** no migration and no setting. Every image is rebuilt
+> because the version changes (`radius` reports it in the heartbeat). Primary:
+> `scripts/deploy/deploy.sh v1.13.1` from the checkout, following
+> [docs/upgrade-runbook.md](docs/upgrade-runbook.md). Replicas with the update
+> agent: authorize the update on the **Nodes** page once the primary has
+> soaked. To roll back: retag the `rollback-v1.13.0` images and check out
+> v1.13.0.
+
 ### Documentation
 
 - Upgrade runbook (`docs/upgrade-runbook.md`): the order to apply a release in
