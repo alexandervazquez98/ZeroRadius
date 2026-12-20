@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.13.0] - 2026-12-20
+
 ### Added
 
 - Schema compatibility rule and staged update docs (#253): migrations stay
