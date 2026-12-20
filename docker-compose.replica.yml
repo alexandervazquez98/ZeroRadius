@@ -32,3 +32,8 @@ services:
       MAX_BUFFER: "${SYSLOG_MAX_BUFFER:-1000000}"
     volumes:
       - ./certs:/etc/zr-certs:ro
+  radius:
+    volumes:
+      # Report of the host's update agent (#252), sent in the heartbeat. The
+      # installer scripts/deploy/install-update-agent.sh creates the directory.
+      - ./.update-agent:/var/lib/zr-update:ro

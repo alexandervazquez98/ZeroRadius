@@ -395,6 +395,96 @@ The last line says what happened: `RESULT: deployed ...` (exit 0),
   not undone by the downgrade when Alembic never recorded it; restore the dump
   in that case.
 
+#### Replica update agent (`scripts/deploy/update-agent.sh`)
+
+A replica applies a release by itself, but only when a superadmin ordered it
+for that node on the primary (#251, #252). The agent is a systemd timer on
+the replica host, outside the compose stack it updates, so `up -d` never
+restarts it. It has no network listener and the panel gains no remote
+execution capability: the primary only writes an `update_orders` row, and the
+agent acts only on a row addressed to its own `NODE_NAME` that it validates
+itself. Docker access stays local to the agent. Without an order it does
+nothing.
+
+What one run does (every 30 s):
+
+1. Reads the latest `pending` or `running` order for this node from the local
+   replicated database, together with `ha_beacon.beat_at`. An order whose
+   `expires_at` is not after the beacon is expired and ignored (both times
+   are the primary's clock, never the replica's).
+2. `pending`: accepts it only if the tag matches `vX.Y.Z`, the version is the
+   tag without `v`, the tag exists in `origin` and resolves to the recorded
+   commit SHA, and the checkout is clean. It writes `<id>:claim` to
+   `.update-agent/report`; the primary moves the order to `running` after the
+   next heartbeat. A refused order is reported `failed` and nothing else
+   changes.
+3. `running` with the claim: tags the running images as `rollback-v<old>`,
+   checks out the tag, builds, `up -d --wait`, then the health gate:
+   containers running and not unhealthy, replication IO/SQL running with a lag
+   below `UPDATE_AGENT_MAX_LAG`, Status-Server answering, and a heartbeat from
+   this node on the new version. No migration or downgrade runs on a replica:
+   the schema arrives by replication.
+4. A failed gate, or a stop signal, rolls back to the rollback images and the
+   previous checkout. A crash or reboot in the middle leaves
+   `.update-agent/progress` (written once the rollback images are tagged, with
+   the order, versions and image names); the next run rolls back before
+   anything else, even if the lock of the killed run is still there (a lock
+   whose pid is gone is reclaimed). A progress file that cannot be read is
+   reported `failed` and moved to `.update-agent/progress.bad`; if the
+   rollback images it names are missing, the order is reported `failed` and the
+   progress file is cleared. A failed `git fetch` is not a refusal: the run
+   exits 1 without a report and tries again on the next tick.
+
+Install (once per replica, from its checkout, as the operator who is in the
+`docker` group):
+
+```bash
+cd ~/zeroradius
+sudo scripts/deploy/install-update-agent.sh
+bash scripts/start.sh up -d      # as the operator: recreates radius so it mounts .update-agent
+systemctl status zr-update-agent.timer
+journalctl -u zr-update-agent -n 50
+```
+
+The `start.sh up -d` step matters: the replica overlay mounts `./.update-agent`
+read-only into the `radius` container, which exists only after that container
+is recreated. Without it the claim never reaches the heartbeat and the order
+expires. The installer prints the same command, and refuses a checkout path
+with characters outside `A-Za-z0-9._/-`.
+
+Remove it with `sudo scripts/deploy/install-update-agent.sh --uninstall`
+(`.update-agent/` stays). The installer refuses on a primary. A run by hand,
+`scripts/deploy/update-agent.sh --dry-run`, prints what it would do.
+
+Reading the log: a run with nothing to do prints nothing, or one line while it
+waits. A run that did something ends with `RESULT: ...` (exit 0 claimed or
+updated, 3 rolled back, 1 failed, 2 refused). The same outcome shows on the
+primary's Nodes page, from the `update_state` the replica sends in its
+heartbeat:
+
+| Report | Meaning |
+|--------|---------|
+| `claim` | The agent validated the order and waits for the primary to mark it `running`. |
+| `succeeded` | Updated, health gate passed. |
+| `rolled_back` | The gate failed (or the run was interrupted); the previous release is running again. The `RESULT` line and the journal say which check failed. |
+| `failed` | The order was refused (bad tag, unknown tag, SHA mismatch, another node's version, dirty checkout), the build or image tagging failed, or the rollback itself failed (then check the stack by hand: `.update-agent/progress` is kept and the next run retries the rollback). |
+
+Settings (environment of the unit; defaults in the script header):
+`UPDATE_AGENT_COMPOSE` (default `bash scripts/start.sh`, which applies the
+replica overlay), `UPDATE_AGENT_HEALTH_TIMEOUT` (300 s, at least
+`HEARTBEAT_INTERVAL` + `UPDATE_AGENT_HEARTBEAT_MARGIN`, else the run is
+refused), `UPDATE_AGENT_POLL_INTERVAL`, `UPDATE_AGENT_MAX_LAG`.
+
+The agent and the primary runner share a lock with `.deploy.lock`: while a
+deploy runs on the same checkout the agent refuses to start.
+
+**First agent-capable release.** The radius image of releases before the agent
+does not send the report, so the first release that contains the agent must be
+installed on each replica by hand (`bash scripts/start.sh` after checking out
+the tag), then run the installer. From the next release on, the order and the
+agent do the update.
+
+#### Upgrading to v1.10.0 (manual)
 
 v1.10.0 brings the HA work. A single server keeps working as before
 (`NODE_ROLE` defaults to `primary`; replicas and monitoring are opt-in), but

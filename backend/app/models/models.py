@@ -640,6 +640,10 @@ class NodeHeartbeat(Base):
     status_server: Mapped[str] = mapped_column(String(16), nullable=False)
     # Image version X.Y.Z of the node (#249); NULL for nodes that predate it.
     app_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # Last report of the node's update agent (#252): order id and
+    # claim | succeeded | rolled_back | failed; NULL when it sent none.
+    update_order_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    update_state: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
 
 
 # HA replication-lag beacon (#158): the primary's backend rewrites row 1 every

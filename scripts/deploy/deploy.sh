@@ -54,56 +54,16 @@
 
 set -uo pipefail
 
+# Shared helpers, read in full before the checkout can replace the file.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
 CONTAINERS=(radius-backend radius-frontend radius-server radius-syslog)
 GATE_CONTAINERS=(radius-db "${CONTAINERS[@]}")
-
-log() { printf '==> %s\n' "$*"; }
-
-refuse() {
-    echo "ERROR: $*" >&2
-    exit 2
-}
-
-finish() {
-    local code="$1"
-    shift
-    echo "RESULT: $*"
-    exit "$code"
-}
 
 usage() {
     echo "usage: scripts/deploy/deploy.sh [--dry-run] [--yes] vX.Y.Z" >&2
     exit 2
-}
-
-# env_value KEY DEFAULT: last KEY=value of the node's .env, without CR,
-# surrounding spaces or quotes (as scripts/start.sh reads it).
-env_value() {
-    local value=""
-    [[ -f .env ]] && value="$(sed -n "s/^[[:space:]]*$1=//p" .env | tail -n 1 | tr -d '\r')"
-    value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\\1/")"
-    printf '%s' "${value:-$2}"
-}
-
-# t CMD...: runs CMD with a time limit when coreutils timeout exists, so a
-# hung docker call cannot stall the gate past its deadline.
-t() {
-    if command -v timeout >/dev/null 2>&1; then
-        timeout "${DEPLOY_CALL_TIMEOUT:-30}" "$@"
-    else
-        "$@"
-    fi
-}
-
-# bg CMD...: runs CMD in the background and waits for it, so a signal is
-# handled at once instead of after a long build or start.
-bg() {
-    "$@" &
-    CHILD=$!
-    wait "$CHILD"
-    local rc=$?
-    CHILD=""
-    return "$rc"
 }
 
 # shellcheck disable=SC2329  # called by the INT/TERM/HUP traps
@@ -121,25 +81,11 @@ on_signal() {
     finish 1 "failed: interrupted (SIG$1); v${CURRENT:-?} is still running"
 }
 
-# image_base IMAGE: the name without its tag (a registry port is kept).
-image_base() {
-    local name="${1##*/}"
-    if [[ "$name" == *:* ]]; then
-        printf '%s' "${1%:*}"
-    else
-        printf '%s' "$1"
-    fi
-}
-
 restore_latest() {
     local img
     for img in "${IMAGES[@]}"; do
         docker tag "$img:rollback-v$CURRENT" "$img:latest" || return 1
     done
-}
-
-sql_quote() {
-    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"
 }
 
 # Prints "<status> <version>" from the running backend's /health.
@@ -187,20 +133,8 @@ dump_database() {
 
 # Prints the first failing check and returns 1; returns 0 when all pass.
 gate_check() {
-    local c state status health out current head
-    for c in "${GATE_CONTAINERS[@]}"; do
-        state="$(t docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null)"
-        status="${state%% *}"
-        health="${state#* }"
-        if [[ "$status" != running ]]; then
-            echo "containers: $c is ${status:-missing}"
-            return 1
-        fi
-        if [[ "$health" == unhealthy || "$health" == starting ]]; then
-            echo "containers: $c is $health"
-            return 1
-        fi
-    done
+    local out current head
+    containers_check "${GATE_CONTAINERS[@]}" || return 1
 
     out="$(backend_health)"
     if [[ "${out%% *}" != ok ]]; then
@@ -220,17 +154,12 @@ gate_check() {
         return 1
     fi
 
-    # shellcheck disable=SC2016
-    out="$(t docker exec radius-server sh -c 'if [ -z "${RADIUS_STATUS_SECRET:-}" ]; then echo disabled; elif printf "Message-Authenticator = 0x00\n" | radclient -t 3 -r 1 "127.0.0.1:${RADIUS_STATUS_PORT:-18121}" status "$RADIUS_STATUS_SECRET" >/dev/null 2>&1; then echo ok; else echo failed; fi' 2>/dev/null)"
-    if [[ "$out" != ok && "$out" != disabled ]]; then
+    if ! status_server_check; then
         echo "Status-Server not answering"
         return 1
     fi
 
-    # shellcheck disable=SC2016
-    out="$(printf "SELECT app_version FROM node_heartbeats WHERE node_name = '%s' AND sent_at >= '%s';\n" \
-        "$(sql_quote "$NODE_NAME")" "$STARTED_AT" \
-        | t docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -N "$MYSQL_DATABASE"' 2>/dev/null)"
+    out="$(heartbeat_version "$NODE_NAME" "$STARTED_AT")"
     if [[ "$out" != "$TARGET" ]]; then
         echo "heartbeat: no heartbeat from $NODE_NAME on $TARGET since the deploy started"
         return 1
@@ -261,10 +190,9 @@ record_deployment() {
         echo "WARNING: cannot read the commit of $TAG; the deployments table was not updated" >&2
         return 0
     fi
-    # shellcheck disable=SC2016  # expanded by the container's shell
     if ! printf "INSERT INTO deployments (node_name, version, tag, commit_sha, deployed_at, result) VALUES ('%s', '%s', '%s', '%s', UTC_TIMESTAMP(6), 'deployed');\n" \
         "$(sql_quote "$NODE_NAME")" "$(sql_quote "$TARGET")" "$(sql_quote "$TAG")" "$(sql_quote "$sha")" \
-        | t docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -N "$MYSQL_DATABASE"' >/dev/null; then
+        | db_query >/dev/null; then
         echo "WARNING: could not record $TAG in the deployments table; replica update orders will not be offered until it is recorded" >&2
     fi
     return 0

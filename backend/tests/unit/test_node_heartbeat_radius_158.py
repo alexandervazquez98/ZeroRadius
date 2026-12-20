@@ -374,6 +374,8 @@ def test_upsert_keeps_stored_columns_for_a_late_replay():
         "queue_backlog",
         "status_server",
         "app_version",
+        "update_order_id",
+        "update_state",
         "sent_at",
     ], cols
     # MariaDB evaluates the assignments left to right and later ones see the

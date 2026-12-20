@@ -316,7 +316,9 @@ CREATE TABLE IF NOT EXISTS node_heartbeats (
     replication_lag_seconds INT NULL,       -- NULL on the primary or unknown
     queue_backlog INT NULL,                 -- records waiting in the node's detail queues
     status_server VARCHAR(16) NOT NULL,     -- ok | failed | disabled
-    app_version VARCHAR(32) NULL            -- node image version X.Y.Z (#249)
+    app_version VARCHAR(32) NULL,           -- node image version X.Y.Z (#249)
+    update_order_id INT NULL,               -- update agent report (#252): order id
+    update_state VARCHAR(16) NULL           -- claim | succeeded | rolled_back | failed
 ) ENGINE=InnoDB;
 
 -- The primary's backend rewrites row 1 every 10 s; replication carries it to
