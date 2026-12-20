@@ -78,6 +78,9 @@ CSV_COLUMNS = [
     "credential_profile", "backup_enabled",
 ]
 CSV_REQUIRED = {"nasname", "vendor", "model"}
+# Bulk fields that may be omitted but not set to null (port and profile may:
+# null resets them to the default / no profile).
+_BULK_NOT_NULL = ("vendor", "model", "protocol", "backup_enabled")
 _TRUE = {"yes", "y", "true", "1", "si", "sí"}
 _FALSE = {"no", "n", "false", "0", ""}
 
@@ -93,6 +96,10 @@ def _check_secret(field: str, value: Optional[str], *, required: bool) -> None:
         return
     if len(value) > limit:
         raise HTTPException(status_code=422, detail=f"{field} must be at most {limit} characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise HTTPException(status_code=422, detail=f"{field} is not valid text") from None
 
 
 async def _nas_counts(db: AsyncSession) -> dict[int, int]:
@@ -453,6 +460,9 @@ async def bulk_by_category(
         raise HTTPException(status_code=422, detail="category_id not found")
     await _check_profile(db, body.credential_profile_id)
     fields = body.model_dump(exclude={"category_id"}, exclude_unset=True)
+    for field in _BULK_NOT_NULL:
+        if field in fields and fields[field] is None:
+            raise HTTPException(status_code=422, detail=f"{field} cannot be null")
     nas_ids = (
         await db.execute(select(Nas.id).where(Nas.category_id == body.category_id))
     ).scalars().all()

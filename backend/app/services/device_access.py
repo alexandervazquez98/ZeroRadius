@@ -65,6 +65,8 @@ async def reveal_credentials(
     if mgmt is None or mgmt.credential_profile_id is None:
         raise NoCredentials(f"NAS {nas_id} has no credential profile")
     profile = await db.get(CredentialProfile, mgmt.credential_profile_id)
+    if profile is None:  # deleted meanwhile
+        raise NoCredentials(f"NAS {nas_id} has no credential profile")
     nas = await db.get(Nas, nas_id)
     vault = get_vault()
     creds = Credentials(

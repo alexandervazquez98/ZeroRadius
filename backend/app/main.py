@@ -247,6 +247,30 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+
+# Validation errors of the credential vault routes (#265) must never echo the
+# rejected value: it may be a password. Other routes keep FastAPI's default.
+_NO_ECHO_PREFIXES = ("/device-access",)
+
+
+async def _validation_error_handler(request, exc):
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+
+    if not request.url.path.startswith(_NO_ECHO_PREFIXES):
+        return await request_validation_exception_handler(request, exc)
+    errors = [
+        {k: v for k, v in err.items() if k in ("type", "loc", "msg")}
+        for err in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+
+app.add_exception_handler(RequestValidationError, _validation_error_handler)
+
 _allowed_origins = _parse_allowed_origins()
 logger.info(
     "CORS whitelist configured with %d origin(s): %s",

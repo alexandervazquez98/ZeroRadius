@@ -561,3 +561,97 @@ async def test_empty_password_is_rejected(async_client, superadmin_token, maker,
     resp = await create_profile(async_client, superadmin_token, password="")
 
     assert resp.status_code == 422
+
+
+# ── regressions from the independent verification ─────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("password", 12345678), ("password", {"x": PASSWORD}), ("enable_secret", [ENABLE]), ("username", [PASSWORD])],
+)
+async def test_non_string_secret_is_not_echoed(async_client, superadmin_token, maker, enabled, field, value):
+    body = {"name": "core", "username": "netops", "password": "p", field: value}
+
+    resp = await async_client.post("/device-access/credential-profiles", json=body, headers=auth(superadmin_token))
+
+    assert resp.status_code == 422
+    assert_no_secret(resp)
+    assert "12345678" not in resp.text
+    assert "input" not in resp.json()["detail"][0]
+    assert resp.json()["detail"][0]["loc"] == ["body", field]
+
+
+async def test_non_string_password_on_update_is_not_echoed(async_client, superadmin_token, maker, enabled):
+    pid = (await create_profile(async_client, superadmin_token)).json()["id"]
+
+    resp = await async_client.put(f"/device-access/credential-profiles/{pid}", json={"password": 4242424242},
+                                  headers=auth(superadmin_token))
+
+    assert resp.status_code == 422
+    assert "4242424242" not in resp.text
+
+
+async def test_other_routes_keep_the_default_validation_error(async_client, superadmin_token):
+    resp = await async_client.put("/modules/compliance", json={"enabled": "maybe"}, headers=auth(superadmin_token))
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"][0]["input"] == "maybe"
+
+
+@pytest.mark.parametrize("field", ["vendor", "model", "protocol", "backup_enabled"])
+async def test_bulk_by_category_rejects_null_for_required_fields(async_client, admin_token, maker, enabled, field):
+    cat = await make_category(maker)
+    nas_id = await make_nas(maker, "192.0.2.74", category_id=cat)
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "backup_enabled": False}, headers=auth(admin_token))
+
+    resp = await async_client.post("/device-access/nas/bulk", json={"category_id": cat, field: None},
+                                   headers=auth(admin_token))
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == f"{field} cannot be null"
+
+
+async def test_bulk_by_category_null_port_and_profile_reset_them(async_client, admin_token, maker, enabled):
+    cat = await make_category(maker)
+    nas_id = await make_nas(maker, "192.0.2.75", category_id=cat)
+    await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
+                           "protocol": "ssh", "port": 2222, "backup_enabled": False}, headers=auth(admin_token))
+
+    resp = await async_client.post("/device-access/nas/bulk", json={"category_id": cat, "port": None},
+                                   headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    async with maker() as db:
+        assert (await db.get(NasManagement, nas_id)).port is None
+
+
+async def test_lone_surrogate_secret_is_422(async_client, superadmin_token, maker, enabled):
+    raw = '{"name": "core", "username": "netops", "password": "\\ud800abc"}'
+
+    resp = await async_client.post("/device-access/credential-profiles", content=raw,
+                                   headers={**auth(superadmin_token), "Content-Type": "application/json"})
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "password is not valid text"
+
+
+async def test_service_read_after_profile_vanishes_fails_cleanly(maker, enabled):
+    from app.services.device_access import NoCredentials, reveal_credentials
+
+    nas_id = await make_nas(maker, "192.0.2.76")
+    async with maker() as db:
+        db.add(CredentialProfile(name="gone", username_enc="x", password_enc="x", updated_by="t"))
+        await db.commit()
+        pid = (await db.execute(select(CredentialProfile.id).where(CredentialProfile.name == "gone"))).scalar_one()
+        db.add(NasManagement(nas_id=nas_id, vendor="cisco", model="ios", credential_profile_id=pid, updated_by="t"))
+        await db.commit()
+        await db.execute(text("PRAGMA foreign_keys=OFF"))
+        await db.execute(delete(CredentialProfile).where(CredentialProfile.id == pid))
+        await db.commit()
+        await db.execute(text("PRAGMA foreign_keys=ON"))
+
+    async with maker() as db:
+        with pytest.raises(NoCredentials):
+            await reveal_credentials(db, nas_id, actor="t", purpose="p")
