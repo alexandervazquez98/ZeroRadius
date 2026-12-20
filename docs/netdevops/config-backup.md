@@ -1,6 +1,6 @@
 # Config backup and versioning
 
-> **Status:** sections 1–4 and 6 documented (#266, #267, #268); section 5 pending (#269).
+> **Status:** documented (#266–#269). Restore procedures: [config-restore.md](config-restore.md).
 
 Module `config_backup`: Oxidized reads the registered NAS from ZeroRadius and stores every configuration in Git.
 
@@ -101,7 +101,7 @@ docker exec -u oxidized radius-oxidized git -C /home/oxidized/.config/oxidized/r
 docker exec -u oxidized radius-oxidized git -C /home/oxidized/.config/oxidized/repo/configs.git show HEAD
 ```
 
-Browsing history and diffs in the panel comes with #269.
+The panel shows the same history without shell access (section 5).
 
 ## 3. Supported vendors
 
@@ -181,7 +181,43 @@ OXIDIZED_CHANGE_DELAY_SECONDS=60
 
 ## 5. History, diffs and notifications
 
-_Pending (#269)._ Browsing versions, comparing them and the alerts on change.
+**Config Backup → History** on a NAS row opens its stored configurations,
+newest first. Admins, superadmins and **auditors** can open it: an auditor
+sees who changed what and when without access to the Git server or the
+primary.
+
+| Column | Content |
+|---|---|
+| Date | When Oxidized stored the version (local time; UTC on hover) |
+| Commit | First 8 characters of the Git commit |
+| Changes | The configuration-change syslog messages of that NAS (section 4) received after the previous version and up to this one, for example `Configured from console by alex on vty0`: the user and the line come from the device |
+| Download | The version as a `.cfg` text file |
+
+- The history is read from the Oxidized container, so it needs the module
+  enabled and the container running; otherwise the page shows
+  `Oxidized is not running`. The last 50 versions are listed.
+- A version with no change message still differs from the previous one: the
+  change was made where the device sends no syslog (for example a web UI), or
+  its syslog does not reach ZeroRadius.
+- **Compare** shows two versions side by side: the older one on the left,
+  removed lines in red, added lines in green, changed lines highlighted on both
+  sides, and unchanged runs folded to three lines of context.
+- **Download** is written to the audit log (`config_download`, with the
+  commit). Secrets were removed when the version was stored, so a downloaded
+  file never holds them: see [config-restore.md](config-restore.md).
+
+### Notifications
+
+Through the notification bell (#197), visible to admins and superadmins:
+
+| Notification | Level | When |
+|---|---|---|
+| Configuration changed: `<NAS>` | info | Oxidized stored a new version (one per commit) |
+| Config backup failed: `<NAS>` | error | The first failed backup after a success, or the first one ever. Further failures are not notified until a backup succeeds, so a NAS that is down for a day produces one notification, not one per run |
+| Config backup older than 24 h: `<NAS>` | warning | The last successful backup is more than 24 h old; once per last success. A NAS that never succeeded is reported by the failed notification only |
+
+The failed and older-than-24 h checks run in the backend while the module is
+enabled; nothing is notified while it is disabled.
 
 ## 6. Troubleshooting
 
@@ -195,6 +231,7 @@ _Pending (#269)._ Browsing versions, comparing them and the alerts on change.
 | `Timeout::Error` or `Errno::ECONNREFUSED` | The management IP or port is wrong, or a firewall blocks the primary. |
 | `Net::SSH::AuthenticationFailed` | Wrong username or password in the credential profile. |
 | A Cisco NAS fails after login | Missing or wrong enable secret. |
+| History answers `Oxidized is not running` | Enable the module; the backend starts the container within a minute. |
 | Every NAS fails at once | `docker logs radius-oxidized`; the node list fetch must answer `200`. A `401` means the token differs between `.env` and the running container: recreate both. |
 
 Oxidized's own log is `docker logs radius-oxidized`. Its config is generated at
