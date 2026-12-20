@@ -4,6 +4,7 @@
 import React from 'react'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
 import ConfigBackup from '../pages/ConfigBackup'
@@ -54,7 +55,7 @@ const rowOf = (name) => screen.getByText(name).closest('tr')
 
 describe('ConfigBackup', () => {
   it('renders rows with status and the Stale badge only for stale rows', async () => {
-    render(<ConfigBackup />)
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
     await screen.findByText('sw-core')
     expect(within(rowOf('sw-core')).queryByText('Stale')).toBeNull()
     expect(within(rowOf('sw-core')).getByText('ok')).toBeInTheDocument()
@@ -67,7 +68,7 @@ describe('ConfigBackup', () => {
   it('takes the stale count and service state from the response', async () => {
     server.use(http.get('/api/config-backup/status', () =>
       HttpResponse.json(respond({ stale_after_hours: 48, stale_count: 7, total: 3 }))))
-    render(<ConfigBackup />)
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
     await screen.findByText('sw-core')
     expect(screen.getByText('Older than 48 h')).toBeInTheDocument()
     expect(screen.getByTestId('stale-count')).toHaveTextContent('7')
@@ -75,7 +76,7 @@ describe('ConfigBackup', () => {
   })
 
   it('"Only stale" sends stale=true and the category filter sends category_id', async () => {
-    render(<ConfigBackup />)
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
     await screen.findByText('sw-core')
     fireEvent.click(screen.getByLabelText('Only stale'))
     await waitFor(() => expect(queries.at(-1).get('stale')).toBe('true'))
@@ -86,7 +87,7 @@ describe('ConfigBackup', () => {
   })
 
   it('shows "Never" without a success and the error text of a failure', async () => {
-    render(<ConfigBackup />)
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
     await screen.findByText('sw-new')
     expect(within(rowOf('sw-new')).getByText('Never')).toBeInTheDocument()
     expect(within(rowOf('sw-new')).getByText('No credentials')).toBeInTheDocument()
@@ -96,14 +97,14 @@ describe('ConfigBackup', () => {
 
   it('shows the install hint when the service is missing', async () => {
     server.use(http.get('/api/config-backup/status', () => HttpResponse.json(respond({ service: 'missing' }))))
-    render(<ConfigBackup />)
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
     expect(await screen.findByText(/start the stack with the netdevops profile/)).toBeInTheDocument()
   })
 
   it('shows backend detail errors in an alert', async () => {
     server.use(http.get('/api/config-backup/status', () =>
       HttpResponse.json({ detail: 'Module config_backup is disabled' }, { status: 503 })))
-    render(<ConfigBackup />)
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
     expect(await screen.findByRole('alert')).toHaveTextContent('Module config_backup is disabled')
   })
 

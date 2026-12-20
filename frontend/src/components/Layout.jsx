@@ -45,7 +45,7 @@ const Layout = () => {
         { name: 'Network Segments', path: '/network-segments', icon: Server, allowedRoles: ['superadmin', 'admin'] },
         { name: 'Device Registry', path: '/device-registry', icon: Cpu, allowedRoles: ['superadmin', 'admin'] },
         { name: 'Device Access', path: '/device-access', icon: KeyRound, allowedRoles: ['superadmin', 'admin'], module: 'device_access' },
-        { name: 'Config Backup', path: '/config-backup', icon: Archive, allowedRoles: ['superadmin', 'admin'], module: 'config_backup' },
+        { name: 'Config Backup', path: '/config-backup', icon: Archive, allowedRoles: ['superadmin', 'admin', 'auditor'], module: 'config_backup' },
         { name: 'Dictionaries', path: '/dictionaries', icon: BookOpen },
         { name: 'Audit Logs', path: '/audit', icon: Shield },
         { name: 'Syslog', path: '/syslog', icon: FileText },
