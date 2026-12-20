@@ -125,5 +125,6 @@ hooks:
     timeout: 30${REMOTE_HOOK}
 YAML
 
-chown -R oxidized:oxidized "$DIR"
+# The custom models (model/) are a read-only mount: leave them alone.
+find "$DIR" -path "$DIR/model" -prune -o -exec chown oxidized:oxidized {} +
 exec /usr/bin/dumb-init -- runsvdir -P /etc/service

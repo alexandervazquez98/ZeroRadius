@@ -225,6 +225,8 @@ services:
     volumes:
       - ./scripts/oxidized/entrypoint.sh:/usr/local/bin/zr-oxidized-entrypoint.sh:ro
       - ./scripts/oxidized/report.sh:/usr/local/bin/zr-oxidized-report.sh:ro
+      # Custom Oxidized models shipped with ZeroRadius (Moxa, #268).
+      - ./scripts/oxidized/model:/home/oxidized/.config/oxidized/model:ro
       # Config, Git repository of the backups and state.
       - oxidized_data:/home/oxidized/.config/oxidized
       # Optional SSH key for OXIDIZED_GIT_REMOTE (id_rsa, PEM format).
