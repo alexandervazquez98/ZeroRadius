@@ -1,0 +1,330 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Pencil, Download } from 'lucide-react';
+import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
+
+const PAGE = 25;
+const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm';
+
+function Field({ id, label, children }) {
+    return (
+        <div>
+            <label htmlFor={id} className="block text-sm font-medium text-slate-700 mb-1">{label}</label>
+            {children}
+        </div>
+    );
+}
+
+function NasEditModal({ row, profiles, onClose, onSaved, onError }) {
+    const [f, setF] = useState({
+        vendor: row.vendor || '', model: row.model || '', mgmt_ip: row.mgmt_ip || '',
+        protocol: row.protocol || 'ssh', port: row.port ?? '',
+        credential_profile_id: row.credential_profile_id ?? '',
+        backup_enabled: row.backup_enabled ?? false,
+    });
+    const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+
+    const save = async (e) => {
+        e.preventDefault();
+        const body = {
+            vendor: f.vendor, model: f.model, protocol: f.protocol, backup_enabled: f.backup_enabled,
+            mgmt_ip: f.mgmt_ip || null,
+            port: f.port === '' ? null : Number(f.port),
+            credential_profile_id: f.credential_profile_id === '' ? null : Number(f.credential_profile_id),
+        };
+        try {
+            await DeviceAccessService.updateNas(row.nas_id, body);
+            onError(null);
+            onSaved();
+        } catch (err) {
+            onError(errorDetail(err, 'Could not save the management data'));
+        }
+    };
+
+    const remove = async () => {
+        try {
+            await DeviceAccessService.removeNas(row.nas_id);
+            onError(null);
+            onSaved();
+        } catch (err) {
+            onError(errorDetail(err, 'Could not remove the management data'));
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+            <form onSubmit={save} role="dialog" aria-label={`Manage ${row.nasname}`}
+                className="bg-white rounded-xl p-6 w-full max-w-lg space-y-4">
+                <h2 className="text-lg font-semibold text-slate-800">Management data: {row.nasname}</h2>
+                <div className="grid grid-cols-2 gap-4">
+                    <Field id="na-vendor" label="Vendor"><input id="na-vendor" required className={inputCls} value={f.vendor} onChange={(e) => set('vendor', e.target.value)} /></Field>
+                    <Field id="na-model" label="Model"><input id="na-model" required className={inputCls} value={f.model} onChange={(e) => set('model', e.target.value)} /></Field>
+                    <Field id="na-ip" label="Management IP"><input id="na-ip" className={inputCls} placeholder={row.nasname} value={f.mgmt_ip} onChange={(e) => set('mgmt_ip', e.target.value)} /></Field>
+                    <Field id="na-proto" label="Protocol">
+                        <select id="na-proto" className={inputCls} value={f.protocol} onChange={(e) => set('protocol', e.target.value)}>
+                            <option value="ssh">SSH</option><option value="telnet">Telnet</option>
+                        </select>
+                    </Field>
+                    <Field id="na-port" label="Port"><input id="na-port" type="number" min="1" max="65535" className={inputCls} placeholder="Default" value={f.port} onChange={(e) => set('port', e.target.value)} /></Field>
+                    <Field id="na-profile" label="Credential profile">
+                        <select id="na-profile" className={inputCls} value={f.credential_profile_id} onChange={(e) => set('credential_profile_id', e.target.value)}>
+                            <option value="">None</option>
+                            {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        </select>
+                    </Field>
+                </div>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                    <input type="checkbox" checked={f.backup_enabled} onChange={(e) => set('backup_enabled', e.target.checked)} />
+                    Backup enabled
+                </label>
+                <div className="flex items-center justify-between">
+                    <div className="flex gap-2">
+                        <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700">Save</button>
+                        <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200">Cancel</button>
+                    </div>
+                    {row.managed && (
+                        <button type="button" onClick={remove} title="The NAS itself is kept" className="text-sm text-rose-600 hover:underline">
+                            Remove management data
+                        </button>
+                    )}
+                </div>
+                {row.managed && <p className="text-xs text-slate-500">Removing management data keeps the NAS itself.</p>}
+            </form>
+        </div>
+    );
+}
+
+function BulkPanel({ categories, profiles, onDone, onError }) {
+    const [b, setB] = useState({ category_id: '', vendor: '', model: '', protocol: '', port: '', credential_profile_id: '', backup_enabled: '' });
+    const [result, setResult] = useState(null);
+    const set = (k, v) => setB((s) => ({ ...s, [k]: v }));
+
+    const apply = async (e) => {
+        e.preventDefault();
+        const body = { category_id: Number(b.category_id) };
+        if (b.vendor) body.vendor = b.vendor;
+        if (b.model) body.model = b.model;
+        if (b.protocol) body.protocol = b.protocol;
+        if (b.port !== '') body.port = Number(b.port);
+        if (b.credential_profile_id !== '') body.credential_profile_id = Number(b.credential_profile_id);
+        if (b.backup_enabled !== '') body.backup_enabled = b.backup_enabled === 'true';
+        try {
+            setResult(await DeviceAccessService.bulkByCategory(body));
+            onError(null);
+            onDone();
+        } catch (err) {
+            setResult(null);
+            onError(errorDetail(err, 'Bulk assignment failed'));
+        }
+    };
+
+    return (
+        <form onSubmit={apply} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <h3 className="font-semibold text-slate-800">Bulk assign by category</h3>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <Field id="bk-cat" label="Bulk category">
+                    <select id="bk-cat" required className={inputCls} value={b.category_id} onChange={(e) => set('category_id', e.target.value)}>
+                        <option value="">Select…</option>
+                        {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                </Field>
+                <Field id="bk-vendor" label="Bulk vendor"><input id="bk-vendor" className={inputCls} value={b.vendor} onChange={(e) => set('vendor', e.target.value)} /></Field>
+                <Field id="bk-model" label="Bulk model"><input id="bk-model" className={inputCls} value={b.model} onChange={(e) => set('model', e.target.value)} /></Field>
+                <Field id="bk-proto" label="Bulk protocol">
+                    <select id="bk-proto" className={inputCls} value={b.protocol} onChange={(e) => set('protocol', e.target.value)}>
+                        <option value="">Unchanged</option><option value="ssh">SSH</option><option value="telnet">Telnet</option>
+                    </select>
+                </Field>
+                <Field id="bk-port" label="Bulk port"><input id="bk-port" type="number" className={inputCls} value={b.port} onChange={(e) => set('port', e.target.value)} /></Field>
+                <Field id="bk-prof" label="Bulk credential profile">
+                    <select id="bk-prof" className={inputCls} value={b.credential_profile_id} onChange={(e) => set('credential_profile_id', e.target.value)}>
+                        <option value="">Unchanged</option>
+                        {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                </Field>
+                <Field id="bk-backup" label="Bulk backup">
+                    <select id="bk-backup" className={inputCls} value={b.backup_enabled} onChange={(e) => set('backup_enabled', e.target.value)}>
+                        <option value="">Unchanged</option><option value="true">Enabled</option><option value="false">Disabled</option>
+                    </select>
+                </Field>
+            </div>
+            <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700">Apply to category</button>
+            {result && <p className="text-sm text-emerald-700">Updated: {result.updated} · Created: {result.created}</p>}
+        </form>
+    );
+}
+
+function CsvPanel({ onDone, onError }) {
+    const [file, setFile] = useState(null);
+    const [dryRun, setDryRun] = useState(false);
+    const [result, setResult] = useState(null);
+    const [busy, setBusy] = useState(false);
+
+    const run = async () => {
+        if (!file) return;
+        setBusy(true);
+        try {
+            const r = await DeviceAccessService.bulkCsv(file, { dryRun });
+            setResult(r);
+            onError(null);
+            if (!r.dry_run) onDone();
+        } catch (err) {
+            setResult(null);
+            onError(errorDetail(err, 'CSV import failed'));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const template = async () => {
+        try {
+            const blob = await DeviceAccessService.downloadBulkTemplate();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'device_access_template.csv';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(url);
+        } catch (err) {
+            onError(errorDetail(err, 'Template download failed'));
+        }
+    };
+
+    return (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-slate-800">Import from CSV</h3>
+                <button type="button" onClick={template} className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                    <Download size={12} /> Download template
+                </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+                <label htmlFor="csv-file" className="text-sm font-medium text-slate-700">CSV file</label>
+                <input id="csv-file" type="file" accept=".csv,text/csv" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-sm" />
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                    <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
+                    Validate only (dry run)
+                </label>
+                <button type="button" disabled={!file || busy} onClick={run} className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+                    {busy ? 'Processing…' : (dryRun ? 'Validate' : 'Import')}
+                </button>
+            </div>
+            {result && (
+                <div className="text-sm space-y-2">
+                    <p className="text-slate-700">
+                        {result.dry_run
+                            ? `Dry run: would create ${result.created}, would update ${result.updated}`
+                            : `Created: ${result.created} · Updated: ${result.updated}`}
+                    </p>
+                    {result.errors?.length > 0 && (
+                        <table className="w-full text-sm border border-rose-200">
+                            <thead className="bg-rose-50 text-rose-700 text-left">
+                                <tr><th className="px-3 py-2">Row</th><th className="px-3 py-2">NAS</th><th className="px-3 py-2">Error</th></tr>
+                            </thead>
+                            <tbody>
+                                {result.errors.map((er, i) => (
+                                    <tr key={i} className="border-t border-rose-100">
+                                        <td className="px-3 py-2">{er.row}</td>
+                                        <td className="px-3 py-2">{er.nasname}</td>
+                                        <td className="px-3 py-2 text-rose-700">{er.error}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function NasManagementTab({ onError }) {
+    const [data, setData] = useState({ items: [], total: 0 });
+    const [categories, setCategories] = useState([]);
+    const [profiles, setProfiles] = useState([]);
+    const [categoryId, setCategoryId] = useState('');
+    const [page, setPage] = useState(0);
+    const [editing, setEditing] = useState(null);
+
+    const load = useCallback(async () => {
+        try {
+            const params = { skip: page * PAGE, limit: PAGE };
+            if (categoryId) params.category_id = categoryId;
+            setData(await DeviceAccessService.listNas(params));
+            onError(null);
+        } catch (err) {
+            onError(errorDetail(err, 'Could not load NAS management data'));
+        }
+    }, [categoryId, page, onError]);
+
+    useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+        DeviceAccessService.listCategories().then(setCategories).catch(() => setCategories([]));
+        DeviceAccessService.listProfiles().then(setProfiles).catch(() => setProfiles([]));
+    }, []);
+
+    const pages = Math.max(1, Math.ceil(data.total / PAGE));
+
+    return (
+        <div className="space-y-4">
+            <div className="flex items-center gap-3">
+                <label htmlFor="nas-cat" className="text-sm font-medium text-slate-700">Category</label>
+                <select id="nas-cat" className="border border-slate-300 rounded-lg px-3 py-2 text-sm" value={categoryId}
+                    onChange={(e) => { setCategoryId(e.target.value); setPage(0); }}>
+                    <option value="">All categories</option>
+                    {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-sm">
+                    <thead className="bg-slate-50 text-slate-600 text-left">
+                        <tr>
+                            {['NAS', 'Category', 'Managed', 'Vendor', 'Model', 'Mgmt IP', 'Protocol', 'Port', 'Credential profile', 'Backup', ''].map((h, i) => (
+                                <th key={i} className="px-4 py-3">{h}</th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                        {data.items.map((r) => (
+                            <tr key={r.nas_id}>
+                                <td className="px-4 py-3"><div className="font-medium text-slate-800">{r.shortname}</div><div className="text-xs text-slate-500">{r.nasname}</div></td>
+                                <td className="px-4 py-3">{r.category_name}</td>
+                                <td className="px-4 py-3">{r.managed ? 'Managed' : 'Not managed'}</td>
+                                <td className="px-4 py-3">{r.vendor}</td>
+                                <td className="px-4 py-3">{r.model}</td>
+                                <td className="px-4 py-3">{r.effective_mgmt_ip}</td>
+                                <td className="px-4 py-3">{r.protocol}</td>
+                                <td className="px-4 py-3">{r.effective_port}</td>
+                                <td className="px-4 py-3">{r.credential_profile_name}</td>
+                                <td className="px-4 py-3">{r.managed ? (r.backup_enabled ? 'Yes' : 'No') : ''}</td>
+                                <td className="px-4 py-3">
+                                    <button type="button" aria-label={`Edit ${r.nasname}`} onClick={() => setEditing(r)} className="p-1.5 text-slate-500 hover:text-blue-600"><Pencil size={16} /></button>
+                                </td>
+                            </tr>
+                        ))}
+                        {data.items.length === 0 && <tr><td colSpan={11} className="px-4 py-3 text-slate-500">No NAS found.</td></tr>}
+                    </tbody>
+                </table>
+            </div>
+
+            <div className="flex items-center gap-3 text-sm text-slate-600">
+                <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="px-3 py-1 rounded bg-slate-100 disabled:opacity-50">Previous</button>
+                <span>Page {page + 1} of {pages} · {data.total} NAS</span>
+                <button type="button" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)} className="px-3 py-1 rounded bg-slate-100 disabled:opacity-50">Next</button>
+            </div>
+
+            <BulkPanel categories={categories} profiles={profiles} onDone={load} onError={onError} />
+            <CsvPanel onDone={load} onError={onError} />
+
+            {editing && (
+                <NasEditModal row={editing} profiles={profiles} onError={onError}
+                    onClose={() => setEditing(null)}
+                    onSaved={() => { setEditing(null); load(); }} />
+            )}
+        </div>
+    );
+}
+
+export default NasManagementTab;

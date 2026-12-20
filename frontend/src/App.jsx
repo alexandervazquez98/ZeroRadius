@@ -24,6 +24,8 @@ import DeviceRegistry from './pages/DeviceRegistry';
 import CircuitPage from './pages/CircuitPage';
 import SyslogDashboard from './pages/SyslogDashboard';
 import Modules from './pages/Modules';
+import DeviceAccess from './pages/DeviceAccess';
+import ModuleGuard from './components/ModuleGuard';
 
 /** Simple page shown when a user lacks permissions to access a route */
 function Unauthorized() {
@@ -134,6 +136,20 @@ function App() {
                                 <ErrorBoundary>
                                     <RoleGuard allowedRoles={['superadmin', 'admin']} fallback={<Unauthorized />}>
                                         <DeviceRegistry />
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
+                        {/* Device Access (#265) */}
+                        <Route
+                            path="device-access"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin']} fallback={<Unauthorized />}>
+                                        <ModuleGuard module="device_access">
+                                            <DeviceAccess />
+                                        </ModuleGuard>
                                     </RoleGuard>
                                 </ErrorBoundary>
                             }
