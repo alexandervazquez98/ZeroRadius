@@ -42,7 +42,7 @@ async def backup_worker():  # runs until cancelled
 
 register_worker("config_backup", backup_worker)
 
-async def stop_container():  # once each time the module is found disabled
+async def stop_container():  # every pass while the module is disabled; idempotent
     ...
 
 register_disabled_hook("config_backup", stop_container)

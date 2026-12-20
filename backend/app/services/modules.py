@@ -151,8 +151,8 @@ WorkerFactory = Callable[[], Awaitable[None]]
 # Workers registered by the modules, by module key.
 WORKERS: dict[str, list[WorkerFactory]] = {}
 
-# Called once each time the supervisor finds a module disabled (at startup and
-# after a disable), e.g. to stop a container the stack started anyway.
+# Called on every pass while a module is disabled, e.g. to stop a container
+# that `docker compose up` started anyway. Must be cheap and idempotent.
 DISABLED_HOOKS: dict[str, list[WorkerFactory]] = {}
 
 
@@ -186,8 +186,6 @@ class ModuleWorkerSupervisor:
         self._workers = workers if workers is not None else WORKERS
         self._disabled_hooks = disabled_hooks if disabled_hooks is not None else DISABLED_HOOKS
         self._tasks: dict[str, list[asyncio.Task]] = {}
-        # Modules whose disabled hooks already ran since they were last enabled.
-        self._seen_disabled: set[str] = set()
 
     def running(self) -> set[str]:
         return {key for key, tasks in self._tasks.items() if any(not t.done() for t in tasks)}
@@ -202,11 +200,7 @@ class ModuleWorkerSupervisor:
                 logger.info("Module %s disabled: workers stopped.", key)
         for key, hooks in self._disabled_hooks.items():
             if key in enabled:
-                self._seen_disabled.discard(key)
                 continue
-            if key in self._seen_disabled:
-                continue
-            self._seen_disabled.add(key)
             for hook in hooks:
                 try:
                     await hook()

@@ -117,7 +117,7 @@ def test_only_the_primary_runs_module_workers(monkeypatch, role, expected):
     assert should_run_module_workers() is expected
 
 
-async def test_disabled_hooks_run_once_per_disable():
+async def test_disabled_hooks_run_on_every_pass_while_disabled():
     calls = []
     enabled: set[str] = set()
 
@@ -130,9 +130,10 @@ async def test_disabled_hooks_run_once_per_disable():
     sup = ModuleWorkerSupervisor(read, workers={}, disabled_hooks={"config_backup": [hook]})
     await sup.reconcile()
     await sup.reconcile()
-    assert calls == ["hook"]
+    assert calls == ["hook", "hook"]
     enabled.add("config_backup")
     await sup.reconcile()
+    assert calls == ["hook", "hook"]
     enabled.clear()
     await sup.reconcile()
-    assert calls == ["hook", "hook"]
+    assert calls == ["hook", "hook", "hook"]
