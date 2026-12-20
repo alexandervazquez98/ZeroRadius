@@ -33,14 +33,19 @@ Every change is written to the admin audit log (`module_enable` /
 Backend (`app/services/modules.py`):
 
 ```python
-from app.services.modules import register_worker, require_module
+from app.services.modules import register_disabled_hook, register_worker, require_module
 
-router = APIRouter(prefix="/config-backups", dependencies=[require_module("config_backup")])
+router = APIRouter(prefix="/config-backup", dependencies=[require_module("config_backup")])
 
 async def backup_worker():  # runs until cancelled
     ...
 
 register_worker("config_backup", backup_worker)
+
+async def stop_container():  # once each time the module is found disabled
+    ...
+
+register_disabled_hook("config_backup", stop_container)
 ```
 
 A new module is one more entry in `MODULES`; no migration is needed because a
@@ -55,10 +60,10 @@ Frontend:
 
 ```jsx
 // App.jsx
-<Route path="backups" element={<ModuleGuard module="config_backup"><Backups /></ModuleGuard>} />
+<Route path="config-backup" element={<ModuleGuard module="config_backup"><ConfigBackup /></ModuleGuard>} />
 
 // Layout.jsx nav item
-{ name: 'Backups', path: '/backups', icon: Archive, module: 'config_backup' }
+{ name: 'Config Backup', path: '/config-backup', icon: Archive, module: 'config_backup' }
 ```
 
 API details: [api-reference.md](../api-reference.md).

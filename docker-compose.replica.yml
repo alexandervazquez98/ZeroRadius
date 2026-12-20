@@ -19,6 +19,9 @@ services:
   # Backups are taken on the primary (#157); a promoted replica starts it.
   backup:
     profiles: ["primary-only"]
+  # Config backups (#266) run where the backend runs.
+  oxidized:
+    profiles: ["primary-only"]
   syslog:
     # No local backend to wait for.
     depends_on: !reset {}

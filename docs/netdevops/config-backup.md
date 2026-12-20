@@ -1,20 +1,127 @@
 # Config backup and versioning
 
-> **Status:** pending (#266, #267, #268, #269). Sections are filled in as each issue is delivered.
+> **Status:** sections 1–3 and 6 documented (#266); sections 4–5 pending (#267, #269), the Moxa model pending (#268).
 
 Module `config_backup`: Oxidized reads the registered NAS from ZeroRadius and stores every configuration in Git.
 
 ## 1. How it works
 
-_Pending (#266)._ Oxidized, its node source in ZeroRadius, and the Git repository.
+[Oxidized](https://github.com/ytti/oxidized) runs in its own container,
+`radius-oxidized` (image `oxidized/oxidized:1.0.0`), on the primary only.
+
+```
+ ZeroRadius backend                         Oxidized container
+ ──────────────────                         ──────────────────
+ nas + nas_management + credential profile
+   └─ GET /internal/oxidized/nodes  ◄────── http source (every reload)
+ nas_backup_status
+   ◄─ POST /internal/oxidized/events ─────── exec hook (each run)
+ module worker ── start / reload / stop ──►  container
+                                             Git repository (volume oxidized_data)
+                                               └─ optional push to a remote
+```
+
+- **Node list.** Oxidized reads the NAS to back up from the backend. A NAS is
+  backed up when it has management data with **Backup** on, a credential
+  profile and a management address (the management IP, or the `nasname`
+  when it is a single address). No Oxidized file lists the devices: a NAS
+  added or changed on the **Device Access** page is picked up within a
+  minute.
+- **Node names** are `nas-<id>`, so renaming a NAS does not start a new file
+  in Git. The panel shows the NAS name.
+- **Credentials** are decrypted only to build the node list. Each fetch is
+  audited once as `credential_read` by `oxidized`, with the number of NAS.
+  Oxidized keeps them in memory; they are never written to its files, the
+  repository or the logs, and `remove_secret` strips passwords, keys and
+  SNMP communities from the stored configurations.
+- **Results.** After each run Oxidized reports to the backend: success, failure
+  (with the error, credentials removed) and, when the configuration changed,
+  the Git commit. The panel shows them on the **Config Backup** page.
+- **Git.** One repository (`single_repo`), one file per NAS, one commit per
+  detected change. A run that finds no change makes no commit. NAS removed
+  from the list are removed from the repository (`clean_obsolete_nodes`); the
+  history keeps them.
+- **The container follows the module.** While `config_backup` is enabled the
+  primary's backend starts the container and tells it to reload the node list
+  when the NAS change; when the module is disabled it stops it.
+
+The internal endpoints need the `X-ZR-Oxidized-Token` header
+(`OXIDIZED_API_TOKEN`) and accept requests only from the Oxidized container.
+The panel's proxy answers `404` for `/api/internal/`.
 
 ## 2. Enabling the module
 
-_Pending (#266)._ Requirements, first run and how to check it works.
+Requirements: the **Device access** module enabled with credential profiles
+(see [credential-vault.md](credential-vault.md)).
+
+1. Add to the primary's `.env`:
+
+   ```ini
+   # Shared secret between the backend and Oxidized (letters and digits).
+   OXIDIZED_API_TOKEN=<openssl rand -hex 32>
+   # Start the Oxidized container with the stack.
+   COMPOSE_PROFILES=netdevops
+   # Optional: seconds between backups of each NAS (default 3600).
+   # OXIDIZED_INTERVAL=3600
+   ```
+
+   If `COMPOSE_PROFILES` already lists profiles (for example `metrics`),
+   add `netdevops` to the list: `COMPOSE_PROFILES=metrics,netdevops`.
+
+2. Recreate the stack so the backend reads the token and the container exists:
+
+   ```bash
+   docker compose up -d
+   ```
+
+3. On **Device Access → NAS**, give each NAS its model, credential profile and
+   turn **Backup** on.
+4. On **Modules**, enable **Config backup**. It is refused with
+   `OXIDIZED_API_TOKEN is not set` or `Oxidized is not installed: start the
+   stack with the netdevops profile` until steps 1–2 are done.
+5. Within a minute the container is running and the first run starts. Open
+   **Config Backup**: each NAS shows its last successful backup. A NAS with no
+   successful backup in 24 hours is flagged **Stale**.
+
+### Pushing the repository to a remote
+
+Optional. Set `OXIDIZED_GIT_REMOTE` (for example
+`git@git.example.net:netops/device-configs.git`) and put the SSH key in
+`config/oxidized-ssh/id_rsa` (PEM format, `-----BEGIN RSA PRIVATE KEY-----`;
+create it with `ssh-keygen -t rsa -m PEM`). Each commit is pushed after it
+is stored. The remote must not receive commits from anywhere else: a push
+that is not a fast-forward is rejected.
+
+### Reading the repository
+
+```bash
+docker exec radius-oxidized git -C /home/oxidized/.config/oxidized/repo/configs.git log --stat
+docker exec radius-oxidized git -C /home/oxidized/.config/oxidized/repo/configs.git show HEAD
+```
+
+Browsing history and diffs in the panel comes with #269.
 
 ## 3. Supported vendors
 
-_Pending (#266, #268)._ Stock models (Cisco, Aruba, MikroTik, Cambium) and the custom Moxa model.
+Set the Oxidized model of each NAS on **Device Access → NAS**:
+
+| Vendor | Oxidized model |
+|---|---|
+| Cisco IOS / IOS-XE | `ios` |
+| Cisco NX-OS | `nxos` |
+| ArubaOS-CX | `aoscx` |
+| ArubaOS (controllers) | `aosw` |
+| MikroTik RouterOS | `routeros` |
+| Cambium ePMP | `cambiumepmp` |
+
+The model must be one of Oxidized's
+[supported models](https://github.com/ytti/oxidized/blob/master/docs/Supported-OS-Types.md);
+Only models that log in over SSH or Telnet work: the Oxidized `cambium` model
+(PMP web interface) is not supported. An unknown model fails that NAS's backup and the error appears in the panel.
+The custom Moxa model comes with #268.
+
+An enable secret in the credential profile is used as `enable` for models
+that need it (Cisco IOS, Aruba).
 
 ## 4. Backups on configuration change
 
@@ -26,7 +133,20 @@ _Pending (#269)._ Browsing versions, comparing them and the alerts on change.
 
 ## 6. Troubleshooting
 
-_Pending (#266)._ Failed backups, unreachable devices, authentication errors.
+| Symptom | Cause and fix |
+|---|---|
+| Enabling Config backup answers `OXIDIZED_API_TOKEN is not set` | Add the token to `.env` and recreate the backend (`docker compose up -d backend`). |
+| Enabling answers `Oxidized is not installed: ...` | The stack runs without the `netdevops` profile: add it to `COMPOSE_PROFILES` and `docker compose up -d`. |
+| Enabling answers `Cannot reach Docker to manage Oxidized` | The backend cannot reach `/var/run/docker.sock`. |
+| Service **missing** or **stopped** on the Config Backup page | As above; a stopped container is started again by the backend within 30 s. |
+| A NAS never appears | It needs Backup on, a credential profile and a management address. A subnet `nasname` needs a management IP. |
+| `Timeout::Error` or `Errno::ECONNREFUSED` | The management IP or port is wrong, or a firewall blocks the primary. |
+| `Net::SSH::AuthenticationFailed` | Wrong username or password in the credential profile. |
+| A Cisco NAS fails after login | Missing or wrong enable secret. |
+| Every NAS fails at once | `docker logs radius-oxidized`; the node list fetch must answer `200`. A `401` means the token differs between `.env` and the running container: recreate both. |
+
+Oxidized's own log is `docker logs radius-oxidized`. Its config is generated at
+each start from the environment; do not edit it in the container.
 
 ---
 

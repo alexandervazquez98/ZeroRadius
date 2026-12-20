@@ -44,6 +44,12 @@ class ModuleInfo:
     precondition: Optional[Callable[[], Optional[str]]] = None
 
 
+def _oxidized_problem() -> Optional[str]:
+    from app.services.oxidized import oxidized_problem
+
+    return oxidized_problem()
+
+
 def _vault_problem() -> Optional[str]:
     from app.services.vault import vault_key_problem
 
@@ -67,6 +73,7 @@ MODULES: dict[str, ModuleInfo] = {
             "Config backup",
             "Back up and version NAS configurations with Oxidized.",
             requires=("device_access",),
+            precondition=_oxidized_problem,
         ),
         ModuleInfo(
             "credential_rotation",
@@ -144,11 +151,21 @@ WorkerFactory = Callable[[], Awaitable[None]]
 # Workers registered by the modules, by module key.
 WORKERS: dict[str, list[WorkerFactory]] = {}
 
+# Called once each time the supervisor finds a module disabled (at startup and
+# after a disable), e.g. to stop a container the stack started anyway.
+DISABLED_HOOKS: dict[str, list[WorkerFactory]] = {}
+
 
 def register_worker(key: str, factory: WorkerFactory) -> None:
     if key not in MODULES:
         raise KeyError(f"Unknown module: {key}")
     WORKERS.setdefault(key, []).append(factory)
+
+
+def register_disabled_hook(key: str, hook: WorkerFactory) -> None:
+    if key not in MODULES:
+        raise KeyError(f"Unknown module: {key}")
+    DISABLED_HOOKS.setdefault(key, []).append(hook)
 
 
 def should_run_module_workers() -> bool:
@@ -163,10 +180,14 @@ class ModuleWorkerSupervisor:
         self,
         read_enabled: Callable[[], Awaitable[set[str]]],
         workers: Mapping[str, Iterable[WorkerFactory]] | None = None,
+        disabled_hooks: Mapping[str, Iterable[WorkerFactory]] | None = None,
     ) -> None:
         self._read_enabled = read_enabled
         self._workers = workers if workers is not None else WORKERS
+        self._disabled_hooks = disabled_hooks if disabled_hooks is not None else DISABLED_HOOKS
         self._tasks: dict[str, list[asyncio.Task]] = {}
+        # Modules whose disabled hooks already ran since they were last enabled.
+        self._seen_disabled: set[str] = set()
 
     def running(self) -> set[str]:
         return {key for key, tasks in self._tasks.items() if any(not t.done() for t in tasks)}
@@ -179,6 +200,18 @@ class ModuleWorkerSupervisor:
             elif key in self._tasks:
                 await self._cancel(key)
                 logger.info("Module %s disabled: workers stopped.", key)
+        for key, hooks in self._disabled_hooks.items():
+            if key in enabled:
+                self._seen_disabled.discard(key)
+                continue
+            if key in self._seen_disabled:
+                continue
+            self._seen_disabled.add(key)
+            for hook in hooks:
+                try:
+                    await hook()
+                except Exception as exc:
+                    logger.error("Module %s disabled hook failed: %s", key, exc)
 
     def _start(self, key: str, factories: list[WorkerFactory]) -> None:
         tasks = self._tasks.get(key)
