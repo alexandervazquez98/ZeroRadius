@@ -43,7 +43,8 @@ Module `config_backup`: Oxidized reads the registered NAS from ZeroRadius and st
   history keeps them.
 - **The container follows the module.** While `config_backup` is enabled the
   primary's backend starts the container and tells it to reload the node list
-  when the NAS change; when the module is disabled it stops it.
+  when the NAS change; when the module is disabled it stops it. Restarting
+  the backend restarts Oxidized too.
 
 The internal endpoints need the `X-ZR-Oxidized-Token` header
 (`OXIDIZED_API_TOKEN`) and accept requests only from the Oxidized container.
@@ -96,8 +97,8 @@ that is not a fast-forward is rejected.
 ### Reading the repository
 
 ```bash
-docker exec radius-oxidized git -C /home/oxidized/.config/oxidized/repo/configs.git log --stat
-docker exec radius-oxidized git -C /home/oxidized/.config/oxidized/repo/configs.git show HEAD
+docker exec -u oxidized radius-oxidized git -C /home/oxidized/.config/oxidized/repo/configs.git log --stat
+docker exec -u oxidized radius-oxidized git -C /home/oxidized/.config/oxidized/repo/configs.git show HEAD
 ```
 
 Browsing history and diffs in the panel comes with #269.
