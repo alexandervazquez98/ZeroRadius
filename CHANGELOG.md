@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- Upgrade runbook (`docs/upgrade-runbook.md`): the order to apply a release in
+  production and the checks before and after each node, including how to pick
+  `DEPLOY_COMPOSE` from the compose files the stack was started with (an
+  untracked `docker-compose.override.yml` is loaded only by a plain
+  `docker compose`), running `deploy.sh` detached from the SSH session, and
+  the checks before authorizing a replica update. `docs/deployment.md`
+  explains when installing the update agent needs the radius container
+  recreated, and lists `UPDATE_RUNNING_TIMEOUT_MINUTES`.
+
 ---
 
 ## [v1.13.0] - 2026-12-20
