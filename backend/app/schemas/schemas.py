@@ -1136,3 +1136,27 @@ class NasManagementCsvResult(BaseModel):
     updated: int
     errors: list[NasBulkRowError]
     dry_run: bool
+
+
+# Config backup module (#266)
+class BackupStatusOut(BaseModel):
+    nas_id: int
+    nasname: str
+    shortname: Optional[str] = None
+    category_name: Optional[str] = None
+    backup_enabled: bool
+    has_credentials: bool
+    last_attempt_at: Optional[datetime] = None
+    last_success_at: Optional[datetime] = None
+    last_status: Optional[str] = None
+    last_error: Optional[str] = None
+    last_commit: Optional[str] = None
+    stale: bool
+
+
+class BackupStatusList(BaseModel):
+    items: list[BackupStatusOut]
+    total: int
+    stale_count: int
+    stale_after_hours: int
+    service: Literal["running", "stopped", "missing", "unknown"]

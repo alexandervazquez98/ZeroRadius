@@ -1,0 +1,65 @@
+import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc';
+import relativeTime from 'dayjs/plugin/relativeTime';
+import { utcTime } from '../../utils/backupFormat';
+
+dayjs.extend(utc);
+dayjs.extend(relativeTime);
+
+const BADGE = {
+    ok: 'bg-emerald-100 text-emerald-700',
+    failed: 'bg-rose-100 text-rose-700',
+    none: 'bg-slate-100 text-slate-600',
+};
+
+const truncate = (s, n = 60) => (s && s.length > n ? `${s.slice(0, n)}…` : s);
+
+function When({ value, empty = '—' }) {
+    if (!value) return <span>{empty}</span>;
+    return <span title={utcTime(value)}>{dayjs.utc(value).fromNow()}</span>;
+}
+
+function StatusTable({ items }) {
+    const heads = ['NAS', 'Category', 'Last success', 'Last attempt', 'Status', 'Last error', 'Commit'];
+    return (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+            <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-slate-600 text-left">
+                    <tr>{heads.map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
+                </thead>
+                <tbody>
+                    {items.map((r) => {
+                        const kind = r.last_status === 'ok' || r.last_status === 'failed' ? r.last_status : 'none';
+                        return (
+                            <tr key={r.nas_id} className={`border-t border-slate-100 ${r.stale ? 'bg-amber-50' : ''}`}>
+                                <td className="px-4 py-3">
+                                    <span className="font-medium text-slate-800">{r.shortname}</span>
+                                    <span className="block text-xs text-slate-500">{r.nasname}</span>
+                                    {!r.has_credentials && <span className="block text-xs text-amber-700">No credentials</span>}
+                                </td>
+                                <td className="px-4 py-3 text-slate-600">{r.category_name || '—'}</td>
+                                <td className="px-4 py-3">
+                                    <When value={r.last_success_at} empty="Never" />
+                                    {r.stale && <span className="ml-2 rounded-full px-2 py-0.5 text-xs bg-amber-200 text-amber-800">Stale</span>}
+                                </td>
+                                <td className="px-4 py-3 text-slate-600"><When value={r.last_attempt_at} /></td>
+                                <td className="px-4 py-3">
+                                    <span className={`rounded-full px-2 py-0.5 text-xs ${BADGE[kind]}`}>{kind === 'none' ? 'no result' : kind}</span>
+                                </td>
+                                <td className="px-4 py-3 text-slate-600 max-w-xs">
+                                    {r.last_error ? <span title={r.last_error}>{truncate(r.last_error)}</span> : '—'}
+                                </td>
+                                <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.last_commit ? r.last_commit.slice(0, 8) : '—'}</td>
+                            </tr>
+                        );
+                    })}
+                    {items.length === 0 && (
+                        <tr><td colSpan={heads.length} className="px-4 py-6 text-center text-slate-500">No NAS to show.</td></tr>
+                    )}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+export default StatusTable;

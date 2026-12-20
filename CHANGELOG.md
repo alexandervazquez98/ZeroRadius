@@ -13,6 +13,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Config backup with Oxidized** (#266): with the `config_backup` module
+  enabled, Oxidized backs up the configuration of every NAS with Backup on
+  into a Git repository, one commit per change. Its node list comes from the
+  Device access data, so no Oxidized file lists devices. The backend starts
+  and stops the Oxidized container with the module (compose profile
+  `netdevops`, primary only) and needs `OXIDIZED_API_TOKEN` in `.env`. New
+  **Config Backup** page with the last successful backup per NAS and a
+  **Stale** flag after 24 hours. Optional push to a remote. Migration
+  `r0123e3` adds `nas_backup_status`. Guide:
+  [docs/netdevops/config-backup.md](docs/netdevops/config-backup.md).
 - **Device access module** (#265): management data for each NAS (vendor,
   Oxidized model, management IP, SSH/Telnet, port, backup flag) and
   credential profiles (username, password, enable secret) encrypted at rest

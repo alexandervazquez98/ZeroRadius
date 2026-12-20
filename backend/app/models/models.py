@@ -826,3 +826,25 @@ class NasManagement(Base):
         default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
     )
     updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
+
+
+# Config backup module (#266): result of the last Oxidized run per NAS,
+# reported by Oxidized's exec hook.
+class NasBackupStatus(Base):
+    __tablename__ = "nas_backup_status"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True
+    )
+    # ok | failed
+    last_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # UTC.
+    last_attempt_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    last_success_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Git commit of the last stored change.
+    last_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

@@ -136,8 +136,17 @@ async def test_enabling_with_a_key_works(async_client, superadmin_token, maker, 
     assert resp.json()["enabled"] is True
 
 
+@pytest.fixture
+def oxidized_ready(monkeypatch):
+    """Meet config_backup's own precondition (#266)."""
+    from app.services import oxidized
+
+    monkeypatch.setenv("OXIDIZED_API_TOKEN", "test-token")
+    monkeypatch.setattr(oxidized, "container_state", lambda: "running")
+
+
 @pytest.mark.parametrize("dependent", ["config_backup", "credential_rotation"])
-async def test_dependent_modules_need_device_access(async_client, superadmin_token, maker, vault_key, dependent):
+async def test_dependent_modules_need_device_access(async_client, superadmin_token, maker, vault_key, oxidized_ready, dependent):
     refused = await async_client.put(f"/modules/{dependent}", json={"enabled": True}, headers=auth(superadmin_token))
     await async_client.put("/modules/device_access", json={"enabled": True}, headers=auth(superadmin_token))
     allowed = await async_client.put(f"/modules/{dependent}", json={"enabled": True}, headers=auth(superadmin_token))
@@ -147,7 +156,7 @@ async def test_dependent_modules_need_device_access(async_client, superadmin_tok
     assert allowed.status_code == 200
 
 
-async def test_device_access_cannot_be_disabled_while_a_dependent_is_on(async_client, superadmin_token, maker, vault_key):
+async def test_device_access_cannot_be_disabled_while_a_dependent_is_on(async_client, superadmin_token, maker, vault_key, oxidized_ready):
     await async_client.put("/modules/device_access", json={"enabled": True}, headers=auth(superadmin_token))
     await async_client.put("/modules/config_backup", json={"enabled": True}, headers=auth(superadmin_token))
 
