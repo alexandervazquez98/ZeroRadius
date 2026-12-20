@@ -47,7 +47,8 @@ Module `config_backup`: Oxidized reads the registered NAS from ZeroRadius and st
 
 The internal endpoints need the `X-ZR-Oxidized-Token` header
 (`OXIDIZED_API_TOKEN`) and accept requests only from the Oxidized container.
-The panel's proxy answers `404` for `/api/internal/`.
+The panel's proxy answers `404` for `/api/internal/`. The node list travels
+in clear text over the internal compose network only; no port is published.
 
 ## 2. Enabling the module
 
@@ -57,7 +58,7 @@ Requirements: the **Device access** module enabled with credential profiles
 1. Add to the primary's `.env`:
 
    ```ini
-   # Shared secret between the backend and Oxidized (letters and digits).
+   # Shared secret between the backend and Oxidized (letters, digits and . _ ~ -).
    OXIDIZED_API_TOKEN=<openssl rand -hex 32>
    # Start the Oxidized container with the stack.
    COMPOSE_PROFILES=netdevops
@@ -88,7 +89,7 @@ Requirements: the **Device access** module enabled with credential profiles
 Optional. Set `OXIDIZED_GIT_REMOTE` (for example
 `git@git.example.net:netops/device-configs.git`) and put the SSH key in
 `config/oxidized-ssh/id_rsa` (PEM format, `-----BEGIN RSA PRIVATE KEY-----`;
-create it with `ssh-keygen -t rsa -m PEM`). Each commit is pushed after it
+create it with `ssh-keygen -t rsa -m PEM`) with its `id_rsa.pub` next to it. Each commit is pushed after it
 is stored. The remote must not receive commits from anywhere else: a push
 that is not a fast-forward is rejected.
 

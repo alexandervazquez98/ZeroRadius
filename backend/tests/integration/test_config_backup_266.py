@@ -261,7 +261,7 @@ async def test_post_store_records_the_commit(async_client, maker, on):
         assert (await db.get(NasBackupStatus, nas_id)).last_commit == "a1b2c3d4e5f6"
 
 
-@pytest.mark.parametrize("node", ["nas-999999", "sw-1", "nas-"])
+@pytest.mark.parametrize("node", ["nas-999999", "sw-1", "nas-", "nas-\u00b2", "nas-" + "9" * 40])
 async def test_unknown_node_is_404(async_client, maker, on, node):
     resp = await post_event(async_client, node=node, event="node_success")
 

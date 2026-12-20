@@ -68,7 +68,11 @@ def nas_id_of(name: str) -> Optional[int]:
     if not name.startswith(NODE_PREFIX):
         return None
     rest = name[len(NODE_PREFIX):]
-    return int(rest) if rest.isdigit() else None
+    # ASCII digits only ("²" is a digit to str.isdigit) and within INT range.
+    if not (rest.isascii() and rest.isdigit()) or len(rest) > 10:
+        return None
+    value = int(rest)
+    return value if value <= 2**31 - 1 else None
 
 
 # ---------------------------------------------------------------------------

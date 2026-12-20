@@ -29,26 +29,36 @@ case "$INTERVAL" in
     ''|*[!0-9]*) echo "OXIDIZED_INTERVAL must be a number of seconds" >&2; exit 1 ;;
 esac
 
-mkdir -p "$DIR/repo"
 umask 077
+mkdir -p "$DIR/repo"
 
 # Header file for the exec hook, so the token never appears in a command line.
 printf 'X-ZR-Oxidized-Token: %s\n' "$OXIDIZED_API_TOKEN" > "$DIR/zr-token-header"
 
 REMOTE_HOOK=""
 if [ -n "${OXIDIZED_GIT_REMOTE:-}" ]; then
+    case "$OXIDIZED_GIT_REMOTE" in
+        *[!A-Za-z0-9@:/._~+-]*)
+            echo "OXIDIZED_GIT_REMOTE contains characters not allowed in a Git URL here" >&2
+            exit 1 ;;
+    esac
     if [ ! -r /run/zr-oxidized-ssh/id_rsa ]; then
         echo "OXIDIZED_GIT_REMOTE is set but /run/zr-oxidized-ssh/id_rsa is missing." >&2
         exit 1
     fi
     install -m 600 /run/zr-oxidized-ssh/id_rsa "$DIR/remote_key"
-    [ -r /run/zr-oxidized-ssh/id_rsa.pub ] && install -m 644 /run/zr-oxidized-ssh/id_rsa.pub "$DIR/remote_key.pub"
+    PUBKEY_LINE=""
+    if [ -r /run/zr-oxidized-ssh/id_rsa.pub ]; then
+        install -m 644 /run/zr-oxidized-ssh/id_rsa.pub "$DIR/remote_key.pub"
+        PUBKEY_LINE="
+    publickey: $DIR/remote_key.pub"
+    fi
     REMOTE_HOOK="
   push_remote:
     type: gitremote
     events: [post_store]
     remote_repo: \"${OXIDIZED_GIT_REMOTE}\"
-    privatekey: $DIR/remote_key"
+    privatekey: $DIR/remote_key${PUBKEY_LINE}"
 fi
 
 cat > "$DIR/config" <<YAML
