@@ -13,6 +13,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Device access module** (#265): management data for each NAS (vendor,
+  Oxidized model, management IP, SSH/Telnet, port, backup flag) and
+  credential profiles (username, password, enable secret) encrypted at rest
+  with the `ZR_VAULT_KEY` key from the environment. Credentials are
+  write-only in the API and every create, change or service read is audited.
+  Bulk assignment by NAS category and by CSV. The FreeRADIUS `nas` table is
+  not changed. Config backup and credential rotation now require Device
+  access. Migration `q0123e2` adds `credential_profiles` and
+  `nas_management`. Guide: [docs/netdevops/credential-vault.md](docs/netdevops/credential-vault.md).
 - **Optional modules** (#264): a superadmin enables or disables the NetDevOps
   modules (config backup, credential rotation, change control, compliance)
   on the new **Modules** page. Every module is off after the upgrade; a

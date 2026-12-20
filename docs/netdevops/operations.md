@@ -10,6 +10,8 @@ See [modules.md](modules.md). Every module is off after an upgrade.
 
 Module data lives in the database and replicates to every node. Module
 background jobs, Oxidized and the automation engine run only on the primary.
+The vault key `ZR_VAULT_KEY` does not replicate: copy it to every replica that
+may be promoted ([credential-vault.md](credential-vault.md#5-high-availability)).
 _Failover behaviour per module: pending (#266, #274)._
 
 ## 3. Upgrades
@@ -18,7 +20,9 @@ _Pending: upgrade notes per release are in the [CHANGELOG](../../CHANGELOG.md)._
 
 ## 4. Backup and restore
 
-_Pending (#265, #266): encryption key and the configuration Git repository._
+- **Vault key:** back up `ZR_VAULT_KEY` apart from the database backups;
+  without it stored credentials are lost ([credential-vault.md](credential-vault.md#2-encryption-key)).
+- _Configuration Git repository: pending (#266)._
 
 ## 5. Troubleshooting
 

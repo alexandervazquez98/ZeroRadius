@@ -19,7 +19,7 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Iterable, Mapping
+from typing import Awaitable, Callable, Iterable, Mapping, Optional
 
 from fastapi import Depends, HTTPException
 from sqlalchemy import select
@@ -38,6 +38,17 @@ class ModuleInfo:
     key: str
     name: str
     description: str
+    # Modules that must be enabled first.
+    requires: tuple[str, ...] = ()
+    # Returns why the module cannot be enabled right now, or None.
+    precondition: Optional[Callable[[], Optional[str]]] = None
+
+
+def _vault_problem() -> Optional[str]:
+    from app.services.vault import vault_key_problem
+
+    problem = vault_key_problem()
+    return f"Vault key not configured: {problem}" if problem else None
 
 
 # Known modules, in display order. Adding one here is enough: its row is
@@ -46,14 +57,22 @@ MODULES: dict[str, ModuleInfo] = {
     m.key: m
     for m in (
         ModuleInfo(
+            "device_access",
+            "Device access",
+            "Management data and encrypted login credentials for each NAS.",
+            precondition=_vault_problem,
+        ),
+        ModuleInfo(
             "config_backup",
             "Config backup",
             "Back up and version NAS configurations with Oxidized.",
+            requires=("device_access",),
         ),
         ModuleInfo(
             "credential_rotation",
             "Credential rotation",
             "Rotate device credentials and RADIUS shared secrets.",
+            requires=("device_access",),
         ),
         ModuleInfo(
             "change_control",
@@ -72,6 +91,28 @@ MODULES: dict[str, ModuleInfo] = {
 async def enabled_keys(db: AsyncSession) -> set[str]:
     rows = await db.execute(select(Module.key).where(Module.enabled.is_(True)))
     return {key for key in rows.scalars() if key in MODULES}
+
+
+def toggle_problem(key: str, enabled: bool, currently_enabled: set[str]) -> Optional[str]:
+    """Why ``key`` cannot be switched to ``enabled``, or None.
+
+    Enabling needs every required module on and the module's precondition
+    met; disabling is refused while an enabled module requires this one.
+    Disabling never checks the precondition, so a module can always be
+    turned off.
+    """
+    info = MODULES[key]
+    if enabled:
+        for req in info.requires:
+            if req not in currently_enabled:
+                return f"Enable {MODULES[req].name} first"
+        if info.precondition:
+            return info.precondition()
+        return None
+    for other in MODULES.values():
+        if key in other.requires and other.key in currently_enabled:
+            return f"Disable {other.name} first"
+    return None
 
 
 async def is_enabled(db: AsyncSession, key: str) -> bool:

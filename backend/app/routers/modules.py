@@ -4,6 +4,7 @@ or disable them. Every change is written to the admin audit log.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +15,7 @@ from app.db.session import get_db
 from app.models.models import AdminUser, Module
 from app.schemas.schemas import ModuleOut, ModuleToggle
 from app.services.audit import log_audit
-from app.services.modules import MODULES, enabled_keys
+from app.services.modules import MODULES, enabled_keys, toggle_problem
 from app.services.update_orders import naive_utc
 
 router = APIRouter(prefix="/modules", tags=["modules"])
@@ -53,8 +54,16 @@ async def set_module(
     # End the token lookup's read transaction so the locked read below sees
     # the latest committed state (MariaDB REPEATABLE READ).
     await db.commit()
+    # Lock every module row: a toggle checks the others' state (requirements),
+    # so two toggles must not interleave.
+    await db.execute(select(Module).with_for_update())
     row = await db.get(Module, key, with_for_update=True)
     old = bool(row and row.enabled)
+    if body.enabled != old:
+        problem = toggle_problem(key, body.enabled, await enabled_keys(db))
+        if problem:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail=problem)
     if row is None:
         row = Module(key=key)
         db.add(row)

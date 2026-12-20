@@ -13,7 +13,7 @@ inventory; maintained tools (Oxidized, Ansible) access the devices.
 | Part | Document | Issues | Status |
 |---|---|---|---|
 | Module framework | [modules.md](modules.md) | #264 | Documented |
-| Management data and credential vault | [credential-vault.md](credential-vault.md) | #265 | Pending |
+| Management data and credential vault | [credential-vault.md](credential-vault.md) | #265 | Documented |
 | Config backup and versioning | [config-backup.md](config-backup.md) | #266–#269 | Pending |
 | Automation engine | [automation-engine.md](automation-engine.md) | #274 | Pending |
 | Credential rotation | [credential-rotation.md](credential-rotation.md) | #270, #271 | Pending |

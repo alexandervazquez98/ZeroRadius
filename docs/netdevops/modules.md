@@ -3,12 +3,18 @@
 The NetDevOps features (epic #263) are optional. A superadmin turns each one
 on or off on the **Modules** page; every module is off after an upgrade.
 
-| Key | Module |
-| --- | --- |
-| `config_backup` | Config backup and versioning |
-| `credential_rotation` | Device credential and RADIUS secret rotation |
-| `change_control` | Change records for configuration changes |
-| `compliance` | Golden configuration and drift report |
+| Key | Module | Requires |
+| --- | --- | --- |
+| `device_access` | NAS management data and credential vault ([credential-vault.md](credential-vault.md)); needs `ZR_VAULT_KEY` | — |
+| `config_backup` | Config backup and versioning | `device_access` |
+| `credential_rotation` | Device credential and RADIUS secret rotation | `device_access` |
+| `change_control` | Change records for configuration changes | — |
+| `compliance` | Golden configuration and drift report | — |
+
+A module that requires another can be enabled only after it, and the required
+module cannot be disabled while a module that needs it is on. A module with a
+precondition (Device access needs a valid vault key) explains why when it
+cannot be enabled. Disabling never checks preconditions.
 
 ## What "disabled" means
 
@@ -38,7 +44,12 @@ register_worker("config_backup", backup_worker)
 ```
 
 A new module is one more entry in `MODULES`; no migration is needed because a
-missing row means disabled.
+missing row means disabled. Use `requires=("device_access",)` when it needs
+another module, and `precondition=` for a check that must pass to enable it.
+
+Services that log in to devices get credentials only through
+`app.services.device_access.reveal_credentials(db, nas_id, actor=..., purpose=...)`,
+which audits every read.
 
 Frontend:
 
