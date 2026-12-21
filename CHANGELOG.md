@@ -11,6 +11,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Automation engine** (#274): with the `credential_rotation` module enabled,
+  the primary runs Ansible playbooks through `ansible-runner` in a new runner
+  container (`ansible` compose service, profile `netdevops`, image built from
+  `ansible/`) with pinned vendor collections (`cisco.ios`, `cisco.nxos`,
+  `arubanetworks.aoscx`, `community.routeros`) and a new `zr.moxa` collection
+  for Moxa switches (verified on EDS-G516E V6.7). The inventory comes from the
+  Device access data and credentials from the vault, sent only in an internal
+  request and kept only in RAM during the run; they are never stored, logged
+  or shown, and are masked in the output. Each run is recorded (who, purpose,
+  targets, state, per-host result, masked output) on the new **Automation**
+  page, with the read-only `zr_show_version` playbook to test access. Runs
+  requested on a replica are refused. Needs `ANSIBLE_API_TOKEN` in `.env`.
+  Migration `t0123e5` adds `automation_runs`. Guide:
+  [docs/netdevops/automation-engine.md](docs/netdevops/automation-engine.md).
+
 ---
 
 ## [v1.14.0] - 2026-12-21

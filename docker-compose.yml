@@ -125,6 +125,10 @@ services:
       ALGORITHM: ${ALGORITHM}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES}
       TZ: UTC
+      # Automation engine (#274): token shared with the radius-ansible container
+      # and the name it is reached by. Credentials only travel in run requests.
+      ANSIBLE_API_TOKEN: ${ANSIBLE_API_TOKEN:-}
+      ANSIBLE_HOST: ${ANSIBLE_HOST:-ansible}
     depends_on:
       db:
         condition: service_healthy
@@ -231,6 +235,41 @@ services:
       - oxidized_data:/home/oxidized/.config/oxidized
       # Optional SSH key for OXIDIZED_GIT_REMOTE (id_rsa, PEM format).
       - ${OXIDIZED_SSH_DIR:-./config/oxidized-ssh}:/run/zr-oxidized-ssh:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # --- Automation engine (#274), optional: COMPOSE_PROFILES=netdevops --------
+  # ansible-core + ansible-runner behind an internal HTTP service. The backend
+  # starts and stops this container with the credential_rotation module and sends
+  # each run (inventory + credentials) in the request body: credentials live only
+  # in the tmpfs /run/zr-ansible during the run and are deleted afterwards. No
+  # published ports; requests are accepted only from the backend with the token.
+  ansible:
+    profiles: ["netdevops"]
+    restart: unless-stopped
+    logging: *default-logging
+    build:
+      context: ./ansible
+    image: zeroradius-ansible
+    container_name: radius-ansible
+    # Forward SIGTERM to the Python service (PID 1 ignores it otherwise).
+    init: true
+    read_only: true
+    tmpfs:
+      # The runner runs as uid 10001: it must own its run directory.
+      - /run/zr-ansible:mode=0700,uid=10001,gid=10001,size=64m
+      - /tmp:mode=1777,size=64m
+    environment:
+      TZ: UTC
+      ANSIBLE_API_TOKEN: ${ANSIBLE_API_TOKEN:-}
+      ANSIBLE_BACKEND_HOST: ${ANSIBLE_BACKEND_HOST:-backend}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8890/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     depends_on:
       backend:
         condition: service_healthy

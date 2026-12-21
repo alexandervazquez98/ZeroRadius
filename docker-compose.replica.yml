@@ -22,6 +22,9 @@ services:
   # Config backups (#266) run where the backend runs.
   oxidized:
     profiles: ["primary-only"]
+  # Automation runs (#274) also start on the primary only.
+  ansible:
+    profiles: ["primary-only"]
   syslog:
     # No local backend to wait for.
     depends_on: !reset {}

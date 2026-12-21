@@ -1,0 +1,8 @@
+# Pinned Python dependencies of the automation runner (#274).
+# paramiko stays below 4 and bcrypt below 5: the Moxa EDS switches only offer
+# an ssh-rsa host key (see scripts/oxidized/model/moxa.rb and the Moxa notes).
+ansible-core==2.21.7
+ansible-runner==2.4.3
+netmiko==4.8.0
+paramiko==3.5.1
+bcrypt==4.3.0
