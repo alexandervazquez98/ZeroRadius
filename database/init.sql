@@ -433,6 +433,78 @@ CREATE TABLE IF NOT EXISTS nas_backup_status (
     CONSTRAINT fk_nas_backup_status_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- Automation engine (#274): one row per Ansible run; no credentials, output masked.
+CREATE TABLE IF NOT EXISTS automation_runs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    run_uuid VARCHAR(36) NOT NULL,
+    playbook VARCHAR(64) NOT NULL,
+    purpose VARCHAR(200) NOT NULL,
+    requested_by VARCHAR(50) NOT NULL,
+    state VARCHAR(16) NOT NULL,             -- pending | running | successful | failed | timeout | error
+    target_nas_ids JSON NOT NULL,
+    host_results JSON NULL,
+    output MEDIUMTEXT NULL,                 -- secrets masked
+    error VARCHAR(255) NULL,
+    created_at DATETIME(6) NOT NULL,        -- UTC
+    started_at DATETIME(6) NULL,            -- UTC
+    finished_at DATETIME(6) NULL,           -- UTC
+    UNIQUE KEY uq_automation_runs_uuid (run_uuid),
+    INDEX idx_automation_runs_state (state)
+) ENGINE=InnoDB;
+
+-- Credential rotation (#270): local emergency account of each NAS (vault-encrypted, never listed).
+CREATE TABLE IF NOT EXISTS nas_local_accounts (
+    nas_id INT NOT NULL PRIMARY KEY,
+    username_enc VARCHAR(512) NULL,
+    password_enc VARCHAR(512) NULL,
+    retiring_username_enc VARCHAR(512) NULL,
+    pending_username_enc VARCHAR(512) NULL,
+    pending_password_enc VARCHAR(512) NULL,
+    state VARCHAR(16) NOT NULL DEFAULT 'none',   -- none | active | rotating | cleanup_pending | failed
+    generation INT NOT NULL DEFAULT 0,
+    last_rotated_at DATETIME(6) NULL,            -- UTC
+    first_revealed_at DATETIME(6) NULL,          -- UTC
+    rotate_due_at DATETIME(6) NULL,              -- UTC
+    last_error VARCHAR(255) NULL,
+    created_at DATETIME(6) NOT NULL,             -- UTC
+    updated_at DATETIME(6) NOT NULL,             -- UTC
+    INDEX idx_nas_local_accounts_due (rotate_due_at),
+    CONSTRAINT fk_nas_local_accounts_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Credential rotation (#270): dry runs and rotations of several NAS; results never hold a password.
+CREATE TABLE IF NOT EXISTS credential_rotation_jobs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    kind VARCHAR(10) NOT NULL,                   -- dry_run | rotate | auto
+    scope VARCHAR(10) NOT NULL,                  -- all | category | nas
+    target VARCHAR(16) NOT NULL DEFAULT 'local_account',  -- local_account | radius_secret
+    category_id INT NULL,
+    nas_ids JSON NOT NULL,
+    rate_seconds INT NOT NULL DEFAULT 30,
+    state VARCHAR(10) NOT NULL,                  -- pending | running | done | failed
+    results JSON NULL,
+    requested_by VARCHAR(50) NOT NULL,
+    dry_run_job_id INT NULL UNIQUE,               -- one rotate job per dry run
+    error VARCHAR(255) NULL,
+    created_at DATETIME(6) NOT NULL,             -- UTC
+    started_at DATETIME(6) NULL,                 -- UTC
+    finished_at DATETIME(6) NULL,                -- UTC
+    INDEX idx_credential_rotation_jobs_state (state)
+) ENGINE=InnoDB;
+
+-- RADIUS shared secret rotation (#271): one row per NAS; secrets are encrypted and never returned.
+CREATE TABLE IF NOT EXISTS nas_secret_rotations (
+    nas_id INT NOT NULL PRIMARY KEY,
+    pending_secret_enc VARCHAR(512) NULL,
+    previous_secret_enc VARCHAR(512) NULL,
+    state VARCHAR(16) NOT NULL DEFAULT 'none',   -- none | rotating | verifying | done | reverted | manual | failed
+    last_rotated_at DATETIME(6) NULL,            -- UTC
+    last_error VARCHAR(255) NULL,
+    created_at DATETIME(6) NOT NULL,             -- UTC
+    updated_at DATETIME(6) NOT NULL,             -- UTC
+    CONSTRAINT fk_nas_secret_rotations_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- IAM & NAC RBAC tables
 
 CREATE TABLE IF NOT EXISTS network_segments (

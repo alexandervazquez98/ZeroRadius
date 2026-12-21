@@ -1,0 +1,256 @@
+---
+# Local emergency account maintenance (#270). Logs in with the host's service account
+# (ansible_user / ansible_password) and, per zr_action:
+#   check  - report whether the old/new usernames exist in the running-config
+#   create - add account zr_new_user (admin privilege), re-read the running-config and
+#            confirm the account line; if not confirmed, remove it again
+#   delete - remove zr_old_user and confirm it is gone
+# Inventory vars per host: zr_new_user, zr_new_password, zr_old_user (all optional by
+# action). Logic outcomes never fail the host: each host ends with a task named
+# "ZR summary" whose msg is a compact JSON object (see zr_result below). Every task that
+# carries zr_new_password has no_log. The running-config is parsed here and never echoed.
+#
+# Persistence: ios, nxos and aoscx save the startup config when the running config
+# changed (save_when: changed); routeros persists changes by itself; moxa uses save: false
+# (the account is only in the running config until the device saves it).
+# aoscx `no user` may ask for a confirmation on some firmware: untested on devices.
+- name: ZeroRadius local account
+  hosts: all
+  gather_facts: false
+  vars:
+    zr_nl: "\n"
+    zr_platforms: [ios, nxos, aoscx, routeros, moxa]
+    # Commands (the *_cmd dicts are only evaluated for the action that uses them).
+    zr_create_cmd:
+      ios: "username {{ zr_new_user }} privilege 15 algorithm-type scrypt secret {{ zr_new_password }}"
+      nxos: "username {{ zr_new_user }} password {{ zr_new_password }} role network-admin"
+      aoscx: "user {{ zr_new_user }} group administrators password plaintext {{ zr_new_password }}"
+      routeros: "/user add name={{ zr_new_user }} group=full password={{ zr_new_password }}"
+      moxa: "username {{ zr_new_user }} password {{ zr_new_password }} privilege 1"
+    zr_delete_cmd:
+      ios: "no username {{ zr_old_user }}"
+      nxos: "no username {{ zr_old_user }}"
+      aoscx: "no user {{ zr_old_user }}"
+      routeros: "/user remove [find name={{ zr_old_user }}]"
+      moxa: "no username {{ zr_old_user }}"
+    zr_cleanup_cmd:
+      ios: "no username {{ zr_new_user }}"
+      nxos: "no username {{ zr_new_user }}"
+      aoscx: "no user {{ zr_new_user }}"
+      routeros: "/user remove [find name={{ zr_new_user }}]"
+      moxa: "no username {{ zr_new_user }}"
+    zr_apply_cmd: "{{ zr_create_cmd[zr_platform] if zr_action == 'create' else zr_delete_cmd[zr_platform] }}"
+    zr_read_cmd:
+      ios: show running-config | include ^username
+      nxos: show running-config | include ^username
+      aoscx: show running-config | include ^user
+      routeros: /user print terse
+      moxa: show running-config
+    # Line that defines user {u} and the marker of admin privilege on that line.
+    zr_spec:
+      ios: {user: '^username {u}(\s|$)', ok: 'privilege 15(\s|$)'}
+      nxos: {user: '^username {u}(\s|$)', ok: 'role network-admin(\s|$)'}
+      aoscx: {user: '^user {u}(\s|$)', ok: 'group administrators(\s|$)'}
+      routeros: {user: '(^|\s)name={u}(\s|$)', ok: 'group=full(\s|$)'}
+      moxa: {user: '^username {u}(\s|$)', ok: 'privilege 1(\s|$)'}
+  tasks:
+    # ---- apply (create / delete) -------------------------------------------------
+    - name: ZR apply (ios)
+      cisco.ios.ios_config:
+        lines: ["{{ zr_apply_cmd }}"]
+        match: none
+        save_when: changed
+      register: zr_mod_ios
+      ignore_errors: true
+      no_log: true
+      when: zr_action in ['create', 'delete'] and zr_platform == 'ios'
+
+    - name: ZR apply (nxos)
+      cisco.nxos.nxos_config:
+        lines: ["{{ zr_apply_cmd }}"]
+        match: none
+        save_when: changed
+      register: zr_mod_nxos
+      ignore_errors: true
+      no_log: true
+      when: zr_action in ['create', 'delete'] and zr_platform == 'nxos'
+
+    - name: ZR apply (aoscx)
+      arubanetworks.aoscx.aoscx_config:
+        lines: ["{{ zr_apply_cmd }}"]
+        match: none
+        save_when: changed
+      register: zr_mod_aoscx
+      ignore_errors: true
+      no_log: true
+      when: zr_action in ['create', 'delete'] and zr_platform == 'aoscx'
+
+    - name: ZR apply (routeros)
+      community.routeros.command:
+        commands: ["{{ zr_apply_cmd }}"]
+      register: zr_mod_routeros
+      ignore_errors: true
+      no_log: true
+      when: zr_action in ['create', 'delete'] and zr_platform == 'routeros'
+
+    - name: ZR apply (moxa)
+      zr.moxa.moxa_config:
+        host: "{{ ansible_host }}"
+        port: "{{ ansible_port }}"
+        username: "{{ ansible_user }}"
+        password: "{{ ansible_password }}"
+        lines: ["{{ zr_apply_cmd }}"]
+        save: false
+      register: zr_mod_moxa
+      ignore_errors: true
+      no_log: true
+      when: zr_action in ['create', 'delete'] and zr_platform == 'moxa'
+
+    - name: ZR apply outcome
+      ansible.builtin.set_fact:
+        zr_mod_failed: >-
+          {{ [zr_mod_ios | default({}), zr_mod_nxos | default({}), zr_mod_aoscx | default({}),
+              zr_mod_routeros | default({}), zr_mod_moxa | default({})]
+             | selectattr('failed', 'defined') | selectattr('failed') | list | length > 0 }}
+      no_log: true
+
+    # ---- read the running-config ---------------------------------------------------
+    - name: ZR read config (ios, nxos, aoscx)
+      ansible.netcommon.cli_command:
+        command: "{{ zr_read_cmd[zr_platform] }}"
+      register: zr_rd_cli
+      when: zr_platform in ['ios', 'nxos', 'aoscx']
+
+    - name: ZR read config (routeros)
+      community.routeros.command:
+        commands: ["{{ zr_read_cmd[zr_platform] }}"]
+      register: zr_rd_ros
+      when: zr_platform == 'routeros'
+
+    - name: ZR read config (moxa)
+      zr.moxa.moxa_command:
+        host: "{{ ansible_host }}"
+        port: "{{ ansible_port }}"
+        username: "{{ ansible_user }}"
+        password: "{{ ansible_password }}"
+        commands: ["{{ zr_read_cmd[zr_platform] }}"]
+      register: zr_rd_moxa
+      when: zr_platform == 'moxa'
+
+    - name: ZR evaluate
+      ansible.builtin.set_fact:
+        zr_cfg_text: >-
+          {{ (zr_rd_cli.stdout | default('')) if zr_platform in ['ios', 'nxos', 'aoscx']
+             else (zr_rd_ros.stdout[0] | default('')) if zr_platform == 'routeros'
+             else (zr_rd_moxa.stdout[0] | default('')) }}
+      no_log: true
+
+    - name: ZR evaluate accounts
+      ansible.builtin.set_fact:
+        zr_lines: "{{ (zr_cfg_text | string).splitlines() | map('trim') | list }}"
+        zr_old_line: >-
+          {{ (zr_cfg_text | string).splitlines() | map('trim')
+             | select('search', zr_spec[zr_platform].user | replace('{u}', zr_old_user | regex_escape))
+             | list | first | default('') if zr_old_user is defined else '' }}
+        zr_new_line: >-
+          {{ (zr_cfg_text | string).splitlines() | map('trim')
+             | select('search', zr_spec[zr_platform].user | replace('{u}', zr_new_user | regex_escape))
+             | list | first | default('') if zr_new_user is defined else '' }}
+      no_log: true
+
+    - name: ZR evaluate verdict
+      ansible.builtin.set_fact:
+        zr_old_present: "{{ (zr_old_line | length > 0) if zr_old_user is defined else none }}"
+        zr_new_present: "{{ (zr_new_line | length > 0) if zr_new_user is defined else none }}"
+        zr_new_confirmed: >-
+          {{ zr_new_line | length > 0 and zr_new_line is search(zr_spec[zr_platform].ok) }}
+      no_log: true
+
+    # ---- create: remove the account again when it could not be confirmed ------------
+    - name: ZR cleanup (ios)
+      cisco.ios.ios_config:
+        lines: ["{{ zr_cleanup_cmd[zr_platform] }}"]
+        match: none
+        save_when: changed
+      register: zr_cl_ios
+      ignore_errors: true
+      no_log: true
+      when: zr_action == 'create' and not zr_new_confirmed and zr_platform == 'ios'
+
+    - name: ZR cleanup (nxos)
+      cisco.nxos.nxos_config:
+        lines: ["{{ zr_cleanup_cmd[zr_platform] }}"]
+        match: none
+        save_when: changed
+      register: zr_cl_nxos
+      ignore_errors: true
+      no_log: true
+      when: zr_action == 'create' and not zr_new_confirmed and zr_platform == 'nxos'
+
+    - name: ZR cleanup (aoscx)
+      arubanetworks.aoscx.aoscx_config:
+        lines: ["{{ zr_cleanup_cmd[zr_platform] }}"]
+        match: none
+        save_when: changed
+      register: zr_cl_aoscx
+      ignore_errors: true
+      no_log: true
+      when: zr_action == 'create' and not zr_new_confirmed and zr_platform == 'aoscx'
+
+    - name: ZR cleanup (routeros)
+      community.routeros.command:
+        commands: ["{{ zr_cleanup_cmd[zr_platform] }}"]
+      register: zr_cl_routeros
+      ignore_errors: true
+      no_log: true
+      when: zr_action == 'create' and not zr_new_confirmed and zr_platform == 'routeros'
+
+    - name: ZR cleanup (moxa)
+      zr.moxa.moxa_config:
+        host: "{{ ansible_host }}"
+        port: "{{ ansible_port }}"
+        username: "{{ ansible_user }}"
+        password: "{{ ansible_password }}"
+        lines: ["{{ zr_cleanup_cmd[zr_platform] }}"]
+        save: false
+      register: zr_cl_moxa
+      ignore_errors: true
+      no_log: true
+      when: zr_action == 'create' and not zr_new_confirmed and zr_platform == 'moxa'
+
+    # ---- result ----------------------------------------------------------------------
+    - name: ZR result
+      ansible.builtin.set_fact:
+        zr_cleanup_ran: >-
+          {{ [zr_cl_ios | default({}), zr_cl_nxos | default({}), zr_cl_aoscx | default({}),
+              zr_cl_routeros | default({}), zr_cl_moxa | default({})]
+             | rejectattr('skipped', 'defined') | list | length > 0 }}
+        zr_cleanup_failed: >-
+          {{ [zr_cl_ios | default({}), zr_cl_nxos | default({}), zr_cl_aoscx | default({}),
+              zr_cl_routeros | default({}), zr_cl_moxa | default({})]
+             | selectattr('failed', 'defined') | selectattr('failed') | list | length > 0 }}
+      no_log: true
+
+    - name: ZR build summary
+      ansible.builtin.set_fact:
+        zr_result: >-
+          {%- if zr_action == 'check' -%}
+          {{ {'action': 'check', 'ok': true, 'old_present': zr_old_present, 'new_present': zr_new_present} }}
+          {%- elif zr_action == 'create' -%}
+          {{ {'action': 'create', 'ok': (zr_new_confirmed and not zr_mod_failed) | bool,
+              'cleanup': (('failed' if zr_cleanup_failed | bool else 'removed') if zr_cleanup_ran | bool else 'none'),
+              'reason': (none if zr_new_confirmed and not zr_mod_failed
+                         else 'command rejected' if zr_mod_failed
+                         else 'account not confirmed in running-config')} }}
+          {%- else -%}
+          {{ {'action': 'delete', 'ok': (not zr_old_present and not zr_mod_failed) | bool,
+              'reason': (none if not zr_old_present and not zr_mod_failed
+                         else 'command rejected' if zr_mod_failed
+                         else 'account still present')} }}
+          {%- endif -%}
+      no_log: true
+
+    # The runner reads the msg of the tasks named "ZR summary" as the host result.
+    - name: ZR summary
+      ansible.builtin.debug:
+        msg: "{{ zr_result | to_json(sort_keys=False) }}"

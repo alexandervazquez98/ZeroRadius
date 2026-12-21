@@ -7,7 +7,7 @@ on or off on the **Modules** page; every module is off after an upgrade.
 | --- | --- | --- |
 | `device_access` | NAS management data and credential vault ([credential-vault.md](credential-vault.md)); needs `ZR_VAULT_KEY` | — |
 | `config_backup` | Config backup and versioning | `device_access` |
-| `credential_rotation` | Device credential and RADIUS secret rotation | `device_access` |
+| `credential_rotation` | Automation engine ([automation-engine.md](automation-engine.md)); needs `ANSIBLE_API_TOKEN` and the `netdevops` profile. Device credential and RADIUS secret rotation (#270, #271) | `device_access` |
 | `change_control` | Change records for configuration changes | — |
 | `compliance` | Golden configuration and drift report | — |
 

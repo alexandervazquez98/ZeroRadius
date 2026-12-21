@@ -141,8 +141,13 @@ def oxidized_ready(monkeypatch):
     """Meet config_backup's own precondition (#266)."""
     from app.services import oxidized
 
+    from app.services import ansible_engine
+
     monkeypatch.setenv("OXIDIZED_API_TOKEN", "test-token")
     monkeypatch.setattr(oxidized, "container_state", lambda: "running")
+    # credential_rotation owns the automation engine (#274).
+    monkeypatch.setenv("ANSIBLE_API_TOKEN", "test-token")
+    monkeypatch.setattr(ansible_engine, "container_state", lambda: "running")
 
 
 @pytest.mark.parametrize("dependent", ["config_backup", "credential_rotation"])

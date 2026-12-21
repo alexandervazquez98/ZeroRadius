@@ -1,0 +1,16 @@
+# Pinned Ansible collections of the automation runner (#274, S1).
+# They are installed at image build time; upgrades go through a normal release.
+# ansible.utils is a declared dependency of ansible.netcommon.
+collections:
+  - name: ansible.netcommon
+    version: "8.8.1"
+  - name: ansible.utils
+    version: "6.1.1"
+  - name: cisco.ios
+    version: "12.0.0"
+  - name: cisco.nxos
+    version: "14.1.0"
+  - name: arubanetworks.aoscx
+    version: "4.5.2"
+  - name: community.routeros
+    version: "3.24.1"

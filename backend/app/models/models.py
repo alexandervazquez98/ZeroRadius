@@ -19,7 +19,7 @@ from sqlalchemy import (
     text,
     event,
 )
-from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME
+from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import func
 from sqlalchemy.schema import FetchedValue
@@ -853,3 +853,121 @@ class NasBackupStatus(Base):
     )
     # Git commit of the last stored change.
     last_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
+# Automation engine (#274): one row per Ansible run. Never holds credentials;
+# ``output`` is stored with the secrets masked.
+class AutomationRun(Base):
+    __tablename__ = "automation_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_uuid: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    playbook: Mapped[str] = mapped_column(String(64), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(200), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    # pending | running | successful | failed | timeout | error
+    state: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    target_nas_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    host_results: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    output: Mapped[Optional[str]] = mapped_column(
+        Text().with_variant(MEDIUMTEXT(), "mysql"), nullable=True
+    )
+    error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # UTC.
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+
+
+# Credential rotation (#270): the local emergency account of each NAS. Username
+# and password are encrypted with the vault; they are never returned by a list
+# nor written to a run record or the audit log.
+class NasLocalAccount(Base):
+    __tablename__ = "nas_local_accounts"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Current account (A) the staff reveals.
+    username_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    password_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # Previous account waiting to be deleted from the device.
+    retiring_username_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # New account (B) stored before the device is contacted.
+    pending_username_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    pending_password_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # none | active | rotating | cleanup_pending | failed
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # UTC.
+    last_rotated_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    first_revealed_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    rotate_due_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True, index=True
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    updated_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
+# One request to check (dry run) or rotate the local account of several NAS.
+class CredentialRotationJob(Base):
+    __tablename__ = "credential_rotation_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # dry_run | rotate | auto
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    # all | category | nas
+    scope: Mapped[str] = mapped_column(String(10), nullable=False)
+    # local_account (#270) | radius_secret (#271)
+    target: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="local_account", server_default="local_account"
+    )
+    category_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    nas_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    rate_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    # pending | running | done | failed
+    state: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    # One entry per NAS: {nas_id, name, status, msg}. Never a password.
+    results: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    requested_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    # One rotate job per dry run: a confirm cannot be applied twice.
+    dry_run_job_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, unique=True)
+    error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+
+
+# RADIUS shared secret rotation of one NAS (#271). Secrets are encrypted and
+# never returned by the API.
+class NasSecretRotation(Base):
+    __tablename__ = "nas_secret_rotations"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True
+    )
+    # New secret stored before the device is contacted; the secret it replaces.
+    pending_secret_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    previous_secret_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # none | rotating | verifying | done | reverted | manual | failed
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    # UTC.
+    last_rotated_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    updated_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)

@@ -50,6 +50,12 @@ def _oxidized_problem() -> Optional[str]:
     return oxidized_problem()
 
 
+def _ansible_problem() -> Optional[str]:
+    from app.services.ansible_engine import ansible_problem
+
+    return ansible_problem()
+
+
 def _vault_problem() -> Optional[str]:
     from app.services.vault import vault_key_problem
 
@@ -80,6 +86,7 @@ MODULES: dict[str, ModuleInfo] = {
             "Credential rotation",
             "Rotate device credentials and RADIUS shared secrets.",
             requires=("device_access",),
+            precondition=_ansible_problem,
         ),
         ModuleInfo(
             "change_control",

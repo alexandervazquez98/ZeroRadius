@@ -25,6 +25,8 @@ from app.routers import (
     modules,
     config_backup,
     device_access,
+    automation,
+    credential_rotation,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -487,6 +489,8 @@ app.include_router(modules.router)
 app.include_router(device_access.router)
 app.include_router(config_backup.internal)
 app.include_router(config_backup.panel)
+app.include_router(automation.router)
+app.include_router(credential_rotation.router)
 
 
 # ---------------------------------------------------------------------------

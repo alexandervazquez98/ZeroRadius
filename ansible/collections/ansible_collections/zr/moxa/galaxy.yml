@@ -1,0 +1,12 @@
+namespace: zr
+name: moxa
+version: 1.0.0
+readme: README.md
+authors:
+  - ZeroRadius
+description: Moxa EDS switch modules for the ZeroRadius automation engine (Netmiko based).
+license:
+  - Apache-2.0
+tags:
+  - networking
+  - moxa
