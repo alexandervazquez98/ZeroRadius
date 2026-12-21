@@ -25,6 +25,8 @@ import CircuitPage from './pages/CircuitPage';
 import SyslogDashboard from './pages/SyslogDashboard';
 import Modules from './pages/Modules';
 import DeviceAccess from './pages/DeviceAccess';
+import ConfigBackup from './pages/ConfigBackup';
+import ConfigHistory from './pages/ConfigHistory';
 import ModuleGuard from './components/ModuleGuard';
 
 /** Simple page shown when a user lacks permissions to access a route */
@@ -149,6 +151,32 @@ function App() {
                                     <RoleGuard allowedRoles={['superadmin', 'admin']} fallback={<Unauthorized />}>
                                         <ModuleGuard module="device_access">
                                             <DeviceAccess />
+                                        </ModuleGuard>
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
+                        {/* Config Backup (#266) and per-NAS history (#269) */}
+                        <Route
+                            path="config-backup"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
+                                        <ModuleGuard module="config_backup">
+                                            <ConfigBackup />
+                                        </ModuleGuard>
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+                        <Route
+                            path="config-backup/nas/:nasId"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
+                                        <ModuleGuard module="config_backup">
+                                            <ConfigHistory />
                                         </ModuleGuard>
                                     </RoleGuard>
                                 </ErrorBoundary>

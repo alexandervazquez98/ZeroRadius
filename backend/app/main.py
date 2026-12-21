@@ -23,6 +23,7 @@ from app.routers import (
     metrics,
     notifications,
     modules,
+    config_backup,
     device_access,
 )
 from app.db.session import engine, Base
@@ -484,6 +485,8 @@ app.include_router(notifications.router)
 app.include_router(metrics.router)
 app.include_router(modules.router)
 app.include_router(device_access.router)
+app.include_router(config_backup.internal)
+app.include_router(config_backup.panel)
 
 
 # ---------------------------------------------------------------------------

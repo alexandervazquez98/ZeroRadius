@@ -13,6 +13,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Config history, diffs and notifications** (#269): per-NAS page with the
+  stored configurations, the syslog messages that tell who changed what, a
+  side-by-side diff of any two versions and an audited download. Auditors can
+  open it. Notifications when a configuration changes, when a backup fails
+  (once until it succeeds again) and when a backup is older than 24 h. Restore
+  runbook per vendor in `docs/netdevops/config-restore.md`.
+- **Moxa model for config backup** (#268): ZeroRadius ships an Oxidized model
+  for Moxa managed switches (model `moxa`), verified on EDS-G516E firmware
+  V6.7. Passwords, shared keys and SNMP communities are removed, and an
+  unchanged switch makes no commit.
+- **Config backup on change** (#267): a configuration-change syslog message
+  (Cisco `%SYS-5-CONFIG_I`, NX-OS `%VSHD-5-VSHD_SYSLOG_CONFIG_I`, MikroTik
+  `... added/changed/removed by <user>`) from a NAS with Backup on asks
+  Oxidized to back it up next. A burst of changes makes one request after
+  `OXIDIZED_CHANGE_DELAY_SECONDS` (default 60). Syslog ingest is unaffected
+  when Oxidized is down or the module is off.
+- **Config backup with Oxidized** (#266): with the `config_backup` module
+  enabled, Oxidized backs up the configuration of every NAS with Backup on
+  into a Git repository, one commit per change. Its node list comes from the
+  Device access data, so no Oxidized file lists devices. The backend starts
+  and stops the Oxidized container with the module (compose profile
+  `netdevops`, primary only) and needs `OXIDIZED_API_TOKEN` in `.env`. New
+  **Config Backup** page with the last successful backup per NAS and a
+  **Stale** flag after 24 hours. Optional push to a remote. Migration
+  `r0123e3` adds `nas_backup_status`. Guide:
+  [docs/netdevops/config-backup.md](docs/netdevops/config-backup.md).
 - **Device access module** (#265): management data for each NAS (vendor,
   Oxidized model, management IP, SSH/Telnet, port, backup flag) and
   credential profiles (username, password, enable secret) encrypted at rest

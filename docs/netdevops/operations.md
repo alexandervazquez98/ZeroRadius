@@ -12,7 +12,9 @@ Module data lives in the database and replicates to every node. Module
 background jobs, Oxidized and the automation engine run only on the primary.
 The vault key `ZR_VAULT_KEY` does not replicate: copy it to every replica that
 may be promoted ([credential-vault.md](credential-vault.md#5-high-availability)).
-_Failover behaviour per module: pending (#266, #274)._
+- **Config backup (#266):** Oxidized runs only on the primary (`primary-only` on replicas). After a promotion, add `netdevops` to the new primary's `COMPOSE_PROFILES` and recreate the stack; the Git history stays in the old primary's `oxidized_data` volume unless it was pushed to a remote.
+
+_Failover behaviour of later modules: pending (#274)._
 
 ## 3. Upgrades
 
@@ -22,7 +24,7 @@ _Pending: upgrade notes per release are in the [CHANGELOG](../../CHANGELOG.md)._
 
 - **Vault key:** back up `ZR_VAULT_KEY` apart from the database backups;
   without it stored credentials are lost ([credential-vault.md](credential-vault.md#2-encryption-key)).
-- _Configuration Git repository: pending (#266)._
+- **Configuration Git repository (#266):** Docker volume `oxidized_data` (`repo/configs.git`). Back it up with the volume or push it to a remote with `OXIDIZED_GIT_REMOTE`; it is not in the database backup.
 
 ## 5. Troubleshooting
 

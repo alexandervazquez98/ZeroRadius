@@ -127,3 +127,6 @@ _local_backup/
 /backups/
 odd/tasks/
 .atl/skill-registry.md
+
+# SSH key for pushing Oxidized backups to a remote (#266)
+/config/oxidized-ssh/

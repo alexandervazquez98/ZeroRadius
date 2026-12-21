@@ -85,3 +85,30 @@ async def reveal_credentials(
         new_value={"profile": profile.name, "purpose": purpose},
     )
     return creds
+
+
+async def redact_credentials(db: AsyncSession, nas_id: int, text: str) -> str:
+    """Remove the NAS's own credentials from ``text`` (e.g. an Oxidized error).
+
+    The decrypted values never leave this function, so the read is not
+    audited: nothing is revealed.
+    """
+    mgmt = await db.get(NasManagement, nas_id)
+    profile = (
+        await db.get(CredentialProfile, mgmt.credential_profile_id)
+        if mgmt is not None and mgmt.credential_profile_id is not None
+        else None
+    )
+    if profile is None:
+        return text
+    vault = get_vault()
+    for enc in (profile.password_enc, profile.enable_secret_enc, profile.username_enc):
+        if not enc:
+            continue
+        try:
+            secret = vault.decrypt(enc)
+        except Exception:
+            continue
+        if len(secret) >= 3:
+            text = text.replace(secret, "***")
+    return text

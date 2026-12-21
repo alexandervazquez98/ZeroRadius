@@ -204,6 +204,37 @@ services:
       db:
         condition: service_healthy
 
+  # --- Config backup with Oxidized (#266), optional: COMPOSE_PROFILES=netdevops
+  # The backend starts and stops this container with the config_backup module
+  # (Modules page); it is not meant to be started by hand. No published ports:
+  # it reads its node list from the backend over the compose network.
+  oxidized:
+    profiles: ["netdevops"]
+    restart: unless-stopped
+    logging: *default-logging
+    image: oxidized/oxidized:1.0.0
+    container_name: radius-oxidized
+    entrypoint: ["bash", "/usr/local/bin/zr-oxidized-entrypoint.sh"]
+    environment:
+      TZ: UTC
+      OXIDIZED_API_TOKEN: ${OXIDIZED_API_TOKEN:-}
+      OXIDIZED_INTERVAL: ${OXIDIZED_INTERVAL:-3600}
+      OXIDIZED_GIT_REMOTE: ${OXIDIZED_GIT_REMOTE:-}
+      # Re-read the node list hourly even if no reload arrives.
+      CONFIG_RELOAD_INTERVAL: "3600"
+    volumes:
+      - ./scripts/oxidized/entrypoint.sh:/usr/local/bin/zr-oxidized-entrypoint.sh:ro
+      - ./scripts/oxidized/report.sh:/usr/local/bin/zr-oxidized-report.sh:ro
+      # Custom Oxidized models shipped with ZeroRadius (Moxa, #268).
+      - ./scripts/oxidized/model:/usr/local/share/zr-oxidized/model:ro
+      # Config, Git repository of the backups and state.
+      - oxidized_data:/home/oxidized/.config/oxidized
+      # Optional SSH key for OXIDIZED_GIT_REMOTE (id_rsa, PEM format).
+      - ${OXIDIZED_SSH_DIR:-./config/oxidized-ssh}:/run/zr-oxidized-ssh:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
   # --- Metrics exporters (#159), optional: COMPOSE_PROFILES=metrics -----------
   # Run on every node (primary and replica). Prometheus runs on a separate
   # monitoring host (docs/monitoring.md) and scrapes these ports. They publish
@@ -282,3 +313,5 @@ volumes:
   syslog_spool:
   # Result of the last backup runs, read by the backend for the panel (#157)
   backup_state:
+  # Oxidized config and Git repository of device configurations (#266)
+  oxidized_data:

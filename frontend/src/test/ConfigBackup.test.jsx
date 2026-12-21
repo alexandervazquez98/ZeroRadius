@@ -1,0 +1,117 @@
+/**
+ * Config backup status page (#266).
+ */
+import React from 'react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { http, HttpResponse } from 'msw'
+import { server } from './mocks/server'
+import ConfigBackup from '../pages/ConfigBackup'
+import { filterNavItems } from '../components/Layout'
+
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    user: { username: 'root' },
+    role: 'superadmin',
+    hasRole: (roles) => roles.includes('superadmin'),
+  }),
+}))
+
+const row = (over) => ({
+  nas_id: 1, nasname: '10.0.0.1', shortname: 'sw-core', category_name: 'AP_CAMBIUM',
+  backup_enabled: true, has_credentials: true,
+  last_attempt_at: '2026-12-20T10:00:00', last_success_at: '2026-12-20T10:00:00',
+  last_status: 'ok', last_error: null, last_commit: 'abcdef1234567890', stale: false,
+  ...over,
+})
+const fresh = row({})
+const stale = row({
+  nas_id: 2, nasname: '10.0.0.2', shortname: 'sw-old', last_success_at: '2026-12-10T08:30:00',
+  last_status: 'failed', last_error: 'ssh: connection timed out', last_commit: null, stale: true,
+})
+const never = row({
+  nas_id: 3, nasname: '10.0.0.3', shortname: 'sw-new', last_success_at: null, last_attempt_at: null,
+  last_status: null, last_commit: null, stale: true, has_credentials: false,
+})
+
+let queries
+const respond = (over = {}) => ({
+  items: [fresh, stale, never], total: 3, stale_count: 2, stale_after_hours: 24, service: 'running', ...over,
+})
+
+beforeEach(() => {
+  queries = []
+  server.use(
+    http.get('/api/nas-categories', () => HttpResponse.json([{ id: 5, name: 'AP_CAMBIUM' }])),
+    http.get('/api/config-backup/status', ({ request }) => {
+      queries.push(new URL(request.url).searchParams)
+      return HttpResponse.json(respond())
+    }),
+  )
+})
+
+const rowOf = (name) => screen.getByText(name).closest('tr')
+
+describe('ConfigBackup', () => {
+  it('renders rows with status and the Stale badge only for stale rows', async () => {
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-core')
+    expect(within(rowOf('sw-core')).queryByText('Stale')).toBeNull()
+    expect(within(rowOf('sw-core')).getByText('ok')).toBeInTheDocument()
+    expect(within(rowOf('sw-core')).getByText('abcdef12')).toBeInTheDocument()
+    expect(within(rowOf('sw-old')).getByText('Stale')).toBeInTheDocument()
+    expect(within(rowOf('sw-old')).getByText('failed')).toBeInTheDocument()
+    expect(within(rowOf('sw-core')).getAllByTitle('2026-12-20 10:00:00 UTC').length).toBeGreaterThan(0)
+  })
+
+  it('takes the stale count and service state from the response', async () => {
+    server.use(http.get('/api/config-backup/status', () =>
+      HttpResponse.json(respond({ stale_after_hours: 48, stale_count: 7, total: 3 }))))
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-core')
+    expect(screen.getByText('Older than 48 h')).toBeInTheDocument()
+    expect(screen.getByTestId('stale-count')).toHaveTextContent('7')
+    expect(screen.getByTestId('service-state')).toHaveTextContent('running')
+  })
+
+  it('"Only stale" sends stale=true and the category filter sends category_id', async () => {
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-core')
+    fireEvent.click(screen.getByLabelText('Only stale'))
+    await waitFor(() => expect(queries.at(-1).get('stale')).toBe('true'))
+    await screen.findByText('sw-core')
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: '5' } })
+    await waitFor(() => expect(queries.at(-1).get('category_id')).toBe('5'))
+    expect(queries.at(-1).get('limit')).toBe('25')
+  })
+
+  it('shows "Never" without a success and the error text of a failure', async () => {
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-new')
+    expect(within(rowOf('sw-new')).getByText('Never')).toBeInTheDocument()
+    expect(within(rowOf('sw-new')).getByText('No credentials')).toBeInTheDocument()
+    expect(within(rowOf('sw-new')).getByText('no result')).toBeInTheDocument()
+    expect(within(rowOf('sw-old')).getByText('ssh: connection timed out')).toBeInTheDocument()
+  })
+
+  it('shows the install hint when the service is missing', async () => {
+    server.use(http.get('/api/config-backup/status', () => HttpResponse.json(respond({ service: 'missing' }))))
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    expect(await screen.findByText(/start the stack with the netdevops profile/)).toBeInTheDocument()
+  })
+
+  it('shows backend detail errors in an alert', async () => {
+    server.use(http.get('/api/config-backup/status', () =>
+      HttpResponse.json({ detail: 'Module config_backup is disabled' }, { status: 503 })))
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Module config_backup is disabled')
+  })
+
+  it('nav item is shown only when config_backup is enabled', () => {
+    const items = [{ name: 'Config Backup', path: '/config-backup', allowedRoles: ['superadmin', 'admin'], module: 'config_backup' }]
+    const hasRole = (roles) => roles.includes('admin')
+    expect(filterNavItems(items, hasRole, () => false)).toHaveLength(0)
+    expect(filterNavItems(items, hasRole, (k) => k === 'config_backup')).toHaveLength(1)
+  })
+})
