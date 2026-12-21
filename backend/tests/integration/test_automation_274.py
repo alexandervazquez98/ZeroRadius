@@ -278,6 +278,31 @@ async def test_a_run_is_executed_and_its_result_recorded(async_client, superadmi
     assert "PLAY RECAP" in run.output
 
 
+async def test_a_requested_run_still_sends_no_extravars_and_no_account_and_waits_for_a_busy_runner(
+        async_client, superadmin_token, maker, on, monkeypatch):
+    import io
+    import urllib.error
+
+    monkeypatch.setattr(ansible_engine, "BUSY_RETRY_SECONDS", 0.001)
+    nas = await seed(maker)
+    run_id = (await request_run(async_client, superadmin_token, [nas])).json()["id"]
+    inner = FakeRunner(ok_answer)
+    calls = []
+
+    def busy_once(payload, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError("http://ansible/runs", 409, "busy", {}, io.BytesIO(b""))
+        return inner(payload, timeout)
+
+    await execute(maker, busy_once)
+
+    assert len(calls) == 2
+    assert inner.payloads[0]["extravars"] == {}
+    assert "account" not in inner.payloads[0]["hosts"][0]
+    assert (await get_run(maker, run_id)).state == "successful"
+
+
 async def test_unsupported_platform_is_skipped_and_not_sent(async_client, superadmin_token, maker, on):
     ios = await seed(maker)
     other = await seed(maker, nasname="192.0.2.11", model="mikrotik_old")
@@ -402,3 +427,12 @@ async def test_one_credential_read_is_audited_per_run(async_client, superadmin_t
     new_value = reads[0].new_value if isinstance(reads[0].new_value, dict) else json.loads(reads[0].new_value)
     assert new_value["nas_count"] == 2
     assert "automation" in new_value["purpose"]
+
+
+async def test_the_rotation_playbook_cannot_be_started_as_a_generic_run(async_client, superadmin_token, maker, on):
+    """zr_local_account runs only through credential rotation (#270)."""
+    managed = await seed(maker)
+    resp = await request_run(async_client, superadmin_token, [managed], playbook="zr_local_account")
+
+    assert resp.status_code == 422
+    assert "Unknown playbook" in resp.text

@@ -7,7 +7,9 @@ from typing import Any, Dict, List
 from .inventory import PLATFORMS
 
 # Built-in playbook catalog: only these names are accepted.
-PLAYBOOKS = {"zr_show_version": "zr_show_version.yml"}
+PLAYBOOKS = {"zr_show_version": "zr_show_version.yml", "zr_local_account": "zr_local_account.yml"}
+LOCAL_ACCOUNT = "zr_local_account"
+ACTIONS = ("check", "create", "delete")
 
 DEFAULT_TIMEOUT = 600
 MAX_TIMEOUT = 3600
@@ -15,6 +17,10 @@ MAX_HOSTS = 500
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _HOST_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_ACCOUNT_USER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
+# No "?" (Moxa inline help), quotes or spaces: the password goes into CLI lines.
+_ACCOUNT_PASSWORD = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_ACCOUNT_KEYS = ("new_username", "new_password", "old_username")
 _ADDRESS = re.compile(r"^[A-Za-z0-9_.:-]{1,255}$")
 
 
@@ -41,6 +47,9 @@ class RunRequest:
             for key in ("password", "enable_secret"):
                 if h.get(key):
                     out.append(h[key])
+            new_password = (h.get("account") or {}).get("new_password")
+            if new_password:
+                out.append(new_password)
         return out
 
 
@@ -52,6 +61,19 @@ def _text(value: Any, field: str, max_len: int = 512, allow_empty: bool = False)
     if not isinstance(value, str) or (not value and not allow_empty) or len(value) > max_len:
         raise ValidationError("invalid %s" % field)
     return value
+
+
+def _parse_account(raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, dict) or set(raw) - set(_ACCOUNT_KEYS):
+        raise ValidationError("invalid account")
+    out: Dict[str, Any] = {}
+    for key in _ACCOUNT_KEYS:
+        value = raw.get(key)
+        pattern = _ACCOUNT_PASSWORD if key == "new_password" else _ACCOUNT_USER
+        if value is not None and not (isinstance(value, str) and pattern.match(value)):
+            raise ValidationError("invalid account %s" % key)
+        out[key] = value
+    return out
 
 
 def _parse_host(raw: Any) -> Dict[str, Any]:
@@ -72,7 +94,7 @@ def _parse_host(raw: Any) -> Dict[str, Any]:
     enable = raw.get("enable_secret")
     if enable is not None:
         enable = _text(enable, "enable_secret", allow_empty=True)
-    return {
+    host = {
         "name": name,
         "host": address,
         "port": port,
@@ -81,6 +103,20 @@ def _parse_host(raw: Any) -> Dict[str, Any]:
         "password": _text(raw.get("password"), "password", allow_empty=True),
         "enable_secret": enable or None,
     }
+    if raw.get("account") is not None:
+        host["account"] = _parse_account(raw["account"])
+    return host
+
+
+def _check_local_account(extravars: Dict[str, Any], hosts: List[Dict[str, Any]]) -> None:
+    action = extravars.get("zr_action")
+    if set(extravars) != {"zr_action"} or action not in ACTIONS:
+        raise ValidationError("invalid zr_action")
+    needs = {"create": ("new_username", "new_password"), "delete": ("old_username",)}.get(action, ())
+    for host in hosts:
+        account = host.get("account") or {}
+        if any(not account.get(key) for key in needs):
+            raise ValidationError("account is incomplete for %s" % action)
 
 
 def parse_request(body: bytes) -> RunRequest:
@@ -106,6 +142,8 @@ def parse_request(body: bytes) -> RunRequest:
     if not isinstance(hosts_raw, list) or not hosts_raw or len(hosts_raw) > MAX_HOSTS:
         raise ValidationError("invalid hosts")
     hosts = [_parse_host(h) for h in hosts_raw]
+    if playbook == LOCAL_ACCOUNT:
+        _check_local_account(extravars, hosts)
     if len({h["name"] for h in hosts}) != len(hosts):
         raise ValidationError("duplicate host name")
     return RunRequest(run_id, playbook, extravars, timeout, hosts)

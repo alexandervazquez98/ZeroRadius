@@ -27,6 +27,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   requested on a replica are refused. Needs `ANSIBLE_API_TOKEN` in `.env`.
   Migration `t0123e5` adds `automation_runs`. Guide:
   [docs/netdevops/automation-engine.md](docs/netdevops/automation-engine.md).
+- **Device local account rotation** (#270): with `credential_rotation` on,
+  ZeroRadius manages one local emergency account per device (unique
+  username and 16-character password, kept in the vault) and rotates it
+  through the automation engine: the new account is created and confirmed
+  in the running configuration before the old one is deleted, so a device
+  always keeps a working account. RADIUS users are never changed. The new
+  **Credential rotation** page runs a dry run on all devices, a category or
+  selected devices and rotates those that passed after confirmation.
+  Admins, superadmins and helpdesk can reveal a device's account; every
+  view is audited and the first one triggers a rotation 8 hours later.
+  Migration `u0123e6` adds `nas_local_accounts` and
+  `credential_rotation_jobs`. Guide:
+  [docs/netdevops/credential-rotation.md](docs/netdevops/credential-rotation.md).
 
 ---
 

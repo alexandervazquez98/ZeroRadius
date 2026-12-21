@@ -20,6 +20,7 @@ import logging
 import os
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any, Awaitable, Callable, Optional
 
 from sqlalchemy import select
@@ -42,11 +43,17 @@ WORKER_INTERVAL_SECONDS = 5
 # Docker is asked to bring a stopped container back every this many passes.
 START_EVERY_PASSES = 12
 
-PLAYBOOKS = frozenset({"zr_show_version"})
+PLAYBOOKS = frozenset({"zr_show_version", "zr_local_account"})
+# Playbooks a superadmin may start from /automation; zr_local_account runs only
+# through credential rotation, which supplies its account data.
+GENERIC_PLAYBOOKS = frozenset({"zr_show_version"})
 PLATFORMS = frozenset({"ios", "nxos", "aoscx", "routeros", "moxa"})
 RUN_TIMEOUT_SECONDS = 600
 HTTP_MARGIN_SECONDS = 30
 OUTPUT_LIMIT = 64 * 1024
+# The runner executes one run at a time: a busy runner (HTTP 409) is waited for.
+BUSY_RETRY_SECONDS = 5.0
+BUSY_MAX_WAIT_SECONDS = 900.0
 RUN_STATES = frozenset({"successful", "failed", "timeout", "error"})
 HOST_STATES = frozenset({"ok", "changed", "failed", "unreachable", "skipped"})
 MASK = "********"
@@ -201,21 +208,90 @@ async def run_once(db: AsyncSession, *, runner: Runner = post_run) -> bool:
     run.state = "running"
     run.started_at = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     await db.commit()
+    await _execute_guarded(db, run, runner)
+    return True
+
+
+async def _execute_guarded(db: AsyncSession, run: AutomationRun, runner: Runner, **kwargs: Any) -> None:
     try:
-        await _execute(db, run, runner)
+        await _execute(db, run, runner, **kwargs)
     except Exception as exc:  # never leave a run "running" and never echo the cause
         logger.error("Automation: run %s could not be executed: %s", run.id, type(exc).__name__)
         await db.rollback()
         await _finish(db, run, "error", error="The run could not be prepared")
-    return True
 
 
-async def _execute(db: AsyncSession, run: AutomationRun, runner: Runner) -> None:
+async def run_playbook(
+    db: AsyncSession,
+    *,
+    playbook: str,
+    nas_ids: list[int],
+    purpose: str,
+    requested_by: str,
+    extravars: Optional[dict] = None,
+    host_accounts: Optional[dict[int, dict]] = None,
+    extra_secrets: tuple[str, ...] = (),
+    runner: Runner = post_run,
+) -> AutomationRun:
+    """Record and execute one run right now; return it with its host results.
+
+    ``host_accounts`` maps a NAS id to the ``account`` object sent with its
+    host. Every secret of the run (host credentials, the new local password and
+    ``extra_secrets``) is masked in the stored output and host messages.
+    """
+    if playbook not in PLAYBOOKS:
+        raise ValueError(f"Unknown playbook: {playbook[:64]}")
+    now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    run = AutomationRun(
+        run_uuid=str(uuid.uuid4()),
+        playbook=playbook,
+        purpose=purpose[:200],
+        requested_by=requested_by,
+        state="running",
+        target_nas_ids=list(nas_ids),
+        created_at=now,
+        started_at=now,
+    )
+    db.add(run)
+    await db.commit()
+    await _execute_guarded(
+        db,
+        run,
+        runner,
+        extravars=extravars,
+        host_accounts=host_accounts,
+        extra_secrets=extra_secrets,
+    )
+    await db.refresh(run)
+    return run
+
+
+async def _post_when_free(runner: Runner, payload: dict, timeout: int) -> dict:
+    waited = 0.0
+    while True:
+        try:
+            return await asyncio.to_thread(runner, payload, timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 409 or waited >= BUSY_MAX_WAIT_SECONDS:
+                raise
+            await asyncio.sleep(BUSY_RETRY_SECONDS)
+            waited += BUSY_RETRY_SECONDS
+
+
+async def _execute(
+    db: AsyncSession,
+    run: AutomationRun,
+    runner: Runner,
+    *,
+    extravars: Optional[dict] = None,
+    host_accounts: Optional[dict[int, dict]] = None,
+    extra_secrets: tuple[str, ...] = (),
+) -> None:
     # Inventory: a host the engine cannot drive is recorded, not sent.
     vault = get_vault()
     results: dict[int, dict] = {}
     hosts: list[dict] = []
-    secrets: list[str] = []
+    secrets: list[str] = [x for x in extra_secrets if x]
     for nas_id in run.target_nas_ids:
         nas = await db.get(Nas, nas_id)
         mgmt = await db.get(NasManagement, nas_id)
@@ -235,17 +311,21 @@ async def _execute(db: AsyncSession, run: AutomationRun, runner: Runner) -> None
             password = vault.decrypt(profile.password_enc)
             enable = vault.decrypt(profile.enable_secret_enc) if profile.enable_secret_enc else None
             secrets += [password] + ([enable] if enable else [])
-            hosts.append(
-                {
-                    "name": host_name(nas_id),
-                    "host": ip,
-                    "port": effective_port(mgmt),
-                    "platform": mgmt.model,
-                    "username": vault.decrypt(profile.username_enc),
-                    "password": password,
-                    "enable_secret": enable,
-                }
-            )
+            host = {
+                "name": host_name(nas_id),
+                "host": ip,
+                "port": effective_port(mgmt),
+                "platform": mgmt.model,
+                "username": vault.decrypt(profile.username_enc),
+                "password": password,
+                "enable_secret": enable,
+            }
+            account = (host_accounts or {}).get(nas_id)
+            if account is not None:
+                host["account"] = account
+                if account.get("new_password"):
+                    secrets.append(account["new_password"])
+            hosts.append(host)
     if hosts:
         await log_audit(
             db,
@@ -272,12 +352,12 @@ async def _execute(db: AsyncSession, run: AutomationRun, runner: Runner) -> None
     payload = {
         "run_id": run.run_uuid,
         "playbook": run.playbook,
-        "extravars": {},
+        "extravars": dict(extravars or {}),
         "timeout_seconds": RUN_TIMEOUT_SECONDS,
         "hosts": hosts,
     }
     try:
-        answer = await asyncio.to_thread(runner, payload, RUN_TIMEOUT_SECONDS + HTTP_MARGIN_SECONDS)
+        answer = await _post_when_free(runner, payload, RUN_TIMEOUT_SECONDS + HTTP_MARGIN_SECONDS)
     except Exception as exc:
         await _finish(db, run, "error", error=_short_error(exc), **_record())
         return

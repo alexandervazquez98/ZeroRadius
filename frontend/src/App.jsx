@@ -27,6 +27,7 @@ import Modules from './pages/Modules';
 import DeviceAccess from './pages/DeviceAccess';
 import ConfigBackup from './pages/ConfigBackup';
 import Automation from './pages/Automation';
+import CredentialRotation from './pages/CredentialRotation';
 import ConfigHistory from './pages/ConfigHistory';
 import ModuleGuard from './components/ModuleGuard';
 
@@ -192,6 +193,20 @@ function App() {
                                     <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
                                         <ModuleGuard module="credential_rotation">
                                             <Automation />
+                                        </ModuleGuard>
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
+                        {/* Local account rotation (#270), owned by the credential_rotation module */}
+                        <Route
+                            path="credential-rotation"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin', 'helpdesk', 'auditor']} fallback={<Unauthorized />}>
+                                        <ModuleGuard module="credential_rotation">
+                                            <CredentialRotation />
                                         </ModuleGuard>
                                     </RoleGuard>
                                 </ErrorBoundary>

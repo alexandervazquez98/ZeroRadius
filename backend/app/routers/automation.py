@@ -75,7 +75,7 @@ async def create_run(
     """Queue a playbook run on the selected NAS (primary node only)."""
     if not should_run_module_workers():
         raise HTTPException(status_code=409, detail="Automation runs only on the primary node")
-    if body.playbook not in ansible_engine.PLAYBOOKS:
+    if body.playbook not in ansible_engine.GENERIC_PLAYBOOKS:
         raise HTTPException(status_code=422, detail=f"Unknown playbook: {body.playbook[:64]}")
     nas_ids = list(dict.fromkeys(body.nas_ids))
     known = set((await db.execute(select(Nas.id).where(Nas.id.in_(nas_ids)))).scalars())
