@@ -18,6 +18,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   characters over RADIUS, so the longer generated passwords were always
   rejected by them.
 
+### Security
+
+- **Frontend test dependencies**: `jsdom` 24 → 30, which brings `parse5`
+  8.1.1 (GHSA-wp8c-jm64-5g84, denial of service). Test-only dependency; the
+  built frontend is unchanged. The test setup gives jsdom's `Blob` the
+  `stream()` method that MSW needs for file downloads.
+
 ---
 
 ## [v1.14.0] - 2026-12-21
