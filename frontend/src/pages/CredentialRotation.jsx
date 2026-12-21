@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Eye, RefreshCw, RotateCw, Copy } from 'lucide-react';
 import CredentialRotationService, { errorDetail } from '../services/credentialRotation';
 import { useAuth } from '../context/AuthContext';
@@ -18,7 +18,13 @@ const STATE_CLS = {
     pending: 'bg-slate-100 text-slate-600',
     running: 'bg-blue-100 text-blue-700',
     done: 'bg-emerald-100 text-emerald-700',
+    verifying: 'bg-blue-100 text-blue-700',
+    reverted: 'bg-amber-100 text-amber-700',
+    manual: 'bg-rose-100 text-rose-700',
+    eligible: 'bg-emerald-100 text-emerald-700',
+    'not eligible': 'bg-slate-100 text-slate-600',
 };
+const RADIUS = 'radius_secret';
 
 const when = (value) => (value ? value.replace('T', ' ').slice(0, 19) : '-');
 
@@ -51,14 +57,62 @@ function RevealModal({ nas, secret, onClose }) {
     );
 }
 
+function ReviewSecretsModal({ nas, secrets, onClose }) {
+    const rows = [['Current (ZeroRadius)', secrets.current], ['New', secrets.new], ['Previous', secrets.previous]];
+    return (
+        <div role="dialog" aria-label="RADIUS secrets in review" className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+            <div className="bg-white rounded-xl p-6 w-full max-w-lg space-y-3">
+                <h2 className="font-semibold text-slate-800">RADIUS secrets of {nas.name}</h2>
+                <p className="text-sm text-slate-600">
+                    The device holds one of these. Log in with the local account, set the device and the NAS
+                    to the same secret, then mark the review resolved. This view is recorded in the audit log.
+                </p>
+                <dl className="text-sm grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                    {rows.map(([label, value]) => (
+                        <Fragment key={label}>
+                            <dt className="text-slate-500">{label}</dt>
+                            <dd className="font-mono break-all">{value || '—'}</dd>
+                        </Fragment>
+                    ))}
+                </dl>
+                <div className="text-right">
+                    <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm bg-blue-600 text-white">Close</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function ConfirmRadiusModal({ count, onConfirm, onClose, busy }) {
+    return (
+        <div role="dialog" aria-label="Confirm RADIUS secret rotation" className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+            <div className="bg-white rounded-xl p-6 w-full max-w-md space-y-3">
+                <h2 className="font-semibold text-slate-800">Rotate the RADIUS secret of {count} devices?</h2>
+                <p className="text-sm text-slate-600">
+                    Each device is changed one at a time. While a device is rotated its authentications may fail
+                    for up to a minute, until ZeroRadius and the device agree on the new secret. If the check fails the
+                    previous secret is restored.
+                </p>
+                <div className="flex justify-end gap-2">
+                    <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm bg-slate-100 hover:bg-slate-200">Cancel</button>
+                    <button type="button" disabled={busy} onClick={onConfirm}
+                        className="px-3 py-1.5 rounded-lg text-sm bg-amber-600 text-white disabled:opacity-50">Rotate now</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 function JobPanel({ job, canConfirm, onConfirm, busy }) {
+    const [asking, setAsking] = useState(false);
     const results = job.results || [];
     const passed = results.filter((r) => r.status === 'passed').length;
     const confirmable = canConfirm && job.kind === 'dry_run' && job.state === 'done' && passed > 0;
+    const radius = job.target === RADIUS;
     return (
         <section aria-label="Job results" className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <h2 className="font-semibold text-slate-700">
-                {job.kind === 'dry_run' ? 'Dry run' : 'Rotation'} #{job.id} <Badge state={job.state} />
+                {radius ? 'RADIUS secret ' : ''}{job.kind === 'dry_run' ? (radius ? 'dry run' : 'Dry run') : (radius ? 'rotation' : 'Rotation')} #{job.id} <Badge state={job.state} />
             </h2>
             {job.error && <div role="alert" className="rounded-lg bg-rose-50 text-rose-700 px-4 py-2 text-sm">{job.error}</div>}
             <table className="w-full text-sm">
@@ -75,10 +129,14 @@ function JobPanel({ job, canConfirm, onConfirm, busy }) {
                 </tbody>
             </table>
             {confirmable && (
-                <button type="button" disabled={busy} onClick={() => onConfirm(job.id)}
+                <button type="button" disabled={busy} onClick={() => (radius ? setAsking(true) : onConfirm(job.id))}
                     className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm bg-amber-600 text-white disabled:opacity-50">
                     <RotateCw size={14} /> Confirm rotation for {passed} devices
                 </button>
+            )}
+            {asking && (
+                <ConfirmRadiusModal count={passed} busy={busy} onClose={() => setAsking(false)}
+                    onConfirm={() => { setAsking(false); onConfirm(job.id); }} />
             )}
         </section>
     );
@@ -92,24 +150,34 @@ function CredentialRotation() {
     const { role, hasRole } = useAuth();
     const isSuper = role === 'superadmin';
     const canReveal = hasRole(REVEALERS);
+    const [tab, setTab] = useState('local');
+    const radius = tab === 'radius';
     const [accounts, setAccounts] = useState([]);
     const [categories, setCategories] = useState([]);
     const [categoryId, setCategoryId] = useState('');
     const [selected, setSelected] = useState([]);
-    const [job, setJob] = useState(null);
+    const [jobs, setJobs] = useState({ local: null, radius: null });
+    const job = jobs[tab];
+    const setJob = useCallback((value) => setJobs((cur) => ({ ...cur, [tab]: value })), [tab]);
     const [secret, setSecret] = useState(null);
+    const [review, setReview] = useState(null);
     const [rate, setRate] = useState(30);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
         try {
-            setAccounts(await CredentialRotationService.listAccounts(categoryId ? { category_id: categoryId } : {}));
+            const params = categoryId ? { category_id: categoryId } : {};
+            const items = radius
+                ? await CredentialRotationService.listRadiusSecrets(params)
+                : await CredentialRotationService.listAccounts(params);
+            // One shape for the table: the RADIUS list says eligible, the local one supported.
+            setAccounts(radius ? items.map((i) => ({ ...i, supported: i.eligible })) : items);
             setError(null);
         } catch (err) {
-            setError(errorDetail(err, 'Could not load the accounts'));
+            setError(errorDetail(err, radius ? 'Could not load the RADIUS secrets' : 'Could not load the accounts'));
         }
-    }, [categoryId]);
+    }, [categoryId, radius]);
 
     useEffect(() => { load(); }, [load]);
     useEffect(() => {
@@ -129,15 +197,20 @@ function CredentialRotation() {
             }
         }, 2000);
         return () => clearTimeout(timer);
-    }, [job, load]);
+    }, [job, load, setJob]);
 
+    const switchTab = (next) => { setTab(next); setSelected([]); setAccounts([]); setError(null); };
     const supported = accounts.filter((a) => a.supported);
     const toggle = (id) => setSelected((cur) => (cur.includes(id) ? cur.filter((i) => i !== id) : [...cur, id]));
 
     const request = async (body) => {
         setBusy(true);
         try {
-            setJob(await CredentialRotationService.createDryRun({ ...body, rate_seconds: Number(rate) }));
+            setJob(await CredentialRotationService.createDryRun({
+                ...body,
+                ...(radius ? { target: RADIUS } : {}),
+                rate_seconds: Number(rate),
+            }));
             setError(null);
         } catch (err) {
             setError(errorDetail(err, 'Could not request the dry run'));
@@ -168,6 +241,23 @@ function CredentialRotation() {
         }
     };
 
+    const showReview = async (nas) => {
+        try {
+            setReview({ nas, secrets: await CredentialRotationService.revealRadiusSecrets(nas.nas_id) });
+        } catch (err) {
+            setError(errorDetail(err, 'Could not show the secrets'));
+        }
+    };
+
+    const resolve = async (nas) => {
+        try {
+            await CredentialRotationService.resolveRadiusSecret(nas.nas_id);
+            load();
+        } catch (err) {
+            setError(errorDetail(err, 'Could not close the review'));
+        }
+    };
+
     return (
         <div className="p-6 space-y-6">
             <div className="flex items-center gap-3">
@@ -175,9 +265,20 @@ function CredentialRotation() {
                 <div>
                     <h1 className="text-2xl font-bold text-slate-800">Credential rotation</h1>
                     <p className="text-slate-500 text-sm">
-                        Each device has its own local emergency account. RADIUS users are never changed here.
+                        {radius
+                            ? 'Changes the RADIUS shared secret of a device and of ZeroRadius, then checks it with a new login. Only devices registered with a single IP.'
+                            : 'Each device has its own local emergency account. RADIUS users are never changed here.'}
                     </p>
                 </div>
+            </div>
+
+            <div role="tablist" aria-label="Rotation target" className="flex gap-2 border-b border-slate-200">
+                {[['local', 'Local accounts'], ['radius', 'RADIUS secrets']].map(([key, label]) => (
+                    <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => switchTab(key)}
+                        className={`px-3 py-2 text-sm -mb-px border-b-2 ${tab === key ? 'border-blue-600 text-blue-700 font-medium' : 'border-transparent text-slate-500'}`}>
+                        {label}
+                    </button>
+                ))}
             </div>
 
             {error && <div role="alert" className="rounded-lg bg-rose-50 text-rose-700 px-4 py-3 text-sm">{error}</div>}
@@ -217,8 +318,13 @@ function CredentialRotation() {
                 <thead>
                     <tr className="text-left text-slate-500">
                         {isSuper && <th className="p-2 w-8"></th>}
-                        <th className="p-2">Device</th><th>Category</th><th>Platform</th><th>State</th><th>Generation</th>
-                        <th>Last rotated</th><th>Rotation due</th><th>Last error</th><th></th>
+                        <th className="p-2">Device</th><th>Category</th><th>Platform</th>
+                        {radius && <th>Eligibility</th>}
+                        <th>State</th>
+                        {!radius && <th>Generation</th>}
+                        <th>Last rotated</th>
+                        {!radius && <th>Rotation due</th>}
+                        <th>Last error</th><th></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -232,30 +338,49 @@ function CredentialRotation() {
                             )}
                             <td className="p-2">{a.name}</td>
                             <td>{a.category_name || '-'}</td>
-                            <td>{a.platform}</td>
+                            <td>{a.platform || '-'}</td>
+                            {radius && (
+                                <td>
+                                    <Badge state={a.eligible ? 'eligible' : 'not eligible'} />
+                                    {a.reason && <span className="ml-2 text-slate-500">{a.reason}</span>}
+                                </td>
+                            )}
                             <td><Badge state={a.state} /></td>
-                            <td>{a.generation}</td>
+                            {!radius && <td>{a.generation}</td>}
                             <td>{when(a.last_rotated_at)}</td>
-                            <td>{when(a.rotate_due_at)}</td>
+                            {!radius && <td>{when(a.rotate_due_at)}</td>}
                             <td className="text-slate-600">{a.last_error || ''}</td>
                             <td>
-                                {canReveal && a.state !== 'none' && (
+                                {!radius && canReveal && a.state !== 'none' && (
                                     <button type="button" aria-label={`Reveal ${a.name}`} onClick={() => reveal(a)}
                                         className="flex items-center gap-1 text-blue-600 hover:underline">
                                         <Eye size={14} /> Reveal
                                     </button>
                                 )}
+                                {radius && isSuper && a.state === 'manual' && (
+                                    <div className="flex gap-3">
+                                        <button type="button" aria-label={`Show secrets of ${a.name}`} onClick={() => showReview(a)}
+                                            className="flex items-center gap-1 text-blue-600 hover:underline">
+                                            <Eye size={14} /> Show secrets
+                                        </button>
+                                        <button type="button" aria-label={`Mark ${a.name} resolved`} onClick={() => resolve(a)}
+                                            className="text-slate-600 hover:underline">
+                                            Mark resolved
+                                        </button>
+                                    </div>
+                                )}
                             </td>
                         </tr>
                     ))}
                     {accounts.length === 0 && (
-                        <tr><td colSpan={10} className="p-4 text-center text-slate-400">No managed devices.</td></tr>
+                        <tr><td colSpan={10} className="p-4 text-center text-slate-400">{radius ? 'No devices.' : 'No managed devices.'}</td></tr>
                     )}
                 </tbody>
             </table>
 
             {job && <JobPanel job={job} canConfirm={isSuper} onConfirm={confirm} busy={busy} />}
             {secret && <RevealModal nas={secret.nas} secret={secret} onClose={() => setSecret(null)} />}
+            {review && <ReviewSecretsModal nas={review.nas} secrets={review.secrets} onClose={() => setReview(null)} />}
         </div>
     );
 }

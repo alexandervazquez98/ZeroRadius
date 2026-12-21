@@ -28,8 +28,9 @@ from app.models.models import (
     NasCategory,
     NasLocalAccount,
     NasManagement,
+    NasSecretRotation,
 )
-from app.services import ansible_engine
+from app.services import ansible_engine, radius_secret_rotation
 from app.services.audit import log_audit
 from app.services.credential_rotation import (
     DEFAULT_RATE_SECONDS,
@@ -83,12 +84,28 @@ class JobRequest(BaseModel):
     category_id: Optional[int] = None
     nas_ids: Optional[list[int]] = Field(None, max_length=500)
     rate_seconds: int = Field(DEFAULT_RATE_SECONDS, ge=0, le=3600)
+    target: Literal["local_account", "radius_secret"] = "local_account"
+
+
+class RadiusSecretOut(BaseModel):
+    nas_id: int
+    name: str
+    nasname: str
+    category_id: Optional[int] = None
+    category_name: Optional[str] = None
+    platform: Optional[str] = None
+    eligible: bool
+    reason: Optional[str] = None
+    state: str
+    last_rotated_at: Optional[datetime.datetime] = None
+    last_error: Optional[str] = None
 
 
 class JobOut(BaseModel):
     id: int
     kind: str
     scope: str
+    target: str = "local_account"
     category_id: Optional[int] = None
     nas_ids: list[int]
     rate_seconds: int
@@ -143,6 +160,44 @@ async def list_accounts(
                 first_revealed_at=account.first_revealed_at if account is not None else None,
                 rotate_due_at=account.rotate_due_at if account is not None else None,
                 last_error=account.last_error if account is not None else None,
+            )
+        )
+    return items
+
+
+@router.get("/radius-secrets", response_model=list[RadiusSecretOut])
+async def list_radius_secrets(
+    category_id: Optional[int] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*READERS),
+):
+    """Eligibility and rotation state of the RADIUS secret of every NAS (never a secret)."""
+    query = (
+        select(Nas, NasManagement, NasCategory.name, NasSecretRotation)
+        .outerjoin(NasManagement, NasManagement.nas_id == Nas.id)
+        .outerjoin(NasCategory, NasCategory.id == Nas.category_id)
+        .outerjoin(NasSecretRotation, NasSecretRotation.nas_id == Nas.id)
+        .order_by(Nas.id)
+    )
+    if category_id is not None:
+        query = query.where(Nas.category_id == category_id)
+    problem = radius_secret_rotation.radius_servers()[1]
+    items = []
+    for nas, mgmt, category_name, rotation in (await db.execute(query)).all():
+        reason = radius_secret_rotation.ineligible_reason(nas, mgmt, problem, rotation)
+        items.append(
+            RadiusSecretOut(
+                nas_id=nas.id,
+                name=nas.shortname or nas.nasname,
+                nasname=nas.nasname,
+                category_id=nas.category_id,
+                category_name=category_name,
+                platform=mgmt.model if mgmt is not None else None,
+                eligible=reason is None,
+                reason=reason,
+                state=rotation.state if rotation is not None else "none",
+                last_rotated_at=rotation.last_rotated_at if rotation is not None else None,
+                last_error=rotation.last_error if rotation is not None else None,
             )
         )
     return items
@@ -216,6 +271,7 @@ async def create_dry_run(
     job = CredentialRotationJob(
         kind="dry_run",
         scope=body.scope,
+        target=body.target,
         category_id=body.category_id if body.scope == "category" else None,
         nas_ids=nas_ids,
         rate_seconds=body.rate_seconds,
@@ -231,7 +287,7 @@ async def create_dry_run(
         action="credential_rotation_dry_run_request",
         table_affected="credential_rotation_jobs",
         target_user=str(job.id),
-        new_value={"scope": job.scope, "nas_count": len(nas_ids)},
+        new_value={"scope": job.scope, "target": job.target, "nas_count": len(nas_ids)},
         commit=False,
     )
     await db.commit()
@@ -297,6 +353,7 @@ async def confirm_job(
     job = CredentialRotationJob(
         kind="rotate",
         scope="nas",
+        target=dry.target,
         category_id=dry.category_id,
         nas_ids=passed,
         rate_seconds=dry.rate_seconds,
@@ -318,3 +375,61 @@ async def confirm_job(
     )
     await db.commit()
     return job
+
+
+class RadiusSecretRevealOut(BaseModel):
+    nas_id: int
+    current: str
+    new: Optional[str] = None
+    previous: Optional[str] = None
+
+
+async def _manual_rotation(db: AsyncSession, nas_id: int) -> tuple[Nas, NasSecretRotation]:
+    if not should_run_module_workers():
+        raise HTTPException(status_code=409, detail=PRIMARY_ONLY)
+    nas = await db.get(Nas, nas_id)
+    rotation = await db.get(NasSecretRotation, nas_id)
+    if nas is None or rotation is None or rotation.state != "manual":
+        raise HTTPException(status_code=409, detail="This NAS is not waiting for a manual review")
+    return nas, rotation
+
+
+@router.post("/radius-secrets/{nas_id}/reveal", response_model=RadiusSecretRevealOut)
+async def reveal_radius_secrets(
+    nas_id: int,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.SUPERADMIN),
+):
+    """Secrets a NAS in manual review may hold (current, new, previous), audited."""
+    nas, rotation = await _manual_rotation(db, nas_id)
+    vault = get_vault()
+    out = RadiusSecretRevealOut(
+        nas_id=nas.id,
+        current=nas.secret,
+        new=vault.decrypt(rotation.pending_secret_enc) if rotation.pending_secret_enc else None,
+        previous=vault.decrypt(rotation.previous_secret_enc) if rotation.previous_secret_enc else None,
+    )
+    await log_audit(db, admin_user=current_user.username, action="radius_secret_reveal",
+                    table_affected="nas_secret_rotations", target_user=nas.shortname or nas.nasname,
+                    new_value={"nas_id": nas.id})
+    response.headers["Cache-Control"] = "no-store"
+    return out
+
+
+@router.post("/radius-secrets/{nas_id}/resolve")
+async def resolve_radius_secret(
+    nas_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.SUPERADMIN),
+):
+    """Close a manual review once the device and the NAS secret agree again."""
+    nas, rotation = await _manual_rotation(db, nas_id)
+    rotation.state = "none"
+    rotation.pending_secret_enc = None
+    rotation.previous_secret_enc = None
+    rotation.last_error = None
+    await log_audit(db, admin_user=current_user.username, action="radius_secret_resolve",
+                    table_affected="nas_secret_rotations", target_user=nas.shortname or nas.nasname,
+                    new_value={"nas_id": nas.id})
+    return {"nas_id": nas.id, "state": "none"}

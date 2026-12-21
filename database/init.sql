@@ -477,6 +477,7 @@ CREATE TABLE IF NOT EXISTS credential_rotation_jobs (
     id INT AUTO_INCREMENT PRIMARY KEY,
     kind VARCHAR(10) NOT NULL,                   -- dry_run | rotate | auto
     scope VARCHAR(10) NOT NULL,                  -- all | category | nas
+    target VARCHAR(16) NOT NULL DEFAULT 'local_account',  -- local_account | radius_secret
     category_id INT NULL,
     nas_ids JSON NOT NULL,
     rate_seconds INT NOT NULL DEFAULT 30,
@@ -489,6 +490,19 @@ CREATE TABLE IF NOT EXISTS credential_rotation_jobs (
     started_at DATETIME(6) NULL,                 -- UTC
     finished_at DATETIME(6) NULL,                -- UTC
     INDEX idx_credential_rotation_jobs_state (state)
+) ENGINE=InnoDB;
+
+-- RADIUS shared secret rotation (#271): one row per NAS; secrets are encrypted and never returned.
+CREATE TABLE IF NOT EXISTS nas_secret_rotations (
+    nas_id INT NOT NULL PRIMARY KEY,
+    pending_secret_enc VARCHAR(512) NULL,
+    previous_secret_enc VARCHAR(512) NULL,
+    state VARCHAR(16) NOT NULL DEFAULT 'none',   -- none | rotating | verifying | done | reverted | manual | failed
+    last_rotated_at DATETIME(6) NULL,            -- UTC
+    last_error VARCHAR(255) NULL,
+    created_at DATETIME(6) NOT NULL,             -- UTC
+    updated_at DATETIME(6) NOT NULL,             -- UTC
+    CONSTRAINT fk_nas_secret_rotations_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- IAM & NAC RBAC tables

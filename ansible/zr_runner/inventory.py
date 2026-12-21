@@ -13,7 +13,7 @@ PLATFORMS: Dict[str, Any] = {
 
 # Variables that carry a secret are written as !unsafe so that a password with
 # "{{" or "{%" is never templated.
-_SECRET_KEYS = {"ansible_password", "ansible_become_password", "zr_new_password"}
+_SECRET_KEYS = {"ansible_password", "ansible_become_password", "zr_new_password", "zr_new_secret"}
 
 
 def host_vars(host: Dict[str, Any]) -> Dict[str, Any]:
@@ -31,6 +31,8 @@ def host_vars(host: Dict[str, Any]) -> Dict[str, Any]:
                      ("zr_old_user", "old_username")):
         if account.get(key):
             variables[var] = account[key]
+    if (host.get("radius") or {}).get("new_secret"):
+        variables["zr_new_secret"] = host["radius"]["new_secret"]
     if platform == "moxa":
         variables["ansible_connection"] = "local"
         variables["ansible_python_interpreter"] = "{{ ansible_playbook_python }}"

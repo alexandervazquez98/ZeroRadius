@@ -129,24 +129,33 @@ async def _call(
     db: AsyncSession,
     nas_id: int,
     action: str,
-    account: dict,
+    account: Optional[dict],
     *,
     actor: str,
     runner: Runner,
     extra_secrets: tuple[str, ...] = (),
+    playbook: str = PLAYBOOK,
+    extravars: Optional[dict] = None,
+    radius: Optional[dict] = None,
+    purpose: Optional[str] = None,
 ) -> tuple[dict, Optional[dict]]:
-    """Run one playbook action on one NAS. Returns (host result, summary)."""
+    """Run one playbook action on one NAS. Returns (host result, summary).
+
+    The RADIUS secret rotation (#271) reuses this call with its own playbook,
+    extra variables and ``radius`` host object instead of an ``account``.
+    """
     # Every local password of the NAS is masked, sent or not.
     row = await db.get(NasLocalAccount, nas_id)
     if row is not None:
         extra_secrets = (*extra_secrets, _dec(row.password_enc) or "", _dec(row.pending_password_enc) or "")
     run = await ansible_engine.run_playbook(
         db,
-        playbook=PLAYBOOK,
+        playbook=playbook,
         nas_ids=[nas_id],
-        extravars={"zr_action": action},
-        host_accounts={nas_id: account},
-        purpose=f"local account {action}",
+        extravars={"zr_action": action, **(extravars or {})},
+        host_accounts={nas_id: account} if account is not None else None,
+        host_radius={nas_id: radius} if radius is not None else None,
+        purpose=purpose or f"local account {action}",
         requested_by=actor,
         extra_secrets=extra_secrets,
         runner=runner,
@@ -373,13 +382,25 @@ async def _process_job(
         todo = [i for i in job.nas_ids if i not in done]
         actor = job.requested_by
         kind = job.kind
+        target = job.target or "local_account"
         rate = job.rate_seconds
         try:
             for position, nas_id in enumerate(todo):
                 if position:
                     await sleep(rate)
                 try:
-                    if kind == "dry_run":
+                    if target == "radius_secret":
+                        from app.services import radius_secret_rotation
+
+                        if kind == "dry_run":
+                            result = await radius_secret_rotation.check_nas(
+                                db, nas_id, actor=actor, runner=runner
+                            )
+                        else:
+                            result = await radius_secret_rotation.rotate_nas(
+                                db, nas_id, actor=actor, runner=runner, sleep=sleep
+                            )
+                    elif kind == "dry_run":
                         result = await check_nas(db, nas_id, actor=actor, runner=runner)
                     else:
                         result = await rotate_nas(db, nas_id, actor=actor, runner=runner)
@@ -395,11 +416,12 @@ async def _process_job(
                     if account is not None and account.rotate_due_at is not None:
                         account.rotate_due_at = _now() + AUTO_RETRY_AFTER
                 if kind != "dry_run":
+                    radius_job = target == "radius_secret"
                     await log_audit(
                         db,
                         admin_user=actor,
-                        action="local_credential_rotation",
-                        table_affected="nas_local_accounts",
+                        action="radius_secret_rotation_result" if radius_job else "local_credential_rotation",
+                        table_affected="nas_secret_rotations" if radius_job else "nas_local_accounts",
                         target_user=result["name"],
                         new_value={"nas_id": nas_id, "status": result["status"],
                                    "msg": result["msg"]},

@@ -40,6 +40,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Migration `u0123e6` adds `nas_local_accounts` and
   `credential_rotation_jobs`. Guide:
   [docs/netdevops/credential-rotation.md](docs/netdevops/credential-rotation.md).
+- **RADIUS shared secret rotation** (#271): the **RADIUS secrets** tab of the
+  Credential rotation page changes the shared secret of single-IP NAS on the
+  device (only the entries pointing to the new `RADIUS_SERVER_ADDRESSES`;
+  configuration saved) and in ZeroRadius, waits for the FreeRADIUS client
+  cache and verifies with a real RADIUS login of the service account. A
+  failed verification restores the previous secret; a NAS that still cannot
+  authenticate is held for manual review, where a superadmin can show the
+  candidate secrets and close the review. Authentications of a device may
+  fail for up to a minute while its secret rotates. Migration `v0123e7`
+  adds `nas_secret_rotations` and the job `target`.
 
 ---
 

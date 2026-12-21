@@ -927,6 +927,10 @@ class CredentialRotationJob(Base):
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
     # all | category | nas
     scope: Mapped[str] = mapped_column(String(10), nullable=False)
+    # local_account (#270) | radius_secret (#271)
+    target: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="local_account", server_default="local_account"
+    )
     category_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     nas_ids: Mapped[list] = mapped_column(JSON, nullable=False)
     rate_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
@@ -945,3 +949,25 @@ class CredentialRotationJob(Base):
     finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(
         MySQLDATETIME(fsp=6), nullable=True
     )
+
+
+# RADIUS shared secret rotation of one NAS (#271). Secrets are encrypted and
+# never returned by the API.
+class NasSecretRotation(Base):
+    __tablename__ = "nas_secret_rotations"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True
+    )
+    # New secret stored before the device is contacted; the secret it replaces.
+    pending_secret_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    previous_secret_enc: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # none | rotating | verifying | done | reverted | manual | failed
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    # UTC.
+    last_rotated_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    updated_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
