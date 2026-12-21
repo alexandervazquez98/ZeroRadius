@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.13.2] - 2026-12-21
+
 ### Fixed
 
 - **Replica update agent always rolled back** (#290): the health gate read
