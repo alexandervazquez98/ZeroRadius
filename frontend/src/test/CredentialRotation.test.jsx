@@ -161,6 +161,131 @@ describe('CredentialRotation', () => {
   })
 })
 
+describe('CredentialRotation RADIUS secrets tab (#271)', () => {
+  const secret = (over) => ({
+    nas_id: 1, name: 'sw-core', nasname: '10.0.0.1', category_id: 1, category_name: 'AP_CAMBIUM', platform: 'ios',
+    eligible: true, reason: null, state: 'done', last_rotated_at: '2026-12-21T09:00:00', last_error: null, ...over,
+  })
+  const secrets = [
+    secret({}),
+    secret({ nas_id: 2, name: 'range-box', eligible: false, reason: 'The NAS is a range or a hostname, not a single IP', state: 'none', last_rotated_at: null }),
+    secret({ nas_id: 3, name: 'broken-box', state: 'manual', last_error: 'Verification failed and the previous secret did not work either' }),
+  ]
+  const radiusJob = (over) => job({ target: 'radius_secret', ...over })
+  let secretQueries
+
+  beforeEach(() => {
+    secretQueries = []
+    server.use(
+      http.get('/api/credential-rotation/radius-secrets', ({ request }) => {
+        secretQueries.push(new URL(request.url).search)
+        return HttpResponse.json(secrets)
+      }),
+      http.post('/api/credential-rotation/jobs', async ({ request }) => {
+        posted.push(await request.json())
+        return HttpResponse.json(radiusJob({}), { status: 201 })
+      }),
+      http.post('/api/credential-rotation/jobs/5/confirm', () =>
+        HttpResponse.json(radiusJob({ id: 6, kind: 'rotate', state: 'pending', results: [], dry_run_job_id: 5 }), { status: 201 })),
+    )
+  })
+
+  const openTab = async () => {
+    renderPage()
+    await screen.findByText('sw-core')
+    fireEvent.click(screen.getByRole('tab', { name: 'RADIUS secrets' }))
+    return screen.findByText('range-box')
+  }
+
+  it('starts on the local accounts and lists eligibility, reason and state on the second tab without any secret', async () => {
+    renderPage()
+    expect(await screen.findByRole('tab', { name: 'Local accounts' })).toHaveAttribute('aria-selected', 'true')
+    await screen.findByText('sw-core')
+    fireEvent.click(screen.getByRole('tab', { name: 'RADIUS secrets' }))
+    await screen.findByText('range-box')
+    const range = screen.getByText('range-box').closest('tr')
+    expect(within(range).getByText('not eligible')).toBeInTheDocument()
+    expect(within(range).getByText(/range or a hostname/)).toBeInTheDocument()
+    expect(within(screen.getByText('broken-box').closest('tr')).getByText('manual')).toBeInTheDocument()
+    expect(within(screen.getByText('sw-core').closest('tr')).getByText('eligible')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Reveal/ })).toBeNull()
+  })
+
+  it('selects only eligible devices and requests a dry run with the radius_secret target', async () => {
+    await openTab()
+    expect(screen.getByLabelText('Select range-box')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Dry run on all' }))
+    await waitFor(() => expect(posted).toEqual([{ scope: 'all', target: 'radius_secret', rate_seconds: 30 }]))
+    fireEvent.click(screen.getByLabelText('Select sw-core'))
+    fireEvent.click(screen.getByRole('button', { name: 'Dry run on selected (1)' }))
+    await waitFor(() => expect(posted[1]).toEqual({ scope: 'nas', nas_ids: [1], target: 'radius_secret', rate_seconds: 30 }))
+  })
+
+  it('filters the RADIUS list by category', async () => {
+    await openTab()
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: '1' } })
+    await waitFor(() => expect(secretQueries).toContain('?category_id=1'))
+  })
+
+  it('warns about the failed authentications before the confirmation and rotates only after it', async () => {
+    await openTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Dry run on all' }))
+    const panel = await screen.findByRole('region', { name: 'Job results' })
+    expect(panel).toHaveTextContent('RADIUS secret dry run #5')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Confirm rotation for 1 devices' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm RADIUS secret rotation' })
+    expect(dialog).toHaveTextContent('authentications may fail for up to a minute')
+    expect(screen.getByRole('region', { name: 'Job results' })).not.toHaveTextContent('rotation #6')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rotate now' }))
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Job results' })).toHaveTextContent('RADIUS secret rotation #6'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('does not rotate when the confirmation is cancelled', async () => {
+    await openTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Dry run on all' }))
+    const panel = await screen.findByRole('region', { name: 'Job results' })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Confirm rotation for 1 devices' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Job results' })).toHaveTextContent('dry run #5')
+  })
+
+  it('keeps the local account dry run without a target and its confirmation without a dialog', async () => {
+    server.use(http.post('/api/credential-rotation/jobs', async ({ request }) => {
+      posted.push(await request.json())
+      return HttpResponse.json(job({}), { status: 201 })
+    }), http.post('/api/credential-rotation/jobs/5/confirm', () =>
+      HttpResponse.json(job({ id: 6, kind: 'rotate', state: 'pending', results: [], dry_run_job_id: 5 }), { status: 201 })))
+    renderPage()
+    await screen.findByText('sw-core')
+    fireEvent.click(screen.getByRole('button', { name: 'Dry run on all' }))
+    const panel = await screen.findByRole('region', { name: 'Job results' })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Confirm rotation for 1 devices' }))
+    expect(posted).toEqual([{ scope: 'all', rate_seconds: 30 }])
+    expect(screen.queryByRole('dialog', { name: 'Confirm RADIUS secret rotation' })).toBeNull()
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Job results' })).toHaveTextContent('Rotation #6'))
+  })
+
+  it('shows the refusal of the backend on the second tab', async () => {
+    server.use(http.get('/api/credential-rotation/radius-secrets', () =>
+      HttpResponse.json({ detail: 'Forbidden' }, { status: 403 })))
+    renderPage()
+    await screen.findByText('sw-core')
+    fireEvent.click(screen.getByRole('tab', { name: 'RADIUS secrets' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Forbidden')
+  })
+
+  it.each(['admin', 'helpdesk', 'auditor'])('hides the dry run controls of the second tab from %s', async (role) => {
+    mockRole = role
+    renderPage()
+    await screen.findByText('sw-core')
+    fireEvent.click(screen.getByRole('tab', { name: 'RADIUS secrets' }))
+    await screen.findByText('range-box')
+    expect(screen.queryByRole('button', { name: /Dry run/ })).toBeNull()
+  })
+})
+
 describe('Credential rotation menu entry', () => {
   const renderLayout = () => render(<MemoryRouter><ModulesProvider><Layout /></ModulesProvider></MemoryRouter>)
   const modules = (enabled) => http.get('/api/modules', () =>

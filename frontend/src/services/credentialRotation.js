@@ -2,6 +2,7 @@ import api from '../api';
 
 const CredentialRotationService = {
   listAccounts: async (params = {}) => (await api.get('/credential-rotation/accounts', { params })).data,
+  listRadiusSecrets: async (params = {}) => (await api.get('/credential-rotation/radius-secrets', { params })).data,
   listCategories: async () => (await api.get('/nas-categories')).data,
   listJobs: async (params = {}) => (await api.get('/credential-rotation/jobs', { params })).data,
   getJob: async (id) => (await api.get(`/credential-rotation/jobs/${id}`)).data,

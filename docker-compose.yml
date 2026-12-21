@@ -129,6 +129,9 @@ services:
       # and the name it is reached by. Credentials only travel in run requests.
       ANSIBLE_API_TOKEN: ${ANSIBLE_API_TOKEN:-}
       ANSIBLE_HOST: ${ANSIBLE_HOST:-ansible}
+      # RADIUS secret rotation (#271): IPs of the ZeroRadius RADIUS nodes as the
+      # devices see them (comma-separated, e.g. primary and replica).
+      RADIUS_SERVER_ADDRESSES: "${RADIUS_SERVER_ADDRESSES:-}"
     depends_on:
       db:
         condition: service_healthy

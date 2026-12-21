@@ -43,9 +43,9 @@ WORKER_INTERVAL_SECONDS = 5
 # Docker is asked to bring a stopped container back every this many passes.
 START_EVERY_PASSES = 12
 
-PLAYBOOKS = frozenset({"zr_show_version", "zr_local_account"})
-# Playbooks a superadmin may start from /automation; zr_local_account runs only
-# through credential rotation, which supplies its account data.
+PLAYBOOKS = frozenset({"zr_show_version", "zr_local_account", "zr_radius_secret"})
+# Playbooks a superadmin may start from /automation; zr_local_account and
+# zr_radius_secret run only through credential rotation, which supplies their data.
 GENERIC_PLAYBOOKS = frozenset({"zr_show_version"})
 PLATFORMS = frozenset({"ios", "nxos", "aoscx", "routeros", "moxa"})
 RUN_TIMEOUT_SECONDS = 600
@@ -230,13 +230,14 @@ async def run_playbook(
     requested_by: str,
     extravars: Optional[dict] = None,
     host_accounts: Optional[dict[int, dict]] = None,
+    host_radius: Optional[dict[int, dict]] = None,
     extra_secrets: tuple[str, ...] = (),
     runner: Runner = post_run,
 ) -> AutomationRun:
     """Record and execute one run right now; return it with its host results.
 
     ``host_accounts`` maps a NAS id to the ``account`` object sent with its
-    host. Every secret of the run (host credentials, the new local password and
+    host; ``host_radius`` does the same for the ``radius`` object (#271). Every secret of the run (host credentials, the new local password and
     ``extra_secrets``) is masked in the stored output and host messages.
     """
     if playbook not in PLAYBOOKS:
@@ -260,6 +261,7 @@ async def run_playbook(
         runner,
         extravars=extravars,
         host_accounts=host_accounts,
+        host_radius=host_radius,
         extra_secrets=extra_secrets,
     )
     await db.refresh(run)
@@ -285,6 +287,7 @@ async def _execute(
     *,
     extravars: Optional[dict] = None,
     host_accounts: Optional[dict[int, dict]] = None,
+    host_radius: Optional[dict[int, dict]] = None,
     extra_secrets: tuple[str, ...] = (),
 ) -> None:
     # Inventory: a host the engine cannot drive is recorded, not sent.
@@ -325,6 +328,11 @@ async def _execute(
                 host["account"] = account
                 if account.get("new_password"):
                     secrets.append(account["new_password"])
+            radius = (host_radius or {}).get(nas_id)
+            if radius is not None:
+                host["radius"] = radius
+                if radius.get("new_secret"):
+                    secrets.append(radius["new_secret"])
             hosts.append(host)
     if hosts:
         await log_audit(
