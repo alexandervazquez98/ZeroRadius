@@ -4,5 +4,5 @@
 ansible-core==2.21.7
 ansible-runner==2.4.3
 netmiko==4.8.0
-paramiko==3.5.1
+paramiko==5.0.0
 bcrypt==4.3.0
