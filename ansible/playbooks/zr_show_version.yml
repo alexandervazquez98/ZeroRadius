@@ -1,0 +1,50 @@
+---
+# Built-in read-only playbook: show the version of each target, per platform.
+# Hosts are placed by the runner in one group per platform and carry zr_platform.
+- name: ZeroRadius show version
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: ZR show version (ios, nxos, aoscx)
+      ansible.netcommon.cli_command:
+        command: show version
+      register: zr_out
+      when: zr_platform in ['ios', 'nxos', 'aoscx']
+
+    - name: ZR resource print (routeros)
+      community.routeros.command:
+        commands:
+          - /system resource print
+      register: zr_out_ros
+      when: zr_platform == 'routeros'
+
+    - name: ZR show version (moxa)
+      zr.moxa.moxa_command:
+        host: "{{ ansible_host }}"
+        port: "{{ ansible_port }}"
+        username: "{{ ansible_user }}"
+        password: "{{ ansible_password }}"
+        commands:
+          - show version
+      register: zr_out_moxa
+      when: zr_platform == 'moxa'
+
+    # The runner reads the msg of the tasks named "ZR summary" as the host result
+    # (first lines of the output only).
+    - name: ZR summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ (zr_out.stdout | string).splitlines()[:8] | join('\n') }}
+      when: zr_platform in ['ios', 'nxos', 'aoscx']
+
+    - name: ZR summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ (zr_out_ros.stdout[0] | string).splitlines()[:8] | join('\n') }}
+      when: zr_platform == 'routeros'
+
+    - name: ZR summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ (zr_out_moxa.stdout[0] | string).splitlines()[:8] | join('\n') }}
+      when: zr_platform == 'moxa'
