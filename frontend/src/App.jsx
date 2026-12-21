@@ -26,6 +26,7 @@ import SyslogDashboard from './pages/SyslogDashboard';
 import Modules from './pages/Modules';
 import DeviceAccess from './pages/DeviceAccess';
 import ConfigBackup from './pages/ConfigBackup';
+import Automation from './pages/Automation';
 import ConfigHistory from './pages/ConfigHistory';
 import ModuleGuard from './components/ModuleGuard';
 
@@ -177,6 +178,20 @@ function App() {
                                     <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
                                         <ModuleGuard module="config_backup">
                                             <ConfigHistory />
+                                        </ModuleGuard>
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
+                        {/* Automation engine (#274), owned by the credential_rotation module */}
+                        <Route
+                            path="automation"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
+                                        <ModuleGuard module="credential_rotation">
+                                            <Automation />
                                         </ModuleGuard>
                                     </RoleGuard>
                                 </ErrorBoundary>

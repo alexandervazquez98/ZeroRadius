@@ -433,6 +433,25 @@ CREATE TABLE IF NOT EXISTS nas_backup_status (
     CONSTRAINT fk_nas_backup_status_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- Automation engine (#274): one row per Ansible run; no credentials, output masked.
+CREATE TABLE IF NOT EXISTS automation_runs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    run_uuid VARCHAR(36) NOT NULL,
+    playbook VARCHAR(64) NOT NULL,
+    purpose VARCHAR(200) NOT NULL,
+    requested_by VARCHAR(50) NOT NULL,
+    state VARCHAR(16) NOT NULL,             -- pending | running | successful | failed | timeout | error
+    target_nas_ids JSON NOT NULL,
+    host_results JSON NULL,
+    output MEDIUMTEXT NULL,                 -- secrets masked
+    error VARCHAR(255) NULL,
+    created_at DATETIME(6) NOT NULL,        -- UTC
+    started_at DATETIME(6) NULL,            -- UTC
+    finished_at DATETIME(6) NULL,           -- UTC
+    UNIQUE KEY uq_automation_runs_uuid (run_uuid),
+    INDEX idx_automation_runs_state (state)
+) ENGINE=InnoDB;
+
 -- IAM & NAC RBAC tables
 
 CREATE TABLE IF NOT EXISTS network_segments (

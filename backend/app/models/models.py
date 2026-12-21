@@ -19,7 +19,7 @@ from sqlalchemy import (
     text,
     event,
 )
-from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME
+from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import func
 from sqlalchemy.schema import FetchedValue
@@ -853,3 +853,31 @@ class NasBackupStatus(Base):
     )
     # Git commit of the last stored change.
     last_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
+# Automation engine (#274): one row per Ansible run. Never holds credentials;
+# ``output`` is stored with the secrets masked.
+class AutomationRun(Base):
+    __tablename__ = "automation_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_uuid: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    playbook: Mapped[str] = mapped_column(String(64), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(200), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    # pending | running | successful | failed | timeout | error
+    state: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    target_nas_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    host_results: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    output: Mapped[Optional[str]] = mapped_column(
+        Text().with_variant(MEDIUMTEXT(), "mysql"), nullable=True
+    )
+    error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # UTC.
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )

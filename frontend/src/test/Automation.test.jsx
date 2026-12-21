@@ -1,0 +1,134 @@
+/**
+ * Automation page (#274): run list, run detail, superadmin-only form, menu entry.
+ */
+import React from 'react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { http, HttpResponse } from 'msw'
+import { server } from './mocks/server'
+import Automation from '../pages/Automation'
+import Layout from '../components/Layout'
+import { ModulesProvider } from '../context/ModulesContext'
+
+let mockRole = 'superadmin'
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    logout: vi.fn(),
+    user: { username: 'root' },
+    role: mockRole,
+    hasRole: (roles) => roles.includes(mockRole),
+  }),
+}))
+vi.mock('../components/NTPIndicator', () => ({ default: () => null }))
+vi.mock('../components/BackupIndicator', () => ({ default: () => null }))
+vi.mock('../components/NotificationBell', () => ({ default: () => null }))
+vi.mock('../components/LogViewer', () => ({ default: () => null }))
+vi.mock('../components/SessionManager', () => ({ default: () => null }))
+
+const run = (over) => ({
+  id: 7, run_uuid: 'u-7', playbook: 'zr_show_version', purpose: 'check versions', requested_by: 'root',
+  state: 'successful', target_nas_ids: [1, 2], host_results: null, error: null,
+  created_at: '2026-12-21T10:00:00', started_at: '2026-12-21T10:00:01', finished_at: '2026-12-21T10:00:09',
+  ...over,
+})
+const detail = run({
+  host_results: [
+    { nas_id: 1, name: 'sw-core', status: 'ok', msg: 'IOS 15.2' },
+    { nas_id: 2, name: 'old-box', status: 'skipped', msg: 'unsupported platform' },
+  ],
+  output: 'PLAY RECAP sw-core ok=1 password=********',
+})
+const nasItems = [
+  { nas_id: 1, nasname: '10.0.0.1', shortname: 'sw-core', managed: true, model: 'ios', credential_profile_id: 3 },
+  { nas_id: 2, nasname: '10.0.0.2', shortname: 'old-box', managed: true, model: 'weird', credential_profile_id: 3 },
+  { nas_id: 3, nasname: '10.0.0.3', shortname: 'bare', managed: false, model: null, credential_profile_id: null },
+]
+
+let posted
+beforeEach(() => {
+  mockRole = 'superadmin'
+  posted = []
+  server.use(
+    http.get('/api/automation/runs', () => HttpResponse.json({ total: 2, items: [run({}), run({ id: 6, state: 'error', requested_by: 'ana' })] })),
+    http.get('/api/automation/runs/7', () => HttpResponse.json(detail)),
+    http.get('/api/device-access/nas', () => HttpResponse.json({ items: nasItems, total: 3 })),
+    http.post('/api/automation/runs', async ({ request }) => {
+      posted.push(await request.json())
+      return HttpResponse.json(run({ id: 8, state: 'pending', host_results: null }), { status: 201 })
+    }),
+  )
+})
+
+describe('Automation', () => {
+  it('lists the runs with state, playbook, requester and targets', async () => {
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    await screen.findByText('#7')
+    const row = screen.getByText('#7').closest('tr')
+    expect(within(row).getByText('successful')).toBeInTheDocument()
+    expect(within(row).getByText('zr_show_version')).toBeInTheDocument()
+    expect(within(row).getByText('root')).toBeInTheDocument()
+    expect(within(row).getByText('2')).toBeInTheDocument()
+    expect(within(screen.getByText('#6').closest('tr')).getByText('error')).toBeInTheDocument()
+  })
+
+  it('shows the per-host results and the masked output of a run', async () => {
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    fireEvent.click(await screen.findByText('#7'))
+    const panel = await screen.findByRole('region', { name: 'Run detail' })
+    expect(within(panel).getByText('sw-core')).toBeInTheDocument()
+    expect(within(panel).getByText('IOS 15.2')).toBeInTheDocument()
+    expect(within(panel).getByText('unsupported platform')).toBeInTheDocument()
+    expect(within(panel).getByText(/password=\*{8}/)).toBeInTheDocument()
+  })
+
+  it('lets a superadmin run the playbook on supported, managed devices only', async () => {
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    const form = await screen.findByRole('form', { name: 'Run playbook' })
+    await within(form).findByLabelText(/sw-core/)
+    expect(within(form).queryByLabelText(/old-box/)).toBeNull()
+    expect(within(form).queryByLabelText(/bare/)).toBeNull()
+    fireEvent.click(within(form).getByLabelText(/sw-core/))
+    fireEvent.change(within(form).getByLabelText('Purpose'), { target: { value: 'audit' } })
+    fireEvent.click(within(form).getByRole('button', { name: /Run/ }))
+    await waitFor(() => expect(posted).toEqual([{ playbook: 'zr_show_version', nas_ids: [1], purpose: 'audit' }]))
+    expect(await screen.findByRole('region', { name: 'Run detail' })).toHaveTextContent('Run #8')
+  })
+
+  it('shows the refusal of the backend', async () => {
+    server.use(http.post('/api/automation/runs', () =>
+      HttpResponse.json({ detail: 'Automation runs only on the primary node' }, { status: 409 })))
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    const form = await screen.findByRole('form', { name: 'Run playbook' })
+    fireEvent.click(await within(form).findByLabelText(/sw-core/))
+    fireEvent.change(within(form).getByLabelText('Purpose'), { target: { value: 'audit' } })
+    fireEvent.click(within(form).getByRole('button', { name: /Run/ }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Automation runs only on the primary node')
+  })
+
+  it.each(['admin', 'auditor'])('hides the run form from %s', async (role) => {
+    mockRole = role
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    await screen.findByText('#7')
+    expect(screen.queryByRole('form', { name: 'Run playbook' })).toBeNull()
+  })
+})
+
+describe('Automation menu entry', () => {
+  const renderLayout = () => render(<MemoryRouter><ModulesProvider><Layout /></ModulesProvider></MemoryRouter>)
+  const modules = (enabled) => http.get('/api/modules', () =>
+    HttpResponse.json([{ key: 'credential_rotation', name: 'Credential rotation', description: '', enabled, requires: [] }]))
+
+  it('is hidden while credential_rotation is off', async () => {
+    server.use(modules(false))
+    renderLayout()
+    await screen.findByRole('link', { name: 'Modules' })
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Automation' })).toBeNull())
+  })
+
+  it('is shown while credential_rotation is on', async () => {
+    server.use(modules(true))
+    renderLayout()
+    expect(await screen.findByRole('link', { name: 'Automation' })).toBeInTheDocument()
+  })
+})
