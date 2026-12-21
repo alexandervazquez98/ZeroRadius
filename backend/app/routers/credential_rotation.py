@@ -184,7 +184,7 @@ async def list_radius_secrets(
     problem = radius_secret_rotation.radius_servers()[1]
     items = []
     for nas, mgmt, category_name, rotation in (await db.execute(query)).all():
-        reason = radius_secret_rotation.ineligible_reason(nas, mgmt, problem)
+        reason = radius_secret_rotation.ineligible_reason(nas, mgmt, problem, rotation)
         items.append(
             RadiusSecretOut(
                 nas_id=nas.id,
@@ -375,3 +375,61 @@ async def confirm_job(
     )
     await db.commit()
     return job
+
+
+class RadiusSecretRevealOut(BaseModel):
+    nas_id: int
+    current: str
+    new: Optional[str] = None
+    previous: Optional[str] = None
+
+
+async def _manual_rotation(db: AsyncSession, nas_id: int) -> tuple[Nas, NasSecretRotation]:
+    if not should_run_module_workers():
+        raise HTTPException(status_code=409, detail=PRIMARY_ONLY)
+    nas = await db.get(Nas, nas_id)
+    rotation = await db.get(NasSecretRotation, nas_id)
+    if nas is None or rotation is None or rotation.state != "manual":
+        raise HTTPException(status_code=409, detail="This NAS is not waiting for a manual review")
+    return nas, rotation
+
+
+@router.post("/radius-secrets/{nas_id}/reveal", response_model=RadiusSecretRevealOut)
+async def reveal_radius_secrets(
+    nas_id: int,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.SUPERADMIN),
+):
+    """Secrets a NAS in manual review may hold (current, new, previous), audited."""
+    nas, rotation = await _manual_rotation(db, nas_id)
+    vault = get_vault()
+    out = RadiusSecretRevealOut(
+        nas_id=nas.id,
+        current=nas.secret,
+        new=vault.decrypt(rotation.pending_secret_enc) if rotation.pending_secret_enc else None,
+        previous=vault.decrypt(rotation.previous_secret_enc) if rotation.previous_secret_enc else None,
+    )
+    await log_audit(db, admin_user=current_user.username, action="radius_secret_reveal",
+                    table_affected="nas_secret_rotations", target_user=nas.shortname or nas.nasname,
+                    new_value={"nas_id": nas.id})
+    response.headers["Cache-Control"] = "no-store"
+    return out
+
+
+@router.post("/radius-secrets/{nas_id}/resolve")
+async def resolve_radius_secret(
+    nas_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.SUPERADMIN),
+):
+    """Close a manual review once the device and the NAS secret agree again."""
+    nas, rotation = await _manual_rotation(db, nas_id)
+    rotation.state = "none"
+    rotation.pending_secret_enc = None
+    rotation.previous_secret_enc = None
+    rotation.last_error = None
+    await log_audit(db, admin_user=current_user.username, action="radius_secret_resolve",
+                    table_affected="nas_secret_rotations", target_user=nas.shortname or nas.nasname,
+                    new_value={"nas_id": nas.id})
+    return {"nas_id": nas.id, "state": "none"}

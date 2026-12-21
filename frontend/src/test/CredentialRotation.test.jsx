@@ -276,6 +276,39 @@ describe('CredentialRotation RADIUS secrets tab (#271)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Forbidden')
   })
 
+  it('lets a superadmin see the candidate secrets of a NAS in manual review and close the review', async () => {
+    const calls = []
+    server.use(
+      http.post('/api/credential-rotation/radius-secrets/3/reveal', () => {
+        calls.push('reveal')
+        return HttpResponse.json({ nas_id: 3, current: 'C'.repeat(32), new: 'N'.repeat(32), previous: 'P'.repeat(32) })
+      }),
+      http.post('/api/credential-rotation/radius-secrets/3/resolve', () => {
+        calls.push('resolve')
+        return HttpResponse.json({ nas_id: 3, state: 'none' })
+      }),
+    )
+    await openTab()
+    const row = screen.getByText('broken-box').closest('tr')
+    expect(within(screen.getByText('sw-core').closest('tr')).queryByRole('button', { name: /Show secrets/ })).toBeNull()
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Show secrets of broken-box' }))
+    const dialog = await screen.findByRole('dialog', { name: 'RADIUS secrets in review' })
+    expect(dialog).toHaveTextContent('N'.repeat(32))
+    expect(dialog).toHaveTextContent('P'.repeat(32))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Mark broken-box resolved' }))
+    await waitFor(() => expect(calls).toEqual(['reveal', 'resolve']))
+  })
+
+  it('hides the manual review actions from an admin', async () => {
+    mockRole = 'admin'
+    await openTab()
+    expect(screen.queryByRole('button', { name: /Show secrets/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /resolved/ })).toBeNull()
+  })
+
   it.each(['admin', 'helpdesk', 'auditor'])('hides the dry run controls of the second tab from %s', async (role) => {
     mockRole = role
     renderPage()

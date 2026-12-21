@@ -113,7 +113,8 @@ class Device:
     def __init__(self, loop, maker, secret=OLD_SECRET):
         self.loop, self.maker = loop, maker
         self.secret = secret
-        self.set_mode = "ok"  # ok | not_applied | garbled | refused | unreachable
+        self.set_mode = "ok"  # ok | not_applied | garbled | refused | unreachable | partial
+        self.failing_checks = 0  # the next N checks fail as if the device did not answer
         self.calls: list[dict] = []
         self.events: list[str] = []
         self.at_set: dict = {}
@@ -153,6 +154,11 @@ class Device:
             self.at_set = self._read()
             if self.set_mode == "unreachable":
                 return answer("unreachable", msg=f"no route {new}")
+            if self.set_mode == "partial":
+                self.secret = "mixed-on-the-device"
+                return answer("ok", {"action": "set", "ok": False,
+                                     "servers_changed": payload["extravars"]["zr_radius_servers"][:1],
+                                     "reason": "command rejected"})
             if self.set_mode == "refused":
                 return answer("ok", {"action": "set", "ok": False, "servers_changed": [], "reason": "not confirmed"})
             if self.set_mode == "ok":
@@ -162,6 +168,9 @@ class Device:
             return answer("ok", {"action": "set", "ok": True,
                                  "servers_changed": payload["extravars"]["zr_radius_servers"], "reason": None})
         self.events.append("check")
+        if self.failing_checks:
+            self.failing_checks -= 1
+            return answer("unreachable", msg="timed out")
         works = self.secret == self._read()["nas_secret"]
         return answer("ok", {"action": "check", "ok": works,
                              "servers_found": payload["extravars"]["zr_radius_servers"] if works else [],
@@ -312,7 +321,9 @@ async def test_a_failed_verification_restores_the_previous_secret_and_confirms_i
 
     assert result["status"] == "reverted"
     assert await nas_secret(maker, nas) == OLD_SECRET
-    assert device.events == ["set", "wait", "check", "wait", "check"] and waits.values == [90, 90]
+    # Verification, one retry after VERIFY_RETRY_SECONDS, then the revert and its check.
+    assert device.events == ["set", "wait", "check", "wait", "check", "wait", "check"]
+    assert waits.values == [90, 15, 90]
     row = await row_of(maker, nas)
     assert row.state == "reverted" and row.pending_secret_enc is None and row.previous_secret_enc is None
     assert "no RADIUS entry" in row.last_error
@@ -398,8 +409,11 @@ async def leave(maker, nas_id, state, *, nas_has, device_has, device):
     ("rotating", "old", "old", "failed", 0),
     ("rotating", "old", "other", "manual", 0),
     ("verifying", "new", "new", "rotated", 1),
-    ("verifying", "new", "old", "reverted", 2),
-    ("verifying", "new", "other", "manual", 2),
+    ("verifying", "new", "old", "reverted", 3),
+    ("verifying", "new", "other", "manual", 3),
+    # The restart came while the previous secret was being verified again.
+    ("verifying", "old", "old", "reverted", 1),
+    ("verifying", "old", "other", "manual", 1),
 ])
 async def test_a_nas_left_in_flight_by_a_restart_is_decided_with_check(
         maker, on, device, waits, state, nas_has, device_has, status, waited):
@@ -526,6 +540,100 @@ async def test_no_radius_secret_reaches_runs_jobs_lists_audit_or_logs(
         "list": (await async_client.get("/credential-rotation/radius-secrets", headers=auth(auditor_token))).json(),
         "logs": [r.getMessage() for r in caplog.records if r.name.startswith("app")],
     }, default=str)
-    assert len(runs) == 6 and "********" in blob
+    assert len(runs) == 7 and "********" in blob  # the failed verification is retried once
     for secret in (OLD_SECRET, *tried, SERVICE_PASSWORD):
         assert secret not in blob
+
+
+# ── Verifier findings ─────────────────────────────────────────────────────────
+
+
+async def test_a_nas_in_manual_review_is_never_rotated_again_and_keeps_its_secrets(maker, on, device, waits):
+    nas = await seed(maker)
+    await leave(maker, nas, "manual", nas_has="old", device_has="other", device=device)
+    before = await row_of(maker, nas)
+
+    result = await rotate(maker, nas, device, waits)
+    dry = await check(maker, nas, device)
+
+    assert result["status"] == "failed" and "manual review" in result["msg"]
+    assert dry["status"] == "failed" and "manual review" in dry["msg"]
+    assert device.calls == []
+    after = await row_of(maker, nas)
+    assert (after.state, after.pending_secret_enc, after.previous_secret_enc) == (
+        "manual", before.pending_secret_enc, before.previous_secret_enc)
+
+
+async def test_the_list_says_a_nas_needs_manual_review(async_client, admin_token, maker, on, device):
+    nas = await seed(maker)
+    await leave(maker, nas, "manual", nas_has="old", device_has="other", device=device)
+
+    items = (await async_client.get("/credential-rotation/radius-secrets", headers=auth(admin_token))).json()
+
+    item = [i for i in items if i["nas_id"] == nas][0]
+    assert item["eligible"] is False and "manual review" in item["reason"]
+
+
+async def test_a_superadmin_reveals_the_candidate_secrets_of_a_nas_in_manual_review(
+        async_client, superadmin_token, admin_token, maker, on, device):
+    nas = await seed(maker)
+    await leave(maker, nas, "manual", nas_has="old", device_has="other", device=device)
+
+    denied = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/reveal", headers=auth(admin_token))
+    resp = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/reveal", headers=auth(superadmin_token))
+
+    assert denied.status_code == 403
+    assert resp.status_code == 200 and resp.headers["cache-control"] == "no-store"
+    assert resp.json() == {"nas_id": nas, "current": OLD_SECRET, "new": "N" * 32, "previous": OLD_SECRET}
+    async with maker() as db:
+        audits = (await db.execute(select(AppAuditLog).where(AppAuditLog.action == "radius_secret_reveal"))).scalars().all()
+    assert len(audits) == 1 and OLD_SECRET not in str(audits[0].new_value) and "N" * 32 not in str(audits[0].new_value)
+
+
+async def test_revealing_or_resolving_a_nas_that_is_not_in_manual_review_is_refused(async_client, superadmin_token, maker, on):
+    nas = await seed(maker)
+
+    reveal = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/reveal", headers=auth(superadmin_token))
+    resolve = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/resolve", headers=auth(superadmin_token))
+
+    assert reveal.status_code == 409 and resolve.status_code == 409
+
+
+async def test_resolving_a_manual_review_clears_the_stored_secrets_and_allows_rotations_again(
+        async_client, superadmin_token, maker, on, device, waits):
+    nas = await seed(maker)
+    await leave(maker, nas, "manual", nas_has="old", device_has="old", device=device)
+
+    resp = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/resolve", headers=auth(superadmin_token))
+
+    assert resp.status_code == 200
+    row = await row_of(maker, nas)
+    assert (row.state, row.pending_secret_enc, row.previous_secret_enc) == ("none", None, None)
+    async with maker() as db:
+        audits = (await db.execute(select(AppAuditLog).where(AppAuditLog.action == "radius_secret_resolve"))).scalars().all()
+    assert len(audits) == 1
+    assert (await rotate(maker, nas, device, waits))["status"] == "rotated"
+
+
+async def test_a_verification_that_times_out_once_is_retried_before_reverting(maker, on, device, waits):
+    nas = await seed(maker)
+    device.failing_checks = 1
+
+    result = await rotate(maker, nas, device, waits)
+
+    assert result["status"] == "rotated"
+    assert device.actions == ["set", "check", "check"]
+    assert await nas_secret(maker, nas) == device.secret != OLD_SECRET
+
+
+async def test_a_partly_applied_change_goes_to_manual_review_with_both_secrets_kept(maker, on, device, waits):
+    nas = await seed(maker)
+    device.set_mode = "partial"
+
+    result = await rotate(maker, nas, device, waits)
+
+    assert result["status"] == "manual"
+    assert device.actions == ["set"]
+    assert await nas_secret(maker, nas) == OLD_SECRET
+    row = await row_of(maker, nas)
+    assert row.state == "manual" and row.pending_secret_enc and row.previous_secret_enc

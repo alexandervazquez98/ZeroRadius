@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Eye, RefreshCw, RotateCw, Copy } from 'lucide-react';
 import CredentialRotationService, { errorDetail } from '../services/credentialRotation';
 import { useAuth } from '../context/AuthContext';
@@ -49,6 +49,32 @@ function RevealModal({ nas, secret, onClose }) {
                     This view is recorded in the audit log. The password rotates 8 hours after the first view
                     (due {when(secret.rotate_due_at)} UTC).
                 </p>
+                <div className="text-right">
+                    <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm bg-blue-600 text-white">Close</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function ReviewSecretsModal({ nas, secrets, onClose }) {
+    const rows = [['Current (ZeroRadius)', secrets.current], ['New', secrets.new], ['Previous', secrets.previous]];
+    return (
+        <div role="dialog" aria-label="RADIUS secrets in review" className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+            <div className="bg-white rounded-xl p-6 w-full max-w-lg space-y-3">
+                <h2 className="font-semibold text-slate-800">RADIUS secrets of {nas.name}</h2>
+                <p className="text-sm text-slate-600">
+                    The device holds one of these. Log in with the local account, set the device and the NAS
+                    to the same secret, then mark the review resolved. This view is recorded in the audit log.
+                </p>
+                <dl className="text-sm grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                    {rows.map(([label, value]) => (
+                        <Fragment key={label}>
+                            <dt className="text-slate-500">{label}</dt>
+                            <dd className="font-mono break-all">{value || '—'}</dd>
+                        </Fragment>
+                    ))}
+                </dl>
                 <div className="text-right">
                     <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm bg-blue-600 text-white">Close</button>
                 </div>
@@ -134,6 +160,7 @@ function CredentialRotation() {
     const job = jobs[tab];
     const setJob = useCallback((value) => setJobs((cur) => ({ ...cur, [tab]: value })), [tab]);
     const [secret, setSecret] = useState(null);
+    const [review, setReview] = useState(null);
     const [rate, setRate] = useState(30);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -211,6 +238,23 @@ function CredentialRotation() {
             load();
         } catch (err) {
             setError(errorDetail(err, 'Could not reveal the account'));
+        }
+    };
+
+    const showReview = async (nas) => {
+        try {
+            setReview({ nas, secrets: await CredentialRotationService.revealRadiusSecrets(nas.nas_id) });
+        } catch (err) {
+            setError(errorDetail(err, 'Could not show the secrets'));
+        }
+    };
+
+    const resolve = async (nas) => {
+        try {
+            await CredentialRotationService.resolveRadiusSecret(nas.nas_id);
+            load();
+        } catch (err) {
+            setError(errorDetail(err, 'Could not close the review'));
         }
     };
 
@@ -313,6 +357,18 @@ function CredentialRotation() {
                                         <Eye size={14} /> Reveal
                                     </button>
                                 )}
+                                {radius && isSuper && a.state === 'manual' && (
+                                    <div className="flex gap-3">
+                                        <button type="button" aria-label={`Show secrets of ${a.name}`} onClick={() => showReview(a)}
+                                            className="flex items-center gap-1 text-blue-600 hover:underline">
+                                            <Eye size={14} /> Show secrets
+                                        </button>
+                                        <button type="button" aria-label={`Mark ${a.name} resolved`} onClick={() => resolve(a)}
+                                            className="text-slate-600 hover:underline">
+                                            Mark resolved
+                                        </button>
+                                    </div>
+                                )}
                             </td>
                         </tr>
                     ))}
@@ -324,6 +380,7 @@ function CredentialRotation() {
 
             {job && <JobPanel job={job} canConfirm={isSuper} onConfirm={confirm} busy={busy} />}
             {secret && <RevealModal nas={secret.nas} secret={secret} onClose={() => setSecret(null)} />}
+            {review && <ReviewSecretsModal nas={review.nas} secrets={review.secrets} onClose={() => setReview(null)} />}
         </div>
     );
 }

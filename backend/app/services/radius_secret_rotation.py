@@ -98,12 +98,23 @@ def is_single_ip(nasname: str) -> bool:
     return True
 
 
+MANUAL_REASON = "Needs manual review: resolve it before rotating again"
+# A verification that does not answer is tried once more before reverting.
+VERIFY_RETRY_SECONDS = 15
+
+
 def ineligible_reason(
-    nas: Optional[Nas], mgmt: Optional[NasManagement], servers_problem: Optional[str]
+    nas: Optional[Nas],
+    mgmt: Optional[NasManagement],
+    servers_problem: Optional[str],
+    rotation: Optional["NasSecretRotation"] = None,
 ) -> Optional[str]:
     """Why this NAS cannot be rotated, or None."""
     if nas is None:
         return "NAS not found"
+    if rotation is not None and rotation.state == "manual":
+        # Its stored secrets are the only copies left for the manual fix.
+        return MANUAL_REASON
     if not is_single_ip(nas.nasname):
         return "The NAS is a range or a hostname, not a single IP"
     if mgmt is None or mgmt.credential_profile_id is None:
@@ -116,7 +127,8 @@ def ineligible_reason(
 async def reason_for(db: AsyncSession, nas_id: int) -> Optional[str]:
     nas = await db.get(Nas, nas_id)
     mgmt = await db.get(NasManagement, nas_id)
-    return ineligible_reason(nas, mgmt, radius_servers()[1])
+    rotation = await db.get(NasSecretRotation, nas_id)
+    return ineligible_reason(nas, mgmt, radius_servers()[1], rotation)
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +232,15 @@ async def _revert(
     await _audit(db, actor, nas, name, "previous secret restored")
     _touch(row, state="verifying", last_error=f"Verification failed: {why}"[:255])
     await db.commit()
+    return await _confirm_previous(db, row, nas, name, why, new=new, previous=previous,
+                                   actor=actor, runner=runner, sleep=sleep)
+
+
+async def _confirm_previous(
+    db: AsyncSession, row: NasSecretRotation, nas: Nas, name: str, why: str,
+    *, new: str, previous: str, actor: str, runner: Runner, sleep: Sleep,
+) -> dict:
+    """nas.secret is back to the previous secret: check the device still uses it."""
     await sleep(wait_seconds())
     ok, again = await _login_works(db, nas.id, actor=actor, runner=runner, known=(new, previous))
     if ok:
@@ -239,6 +260,10 @@ async def _verify_new(
 ) -> dict:
     await sleep(wait_seconds())
     ok, why = await _login_works(db, nas.id, actor=actor, runner=runner, known=(new, previous))
+    if not ok:
+        # A device that did not answer once is not yet a reason to revert.
+        await sleep(VERIFY_RETRY_SECONDS)
+        ok, why = await _login_works(db, nas.id, actor=actor, runner=runner, known=(new, previous))
     if not ok:
         return await _revert(db, row, nas, name, why, new=new, previous=previous,
                              actor=actor, runner=runner, sleep=sleep)
@@ -275,6 +300,10 @@ async def _recover(
         _touch(row, state="manual", last_error="Interrupted rotation lost its secrets"[:255])
         await db.commit()
         return _result(nas.id, name, "manual", "interrupted rotation lost its secrets")
+    if row.state == "verifying" and nas.secret == previous and new != previous:
+        # The restart came while the previous secret was being verified again.
+        return await _confirm_previous(db, row, nas, name, row.last_error or "verification failed",
+                                       new=new, previous=previous, actor=actor, runner=runner, sleep=sleep)
     if row.state == "verifying" or nas.secret == new:
         return await _verify_new(db, row, nas, name, new=new, previous=previous,
                                  actor=actor, runner=runner, sleep=sleep)
@@ -303,6 +332,12 @@ async def rotate_nas(
 
     entry, summary = await _run(db, nas_id, "set", actor=actor, runner=runner, new=new,
                                 known=(new, previous))
+    if summary is not None and not summary.get("ok") and summary.get("servers_changed"):
+        # Some entries took the new secret and others did not: no single value fits.
+        note = f"Partly applied on the device ({_problem(entry, summary, 'command rejected')}); fix it by hand"
+        _touch(row, state="manual", last_error=note[:255])
+        await db.commit()
+        return _result(nas_id, name, "manual", note)
     if summary is None or not summary.get("ok"):
         return await _set_failed(db, row, nas, name, _problem(entry, summary, "device not changed"),
                                  new=new, previous=previous, actor=actor, runner=runner)
