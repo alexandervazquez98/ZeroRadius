@@ -15,6 +15,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.15.0] - 2026-12-21
 
+NetDevOps phase 3 (#263): an Ansible automation engine, device local account
+rotation with audited reveal, and RADIUS shared secret rotation, plus 16-character
+generated passwords and a test dependency security update.
+
+> **Upgrade note:** 3 migrations (`t0123e5` → `v0123e7`), all additive (new
+> tables `automation_runs`, `nas_local_accounts`, `credential_rotation_jobs`,
+> `nas_secret_rotations`), so replicas still on v1.14.0 keep working until
+> they update. No setting is required: the new features belong to the
+> Credential rotation module, which stays off after the upgrade. Every image
+> is rebuilt because the version changes. Primary: `scripts/deploy/deploy.sh
+> v1.15.0` from the checkout, following
+> [docs/upgrade-runbook.md](docs/upgrade-runbook.md). Replicas with the update
+> agent: authorize the update on the **Nodes** page once the primary has
+> soaked. To use the automation engine later: `ANSIBLE_API_TOKEN` and the
+> `netdevops` compose profile on the primary
+> ([automation-engine.md](docs/netdevops/automation-engine.md)); RADIUS secret
+> rotation also needs `RADIUS_SERVER_ADDRESSES` and stays off without it
+> ([credential-rotation.md](docs/netdevops/credential-rotation.md)). To roll
+> back: run `alembic downgrade s0123e4` in the backend, then retag the
+> `rollback-v1.14.0` images and check out v1.14.0.
+
 ### Added
 
 - **Automation engine** (#274): with the `credential_rotation` module enabled,
