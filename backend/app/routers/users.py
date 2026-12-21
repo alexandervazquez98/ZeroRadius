@@ -200,7 +200,8 @@ async def reset_user_password(
 ):
     """Set a new password for a password row (#101 B).
 
-    Either ``password`` or ``generate=true``. A generated password is
+    Either ``password`` or ``generate=true``. A generated password has 16
+    characters (letters, digits, ``-`` and ``_``) and is
     returned once in the response and never stored or logged in cleartext
     (unless the row uses Cleartext-Password).
     """
@@ -228,7 +229,9 @@ async def reset_user_password(
             + ("" if body.password_type is not None else f" (current type {row.attribute} cannot be set)"),
         )
 
-    generated = secrets.token_urlsafe(15) if body.generate else None
+    # 16 characters (12 random bytes): the most some devices accept, longer
+    # passwords never match on Moxa switches (#295).
+    generated = secrets.token_urlsafe(12) if body.generate else None
     plaintext = generated or body.password
 
     old_attribute = row.attribute

@@ -11,6 +11,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Generated passwords** (#295): **Generate password** on Users now creates
+  16-character passwords instead of 20. Moxa switches accept at most 16
+  characters over RADIUS, so the longer generated passwords were always
+  rejected by them.
+
 ---
 
 ## [v1.14.0] - 2026-12-21
