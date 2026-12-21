@@ -230,7 +230,7 @@ validate_order() {
 # replication_check: prints the first failing replication check, 1 on failure.
 replication_check() {
     local out io sql lag
-    out="$(printf 'SHOW REPLICA STATUS\\G\n' | db_query 2>/dev/null)"
+    out="$(printf 'SHOW REPLICA STATUS\\G\n' | db_query_labeled 2>/dev/null)"
     io="$(printf '%s\n' "$out" | sed -n 's/^[[:space:]]*Slave_IO_Running:[[:space:]]*//p' | head -n 1)"
     sql="$(printf '%s\n' "$out" | sed -n 's/^[[:space:]]*Slave_SQL_Running:[[:space:]]*//p' | head -n 1)"
     lag="$(printf '%s\n' "$out" | sed -n 's/^[[:space:]]*Seconds_Behind_Master:[[:space:]]*//p' | head -n 1)"
