@@ -92,7 +92,7 @@ ZeroRadius owns both sides of the shared secret of a NAS: the device configurati
 | `routeros` | `/radius set [find address=<ip>] secret=…` | RouterOS saves on its own |
 | `moxa` | `authentication radius login 1stserver|2ndserver shared-key …` (slot found by its `server-ip`) | `save config` |
 
-The `check` step (dry run) was verified on a Moxa EDS-G516E V6.7. The change itself is built from the vendor syntax and checked offline: rotate one device of each kind first. IOS legacy entries keep their ports; other options of the line (timeout, retransmit) are not kept.
+The `check` step (dry run) was verified on a Moxa EDS-G516E V6.7. The change itself is built from the vendor syntax and checked offline. **Before any bulk rotation, rotate a single device of each platform and confirm it ends `done`**: a device that stores the key differently (for example, cut to a shorter maximum length) ends in manual review, and in bulk every device of that model would. IOS legacy entries keep their ports; other options of the line (timeout, retransmit) are not kept.
 
 The replica reads `nas.secret` through database replication: if it lags more than the wait, a device that fails over to the replica during the rotation may be rejected until it catches up.
 
