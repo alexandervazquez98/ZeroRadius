@@ -483,7 +483,7 @@ CREATE TABLE IF NOT EXISTS credential_rotation_jobs (
     state VARCHAR(10) NOT NULL,                  -- pending | running | done | failed
     results JSON NULL,
     requested_by VARCHAR(50) NOT NULL,
-    dry_run_job_id INT NULL,
+    dry_run_job_id INT NULL UNIQUE,               -- one rotate job per dry run
     error VARCHAR(255) NULL,
     created_at DATETIME(6) NOT NULL,             -- UTC
     started_at DATETIME(6) NULL,                 -- UTC

@@ -653,3 +653,73 @@ async def test_no_local_password_reaches_runs_jobs_lists_or_audit(async_client, 
         for secret in (new_pass, CURRENT_PASSWORD, SERVICE_PASSWORD):
             assert secret not in blob
     assert "********" in stored
+
+
+# ── Verifier findings ─────────────────────────────────────────────────────────
+
+
+async def test_b_that_could_not_be_removed_is_kept_for_cleanup_and_removed_later(maker, on, device):
+    nas = await seed(maker)
+    device.create = "refused_cleanup_failed"
+    device.fail_delete = True
+    await add_job(maker, "rotate", [nas])
+
+    await run_jobs(maker, device)
+
+    row = await state_of(maker, nas)
+    leftover = get_vault().decrypt(row.retiring_username_enc)
+    assert leftover != CURRENT_USER and leftover in device.accounts
+    assert row.state == "cleanup_pending" and row.pending_password_enc is None
+    assert get_vault().decrypt(row.username_enc) == CURRENT_USER
+    device.create, device.fail_delete = "ok", False
+    device.calls.clear()
+    await add_job(maker, "rotate", [nas])
+
+    await run_jobs(maker, device)
+
+    assert device.calls[0]["extravars"]["zr_action"] == "delete"
+    assert device.calls[0]["hosts"][0]["account"]["old_username"] == leftover
+    assert leftover not in device.accounts
+
+
+async def test_a_failed_automatic_rotation_is_retried_an_hour_later_not_every_scan(maker, on, device):
+    nas = await seed(maker)
+    now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    async with maker() as db:
+        row = await db.get(NasLocalAccount, nas)
+        row.first_revealed_at = now - datetime.timedelta(hours=9)
+        row.rotate_due_at = now - datetime.timedelta(minutes=1)
+        await db.commit()
+    device.create = "refused"
+
+    assert await credential_rotation.scan_due(maker) is not None
+    await run_jobs(maker, device)
+
+    assert await credential_rotation.scan_due(maker) is None
+    row = await state_of(maker, nas)
+    assert row.rotate_due_at >= now + datetime.timedelta(minutes=55)
+
+
+async def test_a_reveal_on_a_replica_is_refused_and_changes_nothing(async_client, admin_token, maker, on, monkeypatch):
+    nas = await seed(maker)
+    monkeypatch.setenv("NODE_ROLE", "replica")
+
+    resp = await async_client.post(f"/credential-rotation/nas/{nas}/reveal", headers=auth(admin_token))
+
+    assert resp.status_code == 409
+    assert CURRENT_PASSWORD not in resp.text
+    row = await state_of(maker, nas)
+    assert row.first_revealed_at is None and row.rotate_due_at is None
+    async with maker() as db:
+        audits = (await db.execute(select(AppAuditLog).where(AppAuditLog.action == "local_credential_reveal"))).scalars().all()
+    assert audits == []
+
+
+async def test_a_dry_run_can_be_confirmed_only_once_even_by_direct_inserts(maker, on):
+    from sqlalchemy.exc import IntegrityError
+
+    dry = await add_job(maker, "dry_run", [1], state="done")
+    await add_job(maker, "rotate", [1], dry_run_job_id=dry)
+
+    with pytest.raises(IntegrityError):
+        await add_job(maker, "rotate", [1], dry_run_job_id=dry)

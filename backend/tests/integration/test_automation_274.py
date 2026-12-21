@@ -427,3 +427,12 @@ async def test_one_credential_read_is_audited_per_run(async_client, superadmin_t
     new_value = reads[0].new_value if isinstance(reads[0].new_value, dict) else json.loads(reads[0].new_value)
     assert new_value["nas_count"] == 2
     assert "automation" in new_value["purpose"]
+
+
+async def test_the_rotation_playbook_cannot_be_started_as_a_generic_run(async_client, superadmin_token, maker, on):
+    """zr_local_account runs only through credential rotation (#270)."""
+    managed = await seed(maker)
+    resp = await request_run(async_client, superadmin_token, [managed], playbook="zr_local_account")
+
+    assert resp.status_code == 422
+    assert "Unknown playbook" in resp.text

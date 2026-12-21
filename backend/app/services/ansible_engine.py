@@ -44,6 +44,9 @@ WORKER_INTERVAL_SECONDS = 5
 START_EVERY_PASSES = 12
 
 PLAYBOOKS = frozenset({"zr_show_version", "zr_local_account"})
+# Playbooks a superadmin may start from /automation; zr_local_account runs only
+# through credential rotation, which supplies its account data.
+GENERIC_PLAYBOOKS = frozenset({"zr_show_version"})
 PLATFORMS = frozenset({"ios", "nxos", "aoscx", "routeros", "moxa"})
 RUN_TIMEOUT_SECONDS = 600
 HTTP_MARGIN_SECONDS = 30

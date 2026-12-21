@@ -935,7 +935,8 @@ class CredentialRotationJob(Base):
     # One entry per NAS: {nas_id, name, status, msg}. Never a password.
     results: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     requested_by: Mapped[str] = mapped_column(String(50), nullable=False)
-    dry_run_job_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # One rotate job per dry run: a confirm cannot be applied twice.
+    dry_run_job_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, unique=True)
     error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
     started_at: Mapped[Optional[datetime.datetime]] = mapped_column(

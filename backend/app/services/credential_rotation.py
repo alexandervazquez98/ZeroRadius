@@ -56,6 +56,8 @@ MSG_LIMIT = 200
 _USERNAME_ALPHABET = string.ascii_lowercase + string.digits
 
 Runner = ansible_engine.Runner
+# A failed automatic rotation is tried again after this delay, not on every scan.
+AUTO_RETRY_AFTER = datetime.timedelta(hours=1)
 Sleep = Callable[[float], Awaitable[None]]
 
 
@@ -331,9 +333,15 @@ async def rotate_nas(db: AsyncSession, nas_id: int, *, actor: str, runner: Runne
         if cleanup == "failed":
             problem = await _delete_account(db, nas_id, user, actor=actor, runner=runner)
             cleanup = "removed" if problem is None else "failed"
-        note = reason if cleanup != "failed" else f"{reason}; the new account could not be removed"
-        _touch(row, pending_username_enc=None, pending_password_enc=None,
-               state="active" if row.username_enc else "none", last_error=note[:255])
+        if cleanup == "failed":
+            # B is still on the device: keep its name so the next rotation removes it.
+            note = f"{reason}; the new account could not be removed yet"
+            _touch(row, pending_username_enc=None, pending_password_enc=None,
+                   retiring_username_enc=_enc(user), state="cleanup_pending", last_error=note[:255])
+        else:
+            note = reason
+            _touch(row, pending_username_enc=None, pending_password_enc=None,
+                   state="active" if row.username_enc else "none", last_error=note[:255])
         await db.commit()
         return {"nas_id": nas_id, "name": name, "status": "failed", "msg": _short(note)}
 
@@ -382,6 +390,10 @@ async def _process_job(
                     await db.rollback()
                     result = {"nas_id": nas_id, "name": await nas_name(db, nas_id),
                               "status": "failed", "msg": "unexpected error"}
+                if kind == "auto" and result["status"] == "failed":
+                    account = await db.get(NasLocalAccount, nas_id)
+                    if account is not None and account.rotate_due_at is not None:
+                        account.rotate_due_at = _now() + AUTO_RETRY_AFTER
                 if kind != "dry_run":
                     await log_audit(
                         db,

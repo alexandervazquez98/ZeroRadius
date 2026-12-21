@@ -57,7 +57,7 @@ def upgrade() -> None:
             sa.Column("state", sa.String(length=10), nullable=False),
             sa.Column("results", sa.JSON(), nullable=True),
             sa.Column("requested_by", sa.String(length=50), nullable=False),
-            sa.Column("dry_run_job_id", sa.Integer(), nullable=True),
+            sa.Column("dry_run_job_id", sa.Integer(), nullable=True, unique=True),
             sa.Column("error", sa.String(length=255), nullable=True),
             sa.Column("created_at", MySQLDATETIME(fsp=6), nullable=False),
             sa.Column("started_at", MySQLDATETIME(fsp=6), nullable=True),

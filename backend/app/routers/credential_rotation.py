@@ -157,6 +157,9 @@ async def reveal_account(
 ):
     """Show the current local account. The view is audited and, the first
     time, schedules the rotation 8 hours later (later views never extend it)."""
+    if not should_run_module_workers():
+        # A view writes the audit and the rotation schedule: primary only.
+        raise HTTPException(status_code=409, detail=PRIMARY_ONLY)
     account = await db.get(NasLocalAccount, nas_id)
     if account is None or not account.username_enc or not account.password_enc:
         raise HTTPException(status_code=404, detail="This NAS has no managed local account")
