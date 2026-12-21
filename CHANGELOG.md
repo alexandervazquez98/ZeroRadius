@@ -11,6 +11,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Replica update agent always rolled back** (#290): the health gate read
+  `SHOW REPLICA STATUS` without column names, so replication was always
+  reported as `IO unknown, SQL unknown` and every update order ended
+  `rolled_back`. Replicas on v1.13.0 or v1.13.1 run the faulty agent: apply
+  the release that carries this fix to them by hand once (`start.sh` build +
+  `up -d --wait`); later releases can use update orders again.
+
 ---
 
 ## [v1.13.1] - 2026-12-20
