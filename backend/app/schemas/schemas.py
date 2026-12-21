@@ -1,9 +1,9 @@
 import ipaddress
 import re
 from datetime import date, datetime, timezone
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # --- Base Types ---
@@ -1020,3 +1020,119 @@ class LoginAttemptOut(BaseModel):
     attempted_at: Optional[datetime] = None
     success: int
     model_config = ConfigDict(from_attributes=True)
+
+
+# --- Optional modules (#264) ---
+
+
+class ModuleOut(BaseModel):
+    key: str
+    name: str
+    description: str
+    enabled: bool
+
+
+class ModuleToggle(BaseModel):
+    enabled: bool
+
+
+# --- Device access (#265) ---
+# Secret fields carry no pydantic constraints: a validation error would echo
+# the rejected value. The router checks their length with a safe message.
+
+
+class CredentialProfileCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    description: Optional[str] = Field(None, max_length=255)
+    username: str
+    password: str
+    enable_secret: Optional[str] = None
+
+
+class CredentialProfileUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=64)
+    description: Optional[str] = Field(None, max_length=255)
+    username: Optional[str] = None
+    password: Optional[str] = None
+    # "" clears the enable secret; omitted keeps it.
+    enable_secret: Optional[str] = None
+
+
+class CredentialProfileOut(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    username: str
+    has_password: bool
+    has_enable_secret: bool
+    nas_count: int
+    updated_at: datetime
+    updated_by: str
+
+
+class NasManagementIn(BaseModel):
+    vendor: str = Field(..., min_length=1, max_length=32)
+    model: str = Field(..., min_length=1, max_length=32)
+    mgmt_ip: Optional[str] = None
+    protocol: Literal["ssh", "telnet"] = "ssh"
+    port: Optional[int] = Field(None, ge=1, le=65535)
+    credential_profile_id: Optional[int] = None
+    backup_enabled: bool = False
+
+    @field_validator("mgmt_ip")
+    @classmethod
+    def _valid_ip(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        try:
+            return str(ipaddress.ip_address(v.strip()))
+        except ValueError:
+            raise ValueError("mgmt_ip must be an IP address")
+
+
+class NasManagementOut(BaseModel):
+    nas_id: int
+    nasname: str
+    shortname: Optional[str] = None
+    category_id: Optional[int] = None
+    category_name: Optional[str] = None
+    managed: bool
+    vendor: Optional[str] = None
+    model: Optional[str] = None
+    mgmt_ip: Optional[str] = None
+    effective_mgmt_ip: Optional[str] = None
+    protocol: Optional[str] = None
+    port: Optional[int] = None
+    effective_port: Optional[int] = None
+    credential_profile_id: Optional[int] = None
+    credential_profile_name: Optional[str] = None
+    backup_enabled: Optional[bool] = None
+    updated_at: Optional[datetime] = None
+    updated_by: Optional[str] = None
+
+
+class NasManagementList(BaseModel):
+    items: list[NasManagementOut]
+    total: int
+
+
+class NasManagementBulk(BaseModel):
+    category_id: int
+    vendor: Optional[str] = Field(None, min_length=1, max_length=32)
+    model: Optional[str] = Field(None, min_length=1, max_length=32)
+    protocol: Optional[Literal["ssh", "telnet"]] = None
+    port: Optional[int] = Field(None, ge=1, le=65535)
+    credential_profile_id: Optional[int] = None
+    backup_enabled: Optional[bool] = None
+
+
+class NasManagementBulkResult(BaseModel):
+    created: int
+    updated: int
+
+
+class NasManagementCsvResult(BaseModel):
+    created: int
+    updated: int
+    errors: list[NasBulkRowError]
+    dry_run: bool

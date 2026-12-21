@@ -1,0 +1,35 @@
+import api from '../api';
+
+const BASE = '/device-access';
+
+const DeviceAccessService = {
+  listProfiles: async () => (await api.get(`${BASE}/credential-profiles`)).data,
+  createProfile: async (data) => (await api.post(`${BASE}/credential-profiles`, data)).data,
+  updateProfile: async (id, data) => (await api.put(`${BASE}/credential-profiles/${id}`, data)).data,
+  deleteProfile: async (id) => { await api.delete(`${BASE}/credential-profiles/${id}`); },
+
+  listNas: async (params = {}) => (await api.get(`${BASE}/nas`, { params })).data,
+  updateNas: async (nasId, data) => (await api.put(`${BASE}/nas/${nasId}`, data)).data,
+  removeNas: async (nasId) => { await api.delete(`${BASE}/nas/${nasId}`); },
+  bulkByCategory: async (data) => (await api.post(`${BASE}/nas/bulk`, data)).data,
+
+  bulkCsv: async (file, { dryRun = false } = {}) => {
+    const form = new FormData();
+    form.append('file', file);
+    // axios sets the multipart Content-Type (with boundary) for FormData.
+    return (await api.post(`${BASE}/nas/bulk/csv`, form, { params: { dry_run: dryRun } })).data;
+  },
+  downloadBulkTemplate: async () =>
+    (await api.get(`${BASE}/nas/bulk/template`, { responseType: 'blob' })).data,
+
+  listCategories: async () => (await api.get('/nas-categories')).data,
+};
+
+export const errorDetail = (err, fallback) => {
+  const d = err?.response?.data?.detail;
+  if (typeof d === 'string') return d;
+  if (Array.isArray(d)) return d.map((e) => e.msg).join('; ');
+  return fallback;
+};
+
+export default DeviceAccessService;

@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
+import { ModulesProvider } from './context/ModulesContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import RoleGuard from './components/RoleGuard';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -22,6 +23,9 @@ import NetworkSegments from './pages/NetworkSegments';
 import DeviceRegistry from './pages/DeviceRegistry';
 import CircuitPage from './pages/CircuitPage';
 import SyslogDashboard from './pages/SyslogDashboard';
+import Modules from './pages/Modules';
+import DeviceAccess from './pages/DeviceAccess';
+import ModuleGuard from './components/ModuleGuard';
 
 /** Simple page shown when a user lacks permissions to access a route */
 function Unauthorized() {
@@ -44,6 +48,7 @@ function App() {
     return (
         <ToastProvider>
         <AuthProvider>
+        <ModulesProvider>
             <BrowserRouter>
                 <Routes>
                     <Route path="/login" element={<ErrorBoundary><Login /></ErrorBoundary>} />
@@ -71,6 +76,18 @@ function App() {
                                 <ErrorBoundary>
                                     <RoleGuard allowedRoles={['superadmin']} fallback={<Unauthorized />}>
                                         <AdminUsers />
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
+                        {/* Superadmin-only: optional modules (#264) */}
+                        <Route
+                            path="modules"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin']} fallback={<Unauthorized />}>
+                                        <Modules />
                                     </RoleGuard>
                                 </ErrorBoundary>
                             }
@@ -124,6 +141,20 @@ function App() {
                             }
                         />
 
+                        {/* Device Access (#265) */}
+                        <Route
+                            path="device-access"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin']} fallback={<Unauthorized />}>
+                                        <ModuleGuard module="device_access">
+                                            <DeviceAccess />
+                                        </ModuleGuard>
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
                         {/* Circuit Identifier Records */}
                         <Route
                             path="circuits"
@@ -143,6 +174,7 @@ function App() {
                     <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
             </BrowserRouter>
+        </ModulesProvider>
         </AuthProvider>
         </ToastProvider>
     );
