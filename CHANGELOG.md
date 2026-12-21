@@ -11,6 +11,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.14.0] - 2026-12-21
+
+First NetDevOps release (#263): optional modules, an encrypted credential
+vault for NAS logins, and configuration backup and versioning with Oxidized.
+
+> **Upgrade note:** 4 migrations (`p0123e1` → `s0123e4`), all additive (new
+> tables `modules`, `credential_profiles`, `nas_management`,
+> `nas_backup_status` and one new column), so replicas still on v1.13.2 keep
+> working until they update. No setting is required: every module is off after
+> the upgrade. Every image is rebuilt because the version changes. Primary:
+> `scripts/deploy/deploy.sh v1.14.0` from the checkout, following
+> [docs/upgrade-runbook.md](docs/upgrade-runbook.md). Replicas with the update
+> agent: authorize the update on the **Nodes** page once the primary has
+> soaked. To use the modules later: `ZR_VAULT_KEY` for Device access
+> ([credential-vault.md](docs/netdevops/credential-vault.md)), copied to every
+> replica that may be promoted, plus `OXIDIZED_API_TOKEN` and the `netdevops`
+> compose profile on the primary for Config backup
+> ([config-backup.md](docs/netdevops/config-backup.md)). To roll back: run
+> `alembic downgrade o0123e0` in the backend, then retag the
+> `rollback-v1.13.2` images and check out v1.13.2.
+
 ### Added
 
 - **Config history, diffs and notifications** (#269): per-NAS page with the
