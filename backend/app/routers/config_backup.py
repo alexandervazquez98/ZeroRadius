@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request, Response
@@ -31,7 +32,7 @@ from app.models.models import (
     NasManagement,
 )
 from app.schemas.schemas import BackupStatusList, BackupStatusOut
-from app.services import oxidized
+from app.services import config_history, oxidized
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -133,7 +134,8 @@ async def oxidized_event(
     if event not in EVENTS:
         raise HTTPException(status_code=422, detail=f"Unknown event: {event[:32]}")
     nas_id = oxidized.nas_id_of(node)
-    if nas_id is None or await db.get(Nas, nas_id) is None:
+    nas = await db.get(Nas, nas_id) if nas_id is not None else None
+    if nas is None:
         raise HTTPException(status_code=404, detail="Unknown node")
     row = await _status_row(db, nas_id)
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
@@ -142,17 +144,26 @@ async def oxidized_event(
         row.last_attempt_at = now
         row.last_success_at = now
         row.last_error = None
+        row.failing_since = None
     elif event == "node_fail":
         row.last_status = "failed"
         row.last_attempt_at = now
         text = ": ".join(p for p in (err_type, err_reason) if p) or "Backup failed"
         row.last_error = (await redact_credentials(db, nas_id, text))[:255]
+        if row.failing_since is None:
+            # First failure of a streak: the only one notified (#269).
+            row.failing_since = now
+            await config_history.notify_failed(db, nas, row)
     else:  # post_store: the config changed and was committed
         if commitref:
             row.last_commit = commitref[:64]
+            await config_history.notify_changed(db, nas, commitref)
     await db.commit()
     return Response(status_code=204)
 
+
+# Auditors read the history too (#269): who changed what and when.
+READERS = (Role.ADMIN, Role.SUPERADMIN, Role.AUDITOR)
 
 panel = APIRouter(
     prefix="/config-backup",
@@ -168,7 +179,7 @@ async def backup_status(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    current_user: AdminUser = require_roles(Role.ADMIN, Role.SUPERADMIN),
+    current_user: AdminUser = require_roles(*READERS),
 ):
     """Last backup of every NAS with backups enabled; ``stale`` after 24 h."""
     cutoff = naive_utc(
@@ -220,4 +231,124 @@ async def backup_status(
         stale_count=stale_count,
         stale_after_hours=STALE_AFTER_HOURS,
         service=service,
+    )
+
+
+# ---------------------------------------------------------------------------
+# History, diffs and downloads (#269)
+# ---------------------------------------------------------------------------
+
+
+def _check_oid(oid: str) -> str:
+    if not config_history.OID_RE.fullmatch(oid):
+        raise HTTPException(status_code=422, detail="Invalid version")
+    return oid
+
+
+async def _backed_up_nas(db: AsyncSession, nas_id: int) -> tuple[Nas, NasManagement]:
+    row = (
+        await db.execute(
+            select(Nas, NasManagement).join(NasManagement, NasManagement.nas_id == Nas.id).where(Nas.id == nas_id)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="NAS has no configuration backups")
+    return row[0], row[1]
+
+
+async def _git(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except config_history.OxidizedNotRunning:
+        raise HTTPException(status_code=503, detail="Oxidized is not running")
+    except config_history.VersionNotFound:
+        raise HTTPException(status_code=404, detail="Version not found")
+
+
+@panel.get("/nas/{nas_id}/versions")
+async def config_versions(
+    nas_id: int,
+    limit: int = Query(50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*READERS),
+):
+    """Stored configurations of one NAS, newest first, with the configuration
+    changes its syslog reported before each one."""
+    nas, mgmt = await _backed_up_nas(db, nas_id)
+    node = oxidized.node_name(nas_id)
+    listed = await _git(config_history.repo.log, node, limit + 1)
+    versions, boundary = listed[:limit], (listed[limit][1] if len(listed) > limit else None)
+    changes = await config_history.changes_by_version(
+        db, config_history.device_ips(nas, mgmt), versions, boundary
+    )
+    return {
+        "nas_id": nas.id,
+        "nasname": nas.nasname,
+        "shortname": nas.shortname,
+        "versions": [
+            {"oid": oid, "date": when, "changes": changes[oid]} for oid, when in versions
+        ],
+    }
+
+
+async def _version_date(node: str, oid: str) -> Optional[datetime.datetime]:
+    for listed_oid, when in await _git(config_history.repo.log, node, 1000):
+        if listed_oid == oid:
+            return when
+    return None
+
+
+@panel.get("/nas/{nas_id}/diff")
+async def config_diff(
+    nas_id: int,
+    from_oid: str = Query(..., alias="from"),
+    to_oid: str = Query(..., alias="to"),
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*READERS),
+):
+    """Side-by-side diff of two stored configurations of one NAS."""
+    _check_oid(from_oid)
+    _check_oid(to_oid)
+    await _backed_up_nas(db, nas_id)
+    node = oxidized.node_name(nas_id)
+    old = await _git(config_history.repo.show, node, from_oid)
+    new = await _git(config_history.repo.show, node, to_oid)
+    rows, added, removed = config_history.diff_rows(old, new)
+    return {
+        "from": {"oid": from_oid, "date": await _version_date(node, from_oid)},
+        "to": {"oid": to_oid, "date": await _version_date(node, to_oid)},
+        "added": added,
+        "removed": removed,
+        "rows": rows,
+    }
+
+
+@panel.get("/nas/{nas_id}/versions/{oid}/download")
+async def config_download(
+    nas_id: int,
+    oid: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*READERS),
+):
+    """One stored configuration as a text file, for a manual restore.
+    Secrets were removed when it was stored."""
+    _check_oid(oid)
+    nas, _ = await _backed_up_nas(db, nas_id)
+    node = oxidized.node_name(nas_id)
+    content = await _git(config_history.repo.show, node, oid)
+    when = await _version_date(node, oid)
+    stamp = f"{when:%Y%m%d-%H%M%S}" if when else "unknown"
+    label = re.sub(r"[^A-Za-z0-9._-]", "_", nas.shortname or node)
+    await log_audit(
+        db,
+        admin_user=current_user.username,
+        action="config_download",
+        table_affected="nas_backup_status",
+        target_user=nas.nasname,
+        new_value={"commit": oid},
+    )
+    return Response(
+        content=content,
+        media_type="text/plain",
+        headers={"Content-Disposition": f'attachment; filename="{label}-{stamp}-{oid[:8]}.cfg"'},
     )

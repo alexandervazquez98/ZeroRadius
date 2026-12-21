@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Config history, diffs and notifications** (#269): per-NAS page with the
+  stored configurations, the syslog messages that tell who changed what, a
+  side-by-side diff of any two versions and an audited download. Auditors can
+  open it. Notifications when a configuration changes, when a backup fails
+  (once until it succeeds again) and when a backup is older than 24 h. Restore
+  runbook per vendor in `docs/netdevops/config-restore.md`.
 - **Moxa model for config backup** (#268): ZeroRadius ships an Oxidized model
   for Moxa managed switches (model `moxa`), verified on EDS-G516E firmware
   V6.7. Passwords, shared keys and SNMP communities are removed, and an

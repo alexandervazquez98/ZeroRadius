@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -20,7 +21,7 @@ function When({ value, empty = '—' }) {
 }
 
 function StatusTable({ items }) {
-    const heads = ['NAS', 'Category', 'Last success', 'Last attempt', 'Status', 'Last error', 'Commit'];
+    const heads = ['NAS', 'Category', 'Last success', 'Last attempt', 'Status', 'Last error', 'Commit', ''];
     return (
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full text-sm">
@@ -50,6 +51,9 @@ function StatusTable({ items }) {
                                     {r.last_error ? <span title={r.last_error}>{truncate(r.last_error)}</span> : '—'}
                                 </td>
                                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.last_commit ? r.last_commit.slice(0, 8) : '—'}</td>
+                                <td className="px-4 py-3">
+                                    <Link to={`/config-backup/nas/${r.nas_id}`} className="text-blue-600 hover:underline">History</Link>
+                                </td>
                             </tr>
                         );
                     })}

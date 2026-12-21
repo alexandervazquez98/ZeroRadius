@@ -81,3 +81,27 @@ async def test_a_container_stopped_by_hand_is_started_again():
 
     # Started at the beginning and checked again on later passes.
     assert fake.calls.count("start") >= 3
+
+
+async def test_each_pass_runs_the_housekeeping_even_after_a_failure():
+    # #269: the stale-backup notifications run on every pass, isolated from
+    # the reload.
+    fake = Fake(["a"])
+    passes = []
+
+    async def housekeeping():
+        passes.append(1)
+        if len(passes) == 1:
+            raise RuntimeError("database busy")
+
+    task = asyncio.create_task(oxidized.oxidized_worker(
+        fingerprint=fake.fingerprint, start=fake.start, stop=fake.stop, reload=fake.reload,
+        housekeeping=housekeeping, interval=0.01,
+    ))
+    await asyncio.sleep(0.045)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(passes) >= 3
+    assert fake.calls.count("reload") == 1

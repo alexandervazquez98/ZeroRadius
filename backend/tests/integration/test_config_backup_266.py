@@ -330,7 +330,7 @@ async def test_status_is_404_while_module_off(async_client, admin_token, maker, 
     assert resp.status_code == 404
 
 
-@pytest.mark.parametrize("token", ["helpdesk_token", "auditor_token", "readonly_token"])
+@pytest.mark.parametrize("token", ["helpdesk_token", "readonly_token"])
 async def test_status_roles(async_client, maker, on, request, token):
     resp = await async_client.get("/config-backup/status", headers=auth(request.getfixturevalue(token)))
 
