@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.14.0] - 2026-12-21
+
 ### Added
 
 - **Config history, diffs and notifications** (#269): per-NAS page with the
