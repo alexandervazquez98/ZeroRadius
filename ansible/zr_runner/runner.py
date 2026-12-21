@@ -54,6 +54,8 @@ def _runner_env(cfg: Config, run_dir: str) -> Dict[str, str]:
             "ANSIBLE_PERSISTENT_CONTROL_PATH_DIR": os.path.join(run_dir, "pc"),
             "ANSIBLE_COLLECTIONS_PATH": cfg.collections_path,
             "TMPDIR": os.path.join(run_dir, "tmp"),
+            # Library deprecation warnings only add noise to the job output.
+            "PYTHONWARNINGS": "ignore",
         }
     )
     return env

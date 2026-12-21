@@ -4,6 +4,9 @@
 - name: ZeroRadius show version
   hosts: all
   gather_facts: false
+  vars:
+    # A real newline: a '\n' inside the Jinja expression stays a literal backslash-n.
+    zr_nl: "\n"
   tasks:
     - name: ZR show version (ios, nxos, aoscx)
       ansible.netcommon.cli_command:
@@ -34,17 +37,17 @@
     - name: ZR summary
       ansible.builtin.debug:
         msg: >-
-          {{ (zr_out.stdout | string).splitlines()[:8] | join('\n') }}
+          {{ (zr_out.stdout | string).splitlines()[:8] | join(zr_nl) }}
       when: zr_platform in ['ios', 'nxos', 'aoscx']
 
     - name: ZR summary
       ansible.builtin.debug:
         msg: >-
-          {{ (zr_out_ros.stdout[0] | string).splitlines()[:8] | join('\n') }}
+          {{ (zr_out_ros.stdout[0] | string).splitlines()[:8] | join(zr_nl) }}
       when: zr_platform == 'routeros'
 
     - name: ZR summary
       ansible.builtin.debug:
         msg: >-
-          {{ (zr_out_moxa.stdout[0] | string).splitlines()[:8] | join('\n') }}
+          {{ (zr_out_moxa.stdout[0] | string).splitlines()[:8] | join(zr_nl) }}
       when: zr_platform == 'moxa'

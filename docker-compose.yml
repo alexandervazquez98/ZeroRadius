@@ -253,6 +253,8 @@ services:
       context: ./ansible
     image: zeroradius-ansible
     container_name: radius-ansible
+    # Forward SIGTERM to the Python service (PID 1 ignores it otherwise).
+    init: true
     read_only: true
     tmpfs:
       # The runner runs as uid 10001: it must own its run directory.

@@ -51,7 +51,7 @@ EXAMPLES = r"""
     host: "{{ ansible_host }}"
     username: "{{ ansible_user }}"
     password: "{{ ansible_password }}"
-    lines: ["interface 1/12", "name GESTION"]
+    lines: ["interface ethernet 1/12", "name GESTION"]
     save: true
 """
 
