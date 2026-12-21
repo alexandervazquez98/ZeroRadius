@@ -382,7 +382,8 @@ class TestAdminPasswordReset:
         resp = await self._reset(async_client, superadmin_token, created["id"], generate=True)
         assert resp.status_code == 200, resp.text
         generated = resp.json()["generated_password"]
-        assert isinstance(generated, str) and len(generated) >= 16
+        # #295: 16 characters, the most some devices accept (Moxa switches).
+        assert isinstance(generated, str) and len(generated) == 16
         assert await _stored(test_db, created["id"]) == ("NT-Password", nt_hash(generated))
 
         listing = await async_client.get("/users", headers=_auth(superadmin_token))
