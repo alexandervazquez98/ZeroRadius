@@ -11,6 +11,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.13.2] - 2026-12-21
+
+Patch release: replica update orders no longer roll back on a healthy replica.
+
+> **Upgrade note:** no migration and no setting. Primary:
+> `scripts/deploy/deploy.sh v1.13.2` from the checkout, following
+> [docs/upgrade-runbook.md](docs/upgrade-runbook.md). Replicas: update **by
+> hand** this once (check out `v1.13.2`, `./scripts/start.sh up -d --build
+> --wait`), because their installed agent still has the bug; later releases
+> can use update orders from the **Nodes** page. To roll back: retag the
+> `rollback-v1.13.1` images and check out `v1.13.1`.
+
 ### Fixed
 
 - **Replica update agent always rolled back** (#290): the health gate read
