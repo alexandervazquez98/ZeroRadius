@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.15.0] - 2026-12-21
+
 ### Added
 
 - **Automation engine** (#274): with the `credential_rotation` module enabled,
