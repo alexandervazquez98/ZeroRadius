@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu, Network, Puzzle, KeyRound, Archive, Play } from 'lucide-react';
+import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu, Network, Puzzle, KeyRound, Archive, Play, RotateCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useModules } from '../context/ModulesContext';
 import NTPIndicator from './NTPIndicator';
@@ -47,6 +47,7 @@ const Layout = () => {
         { name: 'Device Access', path: '/device-access', icon: KeyRound, allowedRoles: ['superadmin', 'admin'], module: 'device_access' },
         { name: 'Config Backup', path: '/config-backup', icon: Archive, allowedRoles: ['superadmin', 'admin', 'auditor'], module: 'config_backup' },
         { name: 'Automation', path: '/automation', icon: Play, allowedRoles: ['superadmin', 'admin', 'auditor'], module: 'credential_rotation' },
+        { name: 'Credential Rotation', path: '/credential-rotation', icon: RotateCw, allowedRoles: ['superadmin', 'admin', 'helpdesk', 'auditor'], module: 'credential_rotation' },
         { name: 'Dictionaries', path: '/dictionaries', icon: BookOpen },
         { name: 'Audit Logs', path: '/audit', icon: Shield },
         { name: 'Syslog', path: '/syslog', icon: FileText },
