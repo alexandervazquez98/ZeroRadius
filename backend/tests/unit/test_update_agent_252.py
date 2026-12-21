@@ -98,6 +98,9 @@ elif args[0] == "exec":
                "          Slave_SQL_Running: Yes\n"
                "      Slave_SQL_Running_State: Slave has read all relay log\n"
                "      Seconds_Behind_Master: " + str(lag) + "\n")
+        if re.search(r"mariadb\b[^']*\s-N\b", text):
+            # --skip-column-names drops the labels of vertical (\\G) output.
+            out = "\n".join(re.sub(r"^\s*\w+: ", "", line) for line in out.splitlines()) + "\n"
     elif "radclient" in text:
         out = ("failed" if "status_server" in fail else cfg.get("status_server", "ok")) + "\n"
     elif "node_heartbeats" in text:

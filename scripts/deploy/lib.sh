@@ -93,6 +93,13 @@ db_query() {
     t docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -N "$MYSQL_DATABASE"'
 }
 
+# db_query_labeled: like db_query but keeps column names, which vertical (\G)
+# output needs: with -N MariaDB prints only the values, without "Name:" labels.
+db_query_labeled() {
+    # shellcheck disable=SC2016
+    t docker exec -i radius-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot "$MYSQL_DATABASE"'
+}
+
 # containers_check NAME...: prints the first container that is not running,
 # or is unhealthy/starting, and returns 1; returns 0 when all are fine.
 containers_check() {
