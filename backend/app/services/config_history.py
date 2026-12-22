@@ -153,9 +153,10 @@ async def changes_by_version(
 # ---------------------------------------------------------------------------
 
 
-def diff_rows(old: str, new: str, context: int = DIFF_CONTEXT) -> tuple[list[dict], int, int]:
+def diff_rows(old: str, new: str, context: Optional[int] = DIFF_CONTEXT) -> tuple[list[dict], int, int]:
     """Aligned rows for a side-by-side view, with ``context`` equal lines around
-    each change; longer equal runs become one ``skip`` row."""
+    each change; longer equal runs become one ``skip`` row. ``context=None``
+    keeps every line."""
     a = old.splitlines()
     b = new.splitlines()
     rows: list[dict] = []
@@ -169,9 +170,9 @@ def diff_rows(old: str, new: str, context: int = DIFF_CONTEXT) -> tuple[list[dic
     for index, (tag, i1, i2, j1, j2) in enumerate(opcodes):
         if tag == "equal":
             length = i2 - i1
-            head = context if index > 0 else 0
-            tail = context if index < len(opcodes) - 1 else 0
-            if length <= head + tail:
+            head = (context or 0) if index > 0 else 0
+            tail = (context or 0) if index < len(opcodes) - 1 else 0
+            if context is None or length <= head + tail:
                 for k in range(length):
                     row("equal", i1 + k + 1, a[i1 + k], j1 + k + 1, b[j1 + k])
                 continue

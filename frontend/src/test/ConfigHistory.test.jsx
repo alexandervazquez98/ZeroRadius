@@ -47,8 +47,12 @@ const diff = {
 
 let diffQueries
 let downloads
+let views
+
+const CONFIG = 'hostname sw\ninterface Gi1/0/1\n description uplink\ninterface Gi1/0/2\nend\n'
 
 beforeEach(() => {
+  views = []
   diffQueries = []
   downloads = []
   server.use(
@@ -56,6 +60,10 @@ beforeEach(() => {
     http.get('/api/config-backup/nas/7/diff', ({ request }) => {
       diffQueries.push(new URL(request.url).searchParams)
       return HttpResponse.json(diff)
+    }),
+    http.get('/api/config-backup/nas/7/versions/:oid', ({ params }) => {
+      views.push(params.oid)
+      return HttpResponse.json({ oid: params.oid, date: '2026-12-20T10:00:00', content: CONFIG })
     }),
     http.get('/api/config-backup/nas/7/versions/:oid/download', ({ params }) => {
       downloads.push(params.oid)
@@ -69,8 +77,8 @@ beforeEach(() => {
   )
 })
 
-const renderPage = () => render(
-  <MemoryRouter initialEntries={['/config-backup/nas/7']}>
+const renderPage = (path = '/config-backup/nas/7') => render(
+  <MemoryRouter initialEntries={[path]}>
     <Routes><Route path="/config-backup/nas/:nasId" element={<ConfigHistory />} /></Routes>
   </MemoryRouter>,
 )
@@ -136,6 +144,80 @@ describe('ConfigHistory', () => {
   })
 })
 
+describe('ConfigHistory in-page view (#318)', () => {
+  const openView = async (row = 0) => {
+    const rows = await screen.findAllByTestId('version-row')
+    fireEvent.click(within(rows[row]).getByRole('button', { name: 'View' }))
+    return screen.findByRole('region', { name: 'Configuration' })
+  }
+
+  it('shows a full version with line numbers, without a download', async () => {
+    renderPage()
+    const view = await openView(2)
+    const lines = within(view).getAllByTestId('config-line')
+    expect(lines).toHaveLength(5)
+    expect(lines[2]).toHaveTextContent('3')
+    expect(lines[2]).toHaveTextContent('description uplink')
+    expect(views).toEqual([OID_OLD])
+    expect(downloads).toEqual([])
+  })
+
+  it('opens the current configuration from the status page link', async () => {
+    renderPage('/config-backup/nas/7?view=current')
+    await screen.findByRole('region', { name: 'Configuration' })
+    expect(views).toEqual([OID_NEW])
+  })
+
+  it('finds text and moves between the matches', async () => {
+    renderPage()
+    const view = await openView()
+    fireEvent.change(within(view).getByLabelText('Find in configuration'), { target: { value: 'INTERFACE' } })
+    expect(await within(view).findByText('1 of 2')).toBeInTheDocument()
+    fireEvent.click(within(view).getByRole('button', { name: 'Next match' }))
+    expect(within(view).getByText('2 of 2')).toBeInTheDocument()
+    fireEvent.click(within(view).getByRole('button', { name: 'Next match' }))
+    expect(within(view).getByText('1 of 2')).toBeInTheDocument()
+    fireEvent.change(within(view).getByLabelText('Find in configuration'), { target: { value: 'nothing' } })
+    expect(await within(view).findByText('No matches')).toBeInTheDocument()
+  })
+
+  it('copies the configuration', async () => {
+    const writeText = vi.fn().mockResolvedValue()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    renderPage()
+    const view = await openView()
+    fireEvent.click(within(view).getByRole('button', { name: 'Copy' }))
+    expect(await within(view).findByText('Copied')).toBeInTheDocument()
+    expect(writeText).toHaveBeenCalledWith(CONFIG)
+  })
+
+  it('compares a version with the previous one, changes only or in full', async () => {
+    renderPage()
+    const rows = await screen.findAllByTestId('version-row')
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'View changes' }))
+    await screen.findByText('removed-line')
+    expect(diffQueries[0].get('from')).toBe(OID_OLD)
+    expect(diffQueries[0].get('to')).toBe(OID_MID)
+    expect(diffQueries[0].get('full')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Full configuration' }))
+    await waitFor(() => expect(diffQueries).toHaveLength(2))
+    expect(diffQueries[1].get('from')).toBe(OID_OLD)
+    expect(diffQueries[1].get('full')).toBe('true')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Full configuration' })).toHaveAttribute('aria-pressed', 'true'))
+    expect(within(rows[2]).queryByRole('button', { name: 'View changes' })).toBeNull()
+  })
+
+  it('shows an error and no text when the version cannot be read', async () => {
+    server.use(http.get('/api/config-backup/nas/7/versions/:oid', () =>
+      HttpResponse.json({ detail: 'Version not found' }, { status: 404 })))
+    renderPage()
+    const rows = await screen.findAllByTestId('version-row')
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'View' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Version not found')
+    expect(screen.queryByRole('region', { name: 'Configuration' })).toBeNull()
+  })
+})
+
 describe('ConfigBackup list and auditor access', () => {
   it('links every NAS row to its history page', async () => {
     server.use(
@@ -145,13 +227,21 @@ describe('ConfigBackup list and auditor access', () => {
           nas_id: 7, nasname: '10.0.0.7', shortname: 'sw-hist', category_name: null,
           backup_enabled: true, has_credentials: true, last_attempt_at: null, last_success_at: null,
           last_status: null, last_error: null, last_commit: null, stale: false,
+        }, {
+          nas_id: 8, nasname: '10.0.0.8', shortname: 'sw-ok', category_name: null,
+          backup_enabled: true, has_credentials: true, last_attempt_at: '2026-12-20T10:00:00', last_success_at: '2026-12-20T10:00:00',
+          last_status: 'ok', last_error: null, last_commit: OID_NEW, stale: false,
         }],
-        total: 1, stale_count: 0, stale_after_hours: 24, service: 'running',
+        total: 2, stale_count: 0, stale_after_hours: 24, service: 'running',
       })),
     )
     render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
-    const link = await screen.findByRole('link', { name: 'History' })
-    expect(link).toHaveAttribute('href', '/config-backup/nas/7')
+    const links = await screen.findAllByRole('link', { name: 'History' })
+    expect(links[0]).toHaveAttribute('href', '/config-backup/nas/7')
+    // Only a NAS with a stored backup has a current configuration to open.
+    const current = screen.getAllByRole('link', { name: 'View current' })
+    expect(current).toHaveLength(1)
+    expect(current[0]).toHaveAttribute('href', '/config-backup/nas/8?view=current')
   })
 
   it('an auditor sees the Config Backup nav item when the module is enabled', () => {

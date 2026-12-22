@@ -274,6 +274,80 @@ async def test_download_returns_the_version_and_is_audited(async_client, auditor
     assert json.loads(entry.new_value) == {"commit": MID}
 
 
+# ── view in the panel (#318) ──────────────────────────────────────────────────
+
+
+async def last_view(maker):
+    async with maker() as db:
+        return (await db.execute(select(AppAuditLog).where(AppAuditLog.action == "config_view")
+                                 .order_by(AppAuditLog.id.desc()))).scalars().first()
+
+
+async def test_view_returns_the_full_version_and_is_audited(async_client, auditor_token, maker, on, repo):
+    nas_id = await add_nas(maker)
+
+    resp = await async_client.get(f"/config-backup/nas/{nas_id}/versions/{MID}", headers=auth(auditor_token))
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["oid"] == MID
+    assert body["date"].startswith("2026-12-20T12:00:00")
+    assert body["content"] == V_MID
+    entry = await last_view(maker)
+    assert entry.target_user == "192.0.2.40"
+    assert json.loads(entry.new_value) == {"commit": MID}
+
+
+@pytest.mark.parametrize("oid, code", [("HEAD", 422), ("abcdef1", 422), ("d" * 40, 404)])
+async def test_view_rejects_an_unknown_version(async_client, admin_token, maker, on, repo, oid, code):
+    nas_id = await add_nas(maker)
+
+    resp = await async_client.get(f"/config-backup/nas/{nas_id}/versions/{oid}", headers=auth(admin_token))
+
+    assert resp.status_code == code
+
+
+async def test_view_503_when_oxidized_is_not_running(async_client, admin_token, maker, on, repo):
+    nas_id = await add_nas(maker)
+    repo.running = False
+
+    resp = await async_client.get(f"/config-backup/nas/{nas_id}/versions/{MID}", headers=auth(admin_token))
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "Oxidized is not running"
+
+
+@pytest.mark.parametrize("token", ["helpdesk_token", "readonly_token"])
+async def test_view_roles(async_client, maker, on, repo, request, token):
+    nas_id = await add_nas(maker)
+
+    resp = await async_client.get(f"/config-backup/nas/{nas_id}/versions/{MID}",
+                                  headers=auth(request.getfixturevalue(token)))
+
+    assert resp.status_code == 403
+
+
+async def test_full_diff_shows_every_line_and_is_audited(async_client, auditor_token, maker, on, repo):
+    nas_id = await add_nas(maker)
+
+    resp = await async_client.get(f"/config-backup/nas/{nas_id}/diff?from={MID}&to={NEW}&full=true",
+                                  headers=auth(auditor_token))
+
+    body = resp.json()
+    assert (body["added"], body["removed"]) == (1, 1)
+    assert all(r["type"] != "skip" for r in body["rows"])
+    assert [r["left"] for r in body["rows"] if r["left"] is not None] == V_MID.splitlines()
+    assert [r["right"] for r in body["rows"] if r["right"] is not None] == V_NEW.splitlines()
+    assert json.loads((await last_view(maker)).new_value) == {"from": MID, "to": NEW}
+
+
+def test_full_diff_of_equal_versions_keeps_the_text():
+    rows, added, removed = config_history.diff_rows(V_OLD, V_OLD, context=None)
+
+    assert [r["left"] for r in rows] == V_OLD.splitlines()
+    assert (added, removed) == (0, 0)
+
+
 # ── notifications (S3, S6) ────────────────────────────────────────────────────
 
 
