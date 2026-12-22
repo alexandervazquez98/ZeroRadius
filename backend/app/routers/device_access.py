@@ -50,7 +50,13 @@ from app.schemas.schemas import (
 )
 from app.services import ansible_engine
 from app.services.audit import log_audit
-from app.services.device_access import effective_mgmt_ip, effective_port
+from app.services.device_access import (
+    SOURCE_RADIUS,
+    CredentialsUnavailable,
+    effective_mgmt_ip,
+    effective_port,
+    radius_password,
+)
 from app.services.modules import require_module
 from app.services.update_orders import naive_utc
 from app.services.vault import VaultKeyError, get_vault, vault_key_problem
@@ -105,6 +111,18 @@ def _check_secret(field: str, value: Optional[str], *, required: bool) -> None:
         raise HTTPException(status_code=422, detail=f"{field} is not valid text") from None
 
 
+async def _check_radius_user(db: AsyncSession, username: str, password: Optional[str]) -> None:
+    """A profile may only point at a usable service account (#303)."""
+    if password:
+        raise HTTPException(
+            status_code=422, detail="A profile that uses a RADIUS user does not store a password"
+        )
+    try:
+        await radius_password(db, username)
+    except CredentialsUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
 async def _nas_counts(db: AsyncSession) -> dict[int, int]:
     rows = await db.execute(
         select(NasManagement.credential_profile_id, func.count())
@@ -128,7 +146,8 @@ def _profile_out(p: CredentialProfile, nas_count: int) -> CredentialProfileOut:
         name=p.name,
         description=p.description,
         username=_decrypt(p.username_enc),
-        has_password=bool(p.password_enc),
+        source=p.source,
+        has_password=p.source != SOURCE_RADIUS and bool(p.password_enc),
         has_enable_secret=bool(p.enable_secret_enc),
         nas_count=nas_count,
         updated_at=p.updated_at,
@@ -166,9 +185,12 @@ async def create_credential_profile(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.SUPERADMIN),
 ):
+    radius = body.source == SOURCE_RADIUS
     _check_secret("username", body.username, required=True)
-    _check_secret("password", body.password, required=True)
+    _check_secret("password", body.password, required=not radius)
     _check_secret("enable_secret", body.enable_secret, required=False)
+    if radius:
+        await _check_radius_user(db, body.username, body.password)
     if await _name_taken(db, body.name):
         raise HTTPException(status_code=409, detail="A credential profile with this name exists")
     vault = get_vault()
@@ -176,20 +198,22 @@ async def create_credential_profile(
         name=body.name,
         description=body.description,
         username_enc=vault.encrypt(body.username),
-        password_enc=vault.encrypt(body.password),
+        # An encrypted empty string, so an older version can still read the row.
+        password_enc=vault.encrypt("" if radius else body.password),
+        source=body.source,
         enable_secret_enc=vault.encrypt(body.enable_secret) if body.enable_secret else None,
         updated_at=naive_utc(),
         updated_by=current_user.username,
     )
     db.add(profile)
-    fields = ["username", "password"] + (["enable_secret"] if body.enable_secret else [])
+    fields = ["username", "source" if radius else "password"] + (["enable_secret"] if body.enable_secret else [])
     await log_audit(
         db,
         admin_user=current_user.username,
         action="credential_profile_create",
         table_affected="credential_profiles",
         target_user=body.name,
-        new_value={"fields": fields},
+        new_value={"fields": fields, "source": body.source},
         commit=False,
     )
     try:
@@ -213,8 +237,6 @@ async def update_credential_profile(
     sent = body.model_fields_set
     if "username" in sent:
         _check_secret("username", body.username, required=True)
-    if "password" in sent:
-        _check_secret("password", body.password, required=True)
     if "enable_secret" in sent:
         _check_secret("enable_secret", body.enable_secret, required=False)
     profile = await db.get(CredentialProfile, profile_id)
@@ -222,10 +244,17 @@ async def update_credential_profile(
         raise HTTPException(status_code=404, detail="Credential profile not found")
     if "name" in sent and body.name is None:
         raise HTTPException(status_code=422, detail="name cannot be empty")
+    source = body.source if "source" in sent else profile.source
+    vault = get_vault()
+    if source == SOURCE_RADIUS:
+        username = body.username if "username" in sent else _decrypt(profile.username_enc)
+        await _check_radius_user(db, username, body.password)
+    elif "password" in sent or profile.source == SOURCE_RADIUS:
+        # Going back to a stored password needs one.
+        _check_secret("password", body.password, required=True)
     if "name" in sent and body.name != profile.name and await _name_taken(db, body.name, profile_id):
         raise HTTPException(status_code=409, detail="A credential profile with this name exists")
 
-    vault = get_vault()
     old_name = profile.name
     changed: list[str] = []
     if "name" in sent and body.name != profile.name:
@@ -237,7 +266,12 @@ async def update_credential_profile(
     if "username" in sent:
         profile.username_enc = vault.encrypt(body.username)
         changed.append("username")
-    if "password" in sent:
+    if source != profile.source:
+        profile.source = source
+        changed.append("source")
+        if source == SOURCE_RADIUS:
+            profile.password_enc = vault.encrypt("")
+    if source != SOURCE_RADIUS and "password" in sent:
         profile.password_enc = vault.encrypt(body.password)
         changed.append("password")
     if "enable_secret" in sent:
@@ -251,7 +285,7 @@ async def update_credential_profile(
         action="credential_profile_update",
         table_affected="credential_profiles",
         target_user=old_name,
-        new_value={"fields": changed},
+        new_value={"fields": changed, "source": profile.source},
         commit=False,
     )
     try:

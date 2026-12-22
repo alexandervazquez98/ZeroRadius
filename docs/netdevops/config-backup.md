@@ -29,6 +29,10 @@ Module `config_backup`: Oxidized reads the registered NAS from ZeroRadius and st
   minute.
 - **Node names** are `nas-<id>`, so renaming a NAS does not start a new file
   in Git. The panel shows the NAS name.
+- **RADIUS user profiles.** When a profile takes its password from a
+  [RADIUS user](credential-vault.md#password-from-a-radius-user), a new password
+  is picked up within a minute. If the user cannot be used, its NAS are left out
+  of the list and shown as failed with the reason.
 - **Credentials** are decrypted only to build the node list. Each fetch is
   audited once as `credential_read` by `oxidized`, with the number of NAS.
   Oxidized keeps them in memory; they are never written to its files, the

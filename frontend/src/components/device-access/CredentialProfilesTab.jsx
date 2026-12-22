@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { SERVICE_ACCOUNT_GROUP } from '../../constants/serviceAccounts';
 import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
 
-const EMPTY = { name: '', description: '', username: '', password: '', enable_secret: '', clear_enable: false };
+const EMPTY = { name: '', description: '', username: '', source: 'vault', password: '', enable_secret: '', clear_enable: false };
 const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm';
 
 const yesNo = (flag) => (flag ? 'Yes' : 'No');
@@ -13,7 +14,7 @@ function matches(profile, search) {
     const text = search.trim().toLowerCase();
     if (!text) return true;
     return [profile.name, profile.description].some((v) => (v || '').toLowerCase().includes(text))
-        || [profile.has_password, profile.has_enable_secret].some((flag) => yesNo(flag).toLowerCase() === text);
+        || [profile.source === 'radius' || profile.has_password, profile.has_enable_secret].some((flag) => yesNo(flag).toLowerCase() === text);
 }
 
 /**
@@ -47,9 +48,9 @@ function CredentialProfilesTab({ onError }) {
 
     const submit = async (e) => {
         e.preventDefault();
-        const { id, name, description, username, password, enable_secret, clear_enable } = form;
-        const body = { name, description, username };
-        if (password) body.password = password;
+        const { id, name, description, username, source, password, enable_secret, clear_enable } = form;
+        const body = { name, description, username, source };
+        if (source === 'vault' && password) body.password = password;
         if (clear_enable) body.enable_secret = '';
         else if (enable_secret) body.enable_secret = enable_secret;
         setSaving(true);
@@ -78,7 +79,8 @@ function CredentialProfilesTab({ onError }) {
         }
     };
 
-    const openEdit = (p) => setForm({ ...EMPTY, id: p.id, name: p.name, description: p.description || '', username: p.username });
+    const openEdit = (p) => setForm({ ...EMPTY, id: p.id, name: p.name, description: p.description || '', username: p.username,
+        source: p.source || 'vault', savedSource: p.source || 'vault' });
 
     const shown = profiles.filter((p) => matches(p, search));
 
@@ -107,15 +109,31 @@ function CredentialProfilesTab({ onError }) {
                         <input id="cp-desc" className={inputCls} value={form.description} onChange={(e) => set('description', e.target.value)} />
                     </div>
                     <div>
-                        <label htmlFor="cp-user" className="block text-sm font-medium text-slate-700 mb-1">Username</label>
+                        <label htmlFor="cp-source" className="block text-sm font-medium text-slate-700 mb-1">Password source</label>
+                        <select id="cp-source" className={inputCls} value={form.source}
+                            onChange={(e) => setForm((f) => ({ ...f, source: e.target.value, password: '' }))}>
+                            <option value="vault">Stored in this profile</option>
+                            <option value="radius">RADIUS user</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label htmlFor="cp-user" className="block text-sm font-medium text-slate-700 mb-1">{form.source === 'radius' ? 'RADIUS username' : 'Username'}</label>
                         <input id="cp-user" required className={inputCls} autoComplete="off" value={form.username} onChange={(e) => set('username', e.target.value)} />
                     </div>
+                    {form.source === 'radius' ? (
+                        <p className="text-sm text-slate-600 self-center">
+                            The current password of this RADIUS user is read each time the profile is used. The user must
+                            have a Cleartext-Password and be in the group {SERVICE_ACCOUNT_GROUP}: open <strong>Users</strong>, edit
+                            it and choose <em>Allow as service account</em>.
+                        </p>
+                    ) : (
                     <div>
                         <label htmlFor="cp-pass" className="block text-sm font-medium text-slate-700 mb-1">Password</label>
                         <input id="cp-pass" type="password" autoComplete="new-password" className={inputCls}
-                            required={!form.id} placeholder={form.id ? 'Leave empty to keep the current one' : ''}
+                            required={form.savedSource !== 'vault'} placeholder={form.savedSource === 'vault' ? 'Leave empty to keep the current one' : ''}
                             value={form.password} onChange={(e) => set('password', e.target.value)} />
                     </div>
+                    )}
                     <div>
                         <label htmlFor="cp-enable" className="block text-sm font-medium text-slate-700 mb-1">Enable secret</label>
                         <input id="cp-enable" type="password" autoComplete="new-password" className={inputCls}
@@ -155,7 +173,7 @@ function CredentialProfilesTab({ onError }) {
                                 <td className="px-4 py-3 font-medium text-slate-800">{p.name}</td>
                                 <td className="px-4 py-3 text-slate-600">{p.description}</td>
                                 <td className="px-4 py-3">{p.username}</td>
-                                <td className="px-4 py-3">{yesNo(p.has_password)}</td>
+                                <td className="px-4 py-3">{p.source === 'radius' ? 'From RADIUS user' : yesNo(p.has_password)}</td>
                                 <td className="px-4 py-3">{yesNo(p.has_enable_secret)}</td>
                                 <td className="px-4 py-3">{p.nas_count}</td>
                                 <td className="px-4 py-3 text-slate-500">{p.updated_at ? new Date(p.updated_at).toLocaleString() : ''}</td>

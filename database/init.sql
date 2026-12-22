@@ -399,6 +399,7 @@ CREATE TABLE IF NOT EXISTS credential_profiles (
     username_enc TEXT NOT NULL,
     password_enc TEXT NOT NULL,
     enable_secret_enc TEXT NULL,
+    source VARCHAR(16) NOT NULL DEFAULT 'vault',  -- vault | radius: password read from radcheck (#303)
     updated_at DATETIME(6) NOT NULL,        -- UTC
     updated_by VARCHAR(50) NOT NULL
 ) ENGINE=InnoDB;

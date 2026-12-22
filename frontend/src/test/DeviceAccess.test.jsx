@@ -172,6 +172,36 @@ describe('credential profiles', () => {
   })
 })
 
+describe('profiles that use a RADIUS user', () => {
+  it('creates one without asking for a password', async () => {
+    render(<DeviceAccess />)
+    await screen.findByText('core-switches')
+    fireEvent.click(screen.getByRole('button', { name: 'New profile' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'svc' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'typed-before' } })
+    fireEvent.change(screen.getByLabelText('Password source'), { target: { value: 'radius' } })
+    fireEvent.change(screen.getByLabelText('RADIUS username'), { target: { value: 'svc-user' } })
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.getByText(/zr-service-accounts/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+
+    await waitFor(() => expect(bodies.post).toEqual({
+      name: 'svc', description: '', username: 'svc-user', source: 'radius',
+    }))
+  })
+
+  it('shows the source and requires a password to go back to a stored one', async () => {
+    server.use(http.get('/api/device-access/credential-profiles', () =>
+      HttpResponse.json([{ ...profile, source: 'radius', has_password: false }])))
+    render(<DeviceAccess />)
+    expect(await screen.findByText('From RADIUS user')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit core-switches' }))
+    expect(screen.getByLabelText('Password source')).toHaveValue('radius')
+    fireEvent.change(screen.getByLabelText('Password source'), { target: { value: 'vault' } })
+    expect(screen.getByLabelText('Password')).toBeRequired()
+  })
+})
+
 describe('credential profile search', () => {
   it('matches name, description and the set columns, never the username', async () => {
     server.use(http.get('/api/device-access/credential-profiles', () => HttpResponse.json([

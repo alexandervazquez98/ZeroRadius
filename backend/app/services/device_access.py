@@ -11,17 +11,27 @@ import ipaddress
 from dataclasses import dataclass
 from typing import Optional
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import CredentialProfile, Nas, NasManagement
+from app.models.models import CredentialProfile, Nas, NasManagement, RadCheck, RadUserGroup
+from app.schemas.schemas import is_password_attribute
 from app.services.audit import log_audit
 from app.services.vault import get_vault
 
 DEFAULT_PORTS = {"ssh": 22, "telnet": 23}
+SOURCE_RADIUS = "radius"
+# Only RADIUS users in this group can be used by a credential profile (#303).
+# Must match frontend/src/constants/serviceAccounts.js.
+SERVICE_ACCOUNT_GROUP = "zr-service-accounts"
 
 
 class NoCredentials(LookupError):
     """The NAS has no management data or no credential profile."""
+
+
+class CredentialsUnavailable(NoCredentials):
+    """The RADIUS user of a profile cannot be used. The message has no username."""
 
 
 @dataclass(frozen=True)
@@ -57,6 +67,85 @@ def effective_port(mgmt: Optional[NasManagement]) -> Optional[int]:
     return mgmt.port or DEFAULT_PORTS.get(mgmt.protocol)
 
 
+async def _radius_passwords(db: AsyncSession, username: str) -> list[tuple[str, str]]:
+    # Columns, not entities: a long session must never reuse an old password.
+    rows = await db.execute(
+        select(RadCheck.attribute, RadCheck.value).where(RadCheck.username == username)
+    )
+    return [(attribute, value) for attribute, value in rows.all() if is_password_attribute(attribute)]
+
+
+async def radius_password(db: AsyncSession, username: str) -> str:
+    """Current password of a RADIUS service account, or CredentialsUnavailable."""
+    member = await db.execute(
+        select(RadUserGroup.groupname).where(
+            RadUserGroup.username == username, RadUserGroup.groupname == SERVICE_ACCOUNT_GROUP
+        )
+    )
+    if member.first() is None:
+        raise CredentialsUnavailable(f"The RADIUS user is not in the group {SERVICE_ACCOUNT_GROUP}")
+    passwords = await _radius_passwords(db, username)
+    if len(passwords) > 1:
+        raise CredentialsUnavailable("The RADIUS user has more than one password")
+    if not passwords or not passwords[0][1]:
+        raise CredentialsUnavailable("The RADIUS user does not exist or has no password")
+    attribute, value = passwords[0]
+    if attribute.casefold() != "cleartext-password":
+        raise CredentialsUnavailable(
+            f"The RADIUS user's password is stored as {attribute}; only Cleartext-Password can be used"
+        )
+    return value
+
+
+async def resolve_credentials(db: AsyncSession, profile: CredentialProfile) -> Credentials:
+    """Credentials of a profile, whatever its source. The caller audits the read."""
+    vault = get_vault()
+    username = vault.decrypt(profile.username_enc)
+    return Credentials(
+        username=username,
+        password=(
+            await radius_password(db, username)
+            if profile.source == SOURCE_RADIUS
+            else vault.decrypt(profile.password_enc)
+        ),
+        enable_secret=(
+            vault.decrypt(profile.enable_secret_enc) if profile.enable_secret_enc else None
+        ),
+    )
+
+
+async def credentials_problem(db: AsyncSession, nas_id: int) -> Optional[str]:
+    """Why the RADIUS user of a NAS's profile cannot be used now, or None."""
+    mgmt = await db.get(NasManagement, nas_id)
+    if mgmt is None or mgmt.credential_profile_id is None:
+        return None
+    profile = await db.get(CredentialProfile, mgmt.credential_profile_id)
+    if profile is None or profile.source != SOURCE_RADIUS:
+        return None
+    try:
+        await resolve_credentials(db, profile)
+    except CredentialsUnavailable as exc:
+        return str(exc)
+    return None
+
+
+async def drop_orphan_service_account(db: AsyncSession, username: str) -> bool:
+    """Take a name without passwords out of the service accounts.
+
+    Otherwise whoever creates a user with that name later would inherit it.
+    The caller commits.
+    """
+    await db.flush()
+    if await _radius_passwords(db, username):
+        return False
+    result = await db.execute(
+        delete(RadUserGroup).where(
+            RadUserGroup.username == username, RadUserGroup.groupname == SERVICE_ACCOUNT_GROUP
+        )
+    )
+    return bool(result.rowcount)
+
+
 async def reveal_credentials(
     db: AsyncSession, nas_id: int, *, actor: str, purpose: str
 ) -> Credentials:
@@ -68,14 +157,7 @@ async def reveal_credentials(
     if profile is None:  # deleted meanwhile
         raise NoCredentials(f"NAS {nas_id} has no credential profile")
     nas = await db.get(Nas, nas_id)
-    vault = get_vault()
-    creds = Credentials(
-        username=vault.decrypt(profile.username_enc),
-        password=vault.decrypt(profile.password_enc),
-        enable_secret=(
-            vault.decrypt(profile.enable_secret_enc) if profile.enable_secret_enc else None
-        ),
-    )
+    creds = await resolve_credentials(db, profile)
     await log_audit(
         db,
         admin_user=actor,
@@ -102,13 +184,18 @@ async def redact_credentials(db: AsyncSession, nas_id: int, text: str) -> str:
     if profile is None:
         return text
     vault = get_vault()
+    secrets = []
     for enc in (profile.password_enc, profile.enable_secret_enc, profile.username_enc):
         if not enc:
             continue
         try:
-            secret = vault.decrypt(enc)
+            secrets.append(vault.decrypt(enc))
         except Exception:
             continue
+    if profile.source == SOURCE_RADIUS and secrets:
+        # Even if the user can no longer be used: the service may still hold it.
+        secrets = [value for _, value in await _radius_passwords(db, secrets[-1])] + secrets
+    for secret in secrets:
         if len(secret) >= 3:
             text = text.replace(secret, "***")
     return text

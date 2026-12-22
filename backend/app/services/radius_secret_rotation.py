@@ -21,6 +21,11 @@ The secret is changed on the device (playbook ``zr_radius_secret``) and in the
    already useless, so the rotation goes on with step 2 and keeps the problem
    in ``last_error`` (#306).
 
+A profile that uses a RADIUS user (#303) can become unusable at any moment.
+Then the device is not contacted, which says nothing about its secret: the
+rotation does not start, or keeps its state and secrets and goes on the next
+time it is requested.
+
 A NAS left ``rotating`` or ``verifying`` by a restart is decided with the same
 ``check``. Secrets never reach a run record, a job result, a log or the audit.
 """
@@ -38,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.models import Nas, NasManagement, NasSecretRotation
 from app.services import ansible_engine
 from app.services.audit import log_audit
+from app.services.device_access import credentials_problem
 from app.services.credential_rotation import (
     Runner,
     Sleep,
@@ -131,7 +137,11 @@ async def reason_for(db: AsyncSession, nas_id: int) -> Optional[str]:
     nas = await db.get(Nas, nas_id)
     mgmt = await db.get(NasManagement, nas_id)
     rotation = await db.get(NasSecretRotation, nas_id)
-    return ineligible_reason(nas, mgmt, radius_servers()[1], rotation)
+    return ineligible_reason(nas, mgmt, radius_servers()[1], rotation) or await credentials_problem(db, nas_id)
+
+
+class _NotContacted(Exception):
+    """The engine skipped the device, so its answer is unknown, not negative."""
 
 
 # ---------------------------------------------------------------------------
@@ -176,6 +186,8 @@ async def _login_works(
     entry, summary = await _run(db, nas_id, "check", actor=actor, runner=runner, known=known)
     if summary is not None and summary.get("ok"):
         return True, ""
+    if entry.get("status") == "skipped":
+        raise _NotContacted(_problem(entry, summary, "device skipped"))
     return False, _problem(entry, summary, "login failed")
 
 
@@ -188,7 +200,10 @@ async def check_nas(db: AsyncSession, nas_id: int, *, actor: str, runner: Runner
     nas = await db.get(Nas, nas_id)
     row = await db.get(NasSecretRotation, nas_id)
     known = (nas.secret, _dec(row.pending_secret_enc) or "", _dec(row.previous_secret_enc) or "") if row else (nas.secret,)
-    ok, why = await _login_works(db, nas_id, actor=actor, runner=runner, known=known)
+    try:
+        ok, why = await _login_works(db, nas_id, actor=actor, runner=runner, known=known)
+    except _NotContacted as exc:
+        ok, why = False, _short(exc)
     if ok:
         return {"nas_id": nas_id, "name": name, "status": "passed", "msg": "ready to rotate"}
     return {"nas_id": nas_id, "name": name, "status": "failed", "msg": why}
@@ -319,6 +334,17 @@ async def rotate_nas(
     db: AsyncSession, nas_id: int, *, actor: str, runner: Runner, sleep: Sleep
 ) -> dict:
     """Rotate the RADIUS secret of one NAS following the order of the module."""
+    try:
+        return await _rotate(db, nas_id, actor=actor, runner=runner, sleep=sleep)
+    except _NotContacted as exc:
+        # State and secrets stay as they are: the next request goes on from here.
+        return _result(nas_id, await nas_name(db, nas_id), "failed",
+                       f"Not verified, rotate again when solved: {exc}")
+
+
+async def _rotate(
+    db: AsyncSession, nas_id: int, *, actor: str, runner: Runner, sleep: Sleep
+) -> dict:
     name = await nas_name(db, nas_id)
     reason = await reason_for(db, nas_id)
     if reason is not None:
@@ -336,6 +362,12 @@ async def rotate_nas(
 
     entry, summary = await _run(db, nas_id, "set", actor=actor, runner=runner, new=new,
                                 known=(new, previous))
+    if entry.get("status") == "skipped":
+        why = _problem(entry, summary, "device skipped")
+        _touch(row, state="failed", pending_secret_enc=None, previous_secret_enc=None,
+               last_error=f"Secret not changed: {why}"[:255])
+        await db.commit()
+        return _result(nas_id, name, "failed", f"secret not changed: {why}")
     ok = summary is not None and bool(summary.get("ok"))
     all_changed = summary is not None and summary.get("all_changed") is True
     if summary is not None and summary.get("unknown") is True:

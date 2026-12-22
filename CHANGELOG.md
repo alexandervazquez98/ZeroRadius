@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Credential profiles that use a RADIUS user** ([#303](https://github.com/alexandervazquez98/ZeroRadius/issues/303)). A profile can take its password from a RADIUS user instead of storing a copy: automation, rotation and config backup read the current one on each use. Only users in the group `zr-service-accounts` with a `Cleartext-Password` can be used; **Users → Edit → Allow as service account** adds them, and only a superadmin can save the profile. Adds the column `credential_profiles.source` (migration `w0123e8`).
 - **Device access: search** ([#304](https://github.com/alexandervazquez98/ZeroRadius/issues/304)). One search box in **NAS management** matches any column on every page and combines with the category filter (`q` in `GET /device-access/nas`); another one in **Credential profiles** matches the name, the description and the set/unset columns, never a username or a secret.
 - **Device access: model suggestions and Automation support** ([#305](https://github.com/alexandervazquez98/ZeroRadius/issues/305)). The **Model** field suggests the automation platforms first, then common Oxidized models; any other value can still be typed. A model that Automation and Credential rotation do not support shows a warning in the form, the bulk assignment and the CSV import (per row, not an error), and the NAS table has an **Automation** column. `GET /device-access/nas` returns `automation_supported` and `automation_platforms`; the bulk endpoints return `warnings`.
 

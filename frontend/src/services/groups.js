@@ -8,10 +8,11 @@ const GroupsService = {
     },
 
     // Assign a user to a group
-    assignUserToGroup: async (username, groupname) => {
+    assignUserToGroup: async (username, groupname, priority = 1) => {
         const response = await api.post('/groups/assign', {
             username,
-            groupname
+            groupname,
+            priority
         });
         return response.data;
     },
