@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.16.1] - 2026-12-22
+
+Fixes two problems of the primary deploy script with the optional module containers.
+
+> **Upgrade note:** no database migration. Rebuilds backend, frontend and radius
+> (version only). The deploy to this release still runs the script of the
+> version installed before it, so both fixes apply from the next deploy on.
+> Rollback: automatic by `scripts/deploy/deploy.sh`, or the `rollback-v<previous>` images.
+
 ### Fixed
 
 - **Deploy result with a disabled module** ([#313](https://github.com/alexandervazquez98/ZeroRadius/issues/313)). With the `netdevops` profile active, `scripts/deploy/deploy.sh` could report a failure, or roll back a good deploy, because the backend stops the container of a disabled module while the script waits for it. Module containers are now started without waiting for them.
