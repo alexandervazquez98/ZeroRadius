@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.16.0] - 2026-12-22
+
 ### Added
 
 - **Credential profiles that use a RADIUS user** ([#303](https://github.com/alexandervazquez98/ZeroRadius/issues/303)). A profile can take its password from a RADIUS user instead of storing a copy: automation, rotation and config backup read the current one on each use. Only users in the group `zr-service-accounts` with a `Cleartext-Password` can be used; **Users → Edit → Allow as service account** adds them, and only a superadmin can save the profile. Adds the column `credential_profiles.source` (migration `w0123e8`).
