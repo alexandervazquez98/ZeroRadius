@@ -45,7 +45,9 @@ from app.schemas.schemas import (
     NasManagementIn,
     NasManagementList,
     NasManagementOut,
+    NasManagementRowWarning,
 )
+from app.services import ansible_engine
 from app.services.audit import log_audit
 from app.services.device_access import effective_mgmt_ip, effective_port
 from app.services.modules import require_module
@@ -321,9 +323,17 @@ def _mgmt_out(
         credential_profile_id=mgmt.credential_profile_id if mgmt else None,
         credential_profile_name=profile_name,
         backup_enabled=mgmt.backup_enabled if mgmt else None,
+        automation_supported=ansible_engine.platform_of(mgmt.model) is not None if mgmt else None,
         updated_at=mgmt.updated_at if mgmt else None,
         updated_by=mgmt.updated_by if mgmt else None,
     )
+
+
+def _model_warning(model: Optional[str]) -> Optional[str]:
+    """Why Automation will ignore a NAS with this model; saving it is still allowed."""
+    if model is None or ansible_engine.platform_of(model) is not None:
+        return None
+    return f"{model}: {ansible_engine.UNSUPPORTED_MODEL}"
 
 
 def _joined():
@@ -363,7 +373,8 @@ async def list_nas_management(
         stmt = stmt.where(Nas.category_id == category_id)
     total = (await db.execute(count)).scalar_one()
     rows = (await db.execute(stmt.offset(skip).limit(limit))).all()
-    return NasManagementList(items=[_mgmt_out(*r) for r in rows], total=total)
+    return NasManagementList(items=[_mgmt_out(*r) for r in rows], total=total,
+                             automation_platforms=list(ansible_engine.PLATFORM_ORDER))
 
 
 @router.put("/nas/{nas_id}", response_model=NasManagementOut)
@@ -495,10 +506,12 @@ async def bulk_by_category(
         action="nas_management_bulk_category",
         table_affected="nas_management",
         target_user=f"category {body.category_id}",
-        new_value={**fields, **result.model_dump()},
+        new_value={**fields, "created": result.created, "updated": result.updated},
         commit=False,
     )
     await db.commit()
+    warning = _model_warning(fields.get("model"))
+    result.warnings = [warning] if warning and nas_ids else []
     return result
 
 
@@ -549,7 +562,8 @@ async def bulk_csv(
 
     Columns: nasname, vendor, model, mgmt_ip, protocol, port,
     credential_profile (name), backup_enabled (yes/no). Same file rules as
-    the NAS bulk import. Rows with errors are skipped and reported.
+    the NAS bulk import. Rows with errors are skipped and reported; rows whose
+    model Automation does not support are applied and reported as warnings.
     """
     content = await file.read(BULK_MAX_BYTES + 1)
     if len(content) > BULK_MAX_BYTES:
@@ -582,6 +596,7 @@ async def bulk_csv(
     )
     created = updated = 0
     errors: list[NasBulkRowError] = []
+    warnings: list[NasManagementRowWarning] = []
     seen: set[str] = set()
     now = naive_utc()
     for number, row in numbered:
@@ -606,6 +621,8 @@ async def bulk_csv(
         except ValueError as exc:
             errors.append(NasBulkRowError(row=number, nasname=nasname, error=str(exc)))
             continue
+        if warning := _model_warning(fields["model"]):
+            warnings.append(NasManagementRowWarning(row=number, nasname=nasname, warning=warning))
         nas_id = matches[0].id
         mgmt = await db.get(NasManagement, nas_id)
         if mgmt is None:
@@ -634,7 +651,8 @@ async def bulk_csv(
             commit=False,
         )
         await db.commit()
-    return NasManagementCsvResult(created=created, updated=updated, errors=errors, dry_run=dry_run)
+    return NasManagementCsvResult(created=created, updated=updated, errors=errors, warnings=warnings,
+                                  dry_run=dry_run)
 
 
 @router.get("/nas/bulk/template")

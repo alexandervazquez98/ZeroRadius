@@ -153,7 +153,7 @@ async def list_accounts(
                 category_name=category_name,
                 platform=mgmt.model,
                 supported=mgmt.credential_profile_id is not None
-                and mgmt.model in ansible_engine.PLATFORMS,
+                and ansible_engine.platform_of(mgmt.model) is not None,
                 state=account.state if account is not None else "none",
                 generation=account.generation if account is not None else 0,
                 last_rotated_at=account.last_rotated_at if account is not None else None,

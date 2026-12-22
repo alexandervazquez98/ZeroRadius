@@ -11,6 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Device access: model suggestions and Automation support** ([#305](https://github.com/alexandervazquez98/ZeroRadius/issues/305)). The **Model** field suggests the automation platforms first, then common Oxidized models; any other value can still be typed. A model that Automation and Credential rotation do not support shows a warning in the form, the bulk assignment and the CSV import (per row, not an error), and the NAS table has an **Automation** column. `GET /device-access/nas` returns `automation_supported` and `automation_platforms`; the bulk endpoints return `warnings`.
+
+### Changed
+
+- **NAS models are saved in lowercase** ([#305](https://github.com/alexandervazquez98/ZeroRadius/issues/305)), and the automation engine ignores case, so `Moxa` and `moxa` behave the same. Existing rows are not changed.
+
 ---
 
 ## [v1.15.1] - 2026-12-22

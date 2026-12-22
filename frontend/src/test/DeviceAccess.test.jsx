@@ -41,15 +41,17 @@ const nasRows = [
     nas_id: 1, nasname: '10.0.0.1', shortname: 'sw-core', category_id: 1, category_name: 'AP_CAMBIUM',
     managed: true, vendor: 'cisco', model: 'ios', mgmt_ip: null, effective_mgmt_ip: '10.0.0.1',
     protocol: 'ssh', port: null, effective_port: 22, credential_profile_id: 7,
-    credential_profile_name: 'core-switches', backup_enabled: true,
+    credential_profile_name: 'core-switches', backup_enabled: true, automation_supported: true,
   },
   {
     nas_id: 2, nasname: '10.0.0.2', shortname: 'sw-edge', category_id: 1, category_name: 'AP_CAMBIUM',
     managed: false, vendor: null, model: null, mgmt_ip: null, effective_mgmt_ip: '10.0.0.2',
     protocol: null, port: null, effective_port: null, credential_profile_id: null,
-    credential_profile_name: null, backup_enabled: null,
+    credential_profile_name: null, backup_enabled: null, automation_supported: null,
   },
 ]
+const PLATFORMS = ['ios', 'nxos', 'aoscx', 'routeros', 'moxa']
+const UNSUPPORTED = 'Not supported by Automation and Credential rotation (supported: ios, nxos, aoscx, routeros, moxa)'
 
 let bodies
 beforeEach(() => {
@@ -57,7 +59,7 @@ beforeEach(() => {
   bodies = {}
   server.use(
     http.get('/api/device-access/credential-profiles', () => HttpResponse.json([profile])),
-    http.get('/api/device-access/nas', () => HttpResponse.json({ items: nasRows, total: 2 })),
+    http.get('/api/device-access/nas', () => HttpResponse.json({ items: nasRows, total: 2, automation_platforms: PLATFORMS })),
     http.post('/api/device-access/credential-profiles', async ({ request }) => {
       bodies.post = await request.json()
       return HttpResponse.json({ ...profile, id: 8, name: bodies.post.name }, { status: 201 })
@@ -72,13 +74,14 @@ beforeEach(() => {
     }),
     http.post('/api/device-access/nas/bulk', async ({ request }) => {
       bodies.bulk = await request.json()
-      return HttpResponse.json({ updated: 2, created: 3 })
+      return HttpResponse.json({ updated: 2, created: 3, warnings: [`eds: ${UNSUPPORTED}`] })
     }),
     http.post('/api/device-access/nas/bulk/csv', ({ request }) => {
       bodies.csvUrl = request.url
       return HttpResponse.json({
         created: 1, updated: 0, dry_run: true,
         errors: [{ row: 3, nasname: '10.9.9.9', error: 'Unknown credential profile' }],
+        warnings: [{ row: 4, nasname: '10.9.9.8', warning: `eds: ${UNSUPPORTED}` }],
       })
     }),
   )
@@ -196,7 +199,43 @@ describe('NAS management', () => {
     })
   })
 
-  it('applies bulk by category and shows the counts', async () => {
+  it('suggests the automation platforms first, then other Oxidized models, and keeps free text', async () => {
+    await openNasTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.2' }))
+    const input = screen.getByLabelText('Model')
+    const options = [...document.getElementById(input.getAttribute('list')).options].map((o) => o.value)
+    expect(options.slice(0, 5)).toEqual(PLATFORMS)
+    expect(options).toContain('aosw')
+    expect(new Set(options).size).toBe(options.length)
+    expect(screen.queryByText(UNSUPPORTED)).toBeNull()
+
+    fireEvent.change(input, { target: { value: 'EDS' } })
+    expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: ' Moxa ' } })
+    expect(screen.queryByText(UNSUPPORTED)).toBeNull()
+
+    fireEvent.change(input, { target: { value: 'EDS' } })
+    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'moxa' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies.nasPut).toMatchObject({ model: 'EDS' }))
+  })
+
+  it('shows in the table which NAS the automation engine can use and why not', async () => {
+    const row = (id, over) => ({ ...nasRows[0], nas_id: id, nasname: `10.0.1.${id}`, shortname: `sw-${id}`, ...over })
+    server.use(http.get('/api/device-access/nas', () => HttpResponse.json({
+      total: 4, automation_platforms: PLATFORMS,
+      items: [nasRows[1], row(3, {}), row(4, { model: 'EDS', automation_supported: false }),
+        row(5, { credential_profile_id: null, credential_profile_name: null })],
+    })))
+    await openNasTab()
+    const cells = (name) => within(screen.getByText(name).closest('tr'))
+    expect(cells('sw-3').getByText('Supported')).toBeInTheDocument()
+    expect(cells('sw-4').getByText('Unsupported model')).toHaveAttribute('title', UNSUPPORTED)
+    expect(cells('sw-5').getByText('No credential profile')).toBeInTheDocument()
+    expect(cells('sw-edge').queryByText(/Supported|Unsupported|No credential/)).toBeNull()
+  })
+
+  it('applies bulk by category and shows the counts and the model warning', async () => {
     await openNasTab()
     fireEvent.change(screen.getByLabelText('Bulk category'), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText('Bulk vendor'), { target: { value: 'cambium' } })
@@ -204,6 +243,9 @@ describe('NAS management', () => {
 
     await waitFor(() => expect(bodies.bulk).toMatchObject({ category_id: 1, vendor: 'cambium' }))
     expect(await screen.findByText(/Updated: 2/)).toHaveTextContent('Created: 3')
+    expect(screen.getByText(`eds: ${UNSUPPORTED}`)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Bulk model'), { target: { value: 'EDS' } })
+    expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument()
   })
 
   it('shows per-row errors on CSV dry run', async () => {
@@ -216,6 +258,8 @@ describe('NAS management', () => {
     expect(await screen.findByText('Unknown credential profile')).toBeInTheDocument()
     expect(screen.getByText('10.9.9.9', { selector: 'td' })).toBeInTheDocument()
     expect(bodies.csvUrl).toContain('dry_run=true')
+    const warning = screen.getByText(`eds: ${UNSUPPORTED}`).closest('tr')
+    expect(within(warning).getByText('10.9.9.8')).toBeInTheDocument()
   })
 })
 

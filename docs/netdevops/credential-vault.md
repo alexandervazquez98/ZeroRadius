@@ -19,7 +19,7 @@ listed; a NAS without data shows *Not managed*.
 | Field | Meaning | Default |
 |---|---|---|
 | Vendor | `cisco`, `aruba`, `mikrotik`, `cambium`, `moxa`, ... | required |
-| Model | Oxidized model: `ios`, `nxos`, `aoscx`, `routeros`, ... | required |
+| Model | Oxidized model, chosen from the suggestions or typed; saved in lowercase. Automation and credential rotation only support `ios`, `nxos`, `aoscx`, `routeros` and `moxa` | required |
 | Management IP | Address used to log in | the NAS address (`nasname`); required when `nasname` is a subnet |
 | Protocol | `ssh` or `telnet` | `ssh` |
 | Port | TCP port | 22 for SSH, 23 for Telnet |
@@ -28,6 +28,15 @@ listed; a NAS without data shows *Not managed*.
 
 Removing the management data of a NAS never removes the NAS. Deleting a NAS
 removes its management data.
+
+A model outside that list can be saved, because config backup supports more
+models, but the page warns about it: `Not supported by Automation and
+Credential rotation (supported: ios, nxos, aoscx, routeros, moxa)`. Use the
+platform name, not the product family: a Moxa EDS switch is `moxa`, not `EDS`.
+
+The **Automation** column of the table shows which NAS the
+[automation engine](automation-engine.md) can use: *Supported*, *Unsupported
+model*, or *No credential profile*.
 
 ### Bulk assignment
 
@@ -38,7 +47,8 @@ removes its management data.
   `vendor`, `model`, `mgmt_ip`, `protocol`, `port`, `credential_profile`
   (profile name), `backup_enabled` (`yes`/`no`). Same file rules as the NAS
   bulk import (`,` or `;`, UTF-8, 1 MB). Use *dry run* to see the errors per
-  row first; rows with errors are skipped. Download the template from the page.
+  row first; rows with errors are skipped. Rows with a model
+  that Automation does not support are applied and listed as warnings. Download the template from the page.
 
 ## 2. Encryption key
 

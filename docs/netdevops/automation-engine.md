@@ -63,7 +63,7 @@ Pinned in the runner image (`ansible/requirements.txt`, `ansible/requirements.ym
 | MikroTik RouterOS | `routeros` | `community.routeros` over `network_cli` |
 | Moxa managed switches | `moxa` | `zr.moxa` (shipped with ZeroRadius) |
 
-A NAS with any other model is recorded as **skipped: unsupported platform** and is not sent to the runner. An enable secret in the credential profile is used for privilege escalation (`become` with `enable`).
+A NAS with any other model is recorded as **skipped: unsupported platform** and is not sent to the runner. The **Automation** column of **Device Access → NAS management** shows these NAS as *Unsupported model*, and the form, the bulk assignment and the CSV import warn about them. Upper and lower case make no difference. An enable secret in the credential profile is used for privilege escalation (`become` with `enable`).
 
 ### Moxa (`zr.moxa`)
 
