@@ -47,7 +47,11 @@ PLAYBOOKS = frozenset({"zr_show_version", "zr_local_account", "zr_radius_secret"
 # Playbooks a superadmin may start from /automation; zr_local_account and
 # zr_radius_secret run only through credential rotation, which supplies their data.
 GENERIC_PLAYBOOKS = frozenset({"zr_show_version"})
-PLATFORMS = frozenset({"ios", "nxos", "aoscx", "routeros", "moxa"})
+PLATFORM_ORDER = ("ios", "nxos", "aoscx", "routeros", "moxa")  # as shown to the operator
+PLATFORMS = frozenset(PLATFORM_ORDER)
+UNSUPPORTED_MODEL = (
+    f"Not supported by Automation and Credential rotation (supported: {', '.join(PLATFORM_ORDER)})"
+)
 RUN_TIMEOUT_SECONDS = 600
 HTTP_MARGIN_SECONDS = 30
 OUTPUT_LIMIT = 64 * 1024
@@ -59,6 +63,15 @@ HOST_STATES = frozenset({"ok", "changed", "failed", "unreachable", "skipped"})
 MASK = "********"
 
 Runner = Callable[[dict, int], dict]
+
+
+def platform_of(model: Optional[str]) -> Optional[str]:
+    """Engine platform of a NAS model, or None when the engine cannot drive it.
+
+    New models are saved in lowercase (#305); older rows may still hold ``Moxa``.
+    """
+    platform = (model or "").strip().lower()
+    return platform if platform in PLATFORMS else None
 
 
 def api_token() -> str:
@@ -308,7 +321,7 @@ async def _execute(
         ip = effective_mgmt_ip(nas, mgmt) if nas is not None else None
         if nas is None or mgmt is None or profile is None or ip is None:
             entry.update(status="skipped", msg="no management data")
-        elif mgmt.model not in PLATFORMS:
+        elif platform_of(mgmt.model) is None:
             entry.update(status="skipped", msg="unsupported platform")
         else:
             password = vault.decrypt(profile.password_enc)
@@ -318,7 +331,7 @@ async def _execute(
                 "name": host_name(nas_id),
                 "host": ip,
                 "port": effective_port(mgmt),
-                "platform": mgmt.model,
+                "platform": platform_of(mgmt.model),
                 "username": vault.decrypt(profile.username_enc),
                 "password": password,
                 "enable_secret": enable,

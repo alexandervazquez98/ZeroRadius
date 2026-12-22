@@ -40,8 +40,8 @@ const detail = run({
   output: 'PLAY RECAP sw-core ok=1 password=********',
 })
 const nasItems = [
-  { nas_id: 1, nasname: '10.0.0.1', shortname: 'sw-core', managed: true, model: 'ios', credential_profile_id: 3 },
-  { nas_id: 2, nasname: '10.0.0.2', shortname: 'old-box', managed: true, model: 'weird', credential_profile_id: 3 },
+  { nas_id: 1, nasname: '10.0.0.1', shortname: 'sw-core', managed: true, model: 'ios', automation_supported: true, credential_profile_id: 3 },
+  { nas_id: 2, nasname: '10.0.0.2', shortname: 'old-box', managed: true, model: 'weird', automation_supported: false, credential_profile_id: 3 },
   { nas_id: 3, nasname: '10.0.0.3', shortname: 'bare', managed: false, model: null, credential_profile_id: null },
 ]
 

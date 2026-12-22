@@ -5,7 +5,6 @@ import { useAuth } from '../context/AuthContext';
 
 const PAGE_SIZE = 25;
 const PLAYBOOKS = [{ value: 'zr_show_version', label: 'zr_show_version: show the software version' }];
-const SUPPORTED = ['ios', 'nxos', 'aoscx', 'routeros', 'moxa'];
 const inputCls = 'border border-slate-300 rounded-lg px-3 py-2 text-sm';
 const STATE_CLS = {
     successful: 'bg-emerald-100 text-emerald-700',
@@ -32,7 +31,7 @@ function RunForm({ onCreated }) {
 
     useEffect(() => {
         AutomationService.listNas({ limit: 200 })
-            .then((data) => setNas(data.items.filter((n) => n.managed && n.credential_profile_id && SUPPORTED.includes(n.model))))
+            .then((data) => setNas(data.items.filter((n) => n.managed && n.credential_profile_id && n.automation_supported)))
             .catch(() => setNas([]));
     }, []);
 

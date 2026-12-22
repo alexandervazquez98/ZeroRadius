@@ -14,7 +14,42 @@ function Field({ id, label, children }) {
     );
 }
 
-function NasEditModal({ row, profiles, onClose, onSaved, onError }) {
+// Oxidized models offered after the automation platforms; any other can still be typed.
+const OXIDIZED_MODELS = [
+    'aosw', 'arubainstant', 'asa', 'cambiumepmp', 'comware', 'edgeos', 'edgeswitch', 'eos', 'fortios',
+    'iosxe', 'iosxr', 'junos', 'panos', 'procurve', 'vyos',
+];
+const unsupportedText = (platforms) =>
+    `Not supported by Automation and Credential rotation (supported: ${platforms.join(', ')})`;
+
+/** Free text with suggestions; warns when the automation engine cannot drive the model. */
+function ModelInput({ id, value, onChange, platforms, required }) {
+    const model = value.trim().toLowerCase();
+    const warn = model !== '' && platforms.length > 0 && !platforms.includes(model);
+    return (
+        <>
+            <input id={id} required={required} className={inputCls} list={`${id}-options`} autoComplete="off" value={value}
+                aria-describedby={warn ? `${id}-warning` : undefined} onChange={(e) => onChange(e.target.value)} />
+            <datalist id={`${id}-options`}>
+                {[...platforms, ...OXIDIZED_MODELS].map((m) => <option key={m} value={m} />)}
+            </datalist>
+            {warn && <p id={`${id}-warning`} className="mt-1 text-xs text-amber-700">{unsupportedText(platforms)}</p>}
+        </>
+    );
+}
+
+function AutomationBadge({ row, platforms }) {
+    if (!row.managed) return null;
+    if (!row.automation_supported) {
+        return <span title={unsupportedText(platforms)} className="whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Unsupported model</span>;
+    }
+    if (!row.credential_profile_id) {
+        return <span className="whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">No credential profile</span>;
+    }
+    return <span className="whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">Supported</span>;
+}
+
+function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
     const [f, setF] = useState({
         vendor: row.vendor || '', model: row.model || '', mgmt_ip: row.mgmt_ip || '',
         protocol: row.protocol || 'ssh', port: row.port ?? '',
@@ -57,7 +92,7 @@ function NasEditModal({ row, profiles, onClose, onSaved, onError }) {
                 <h2 className="text-lg font-semibold text-slate-800">Management data: {row.nasname}</h2>
                 <div className="grid grid-cols-2 gap-4">
                     <Field id="na-vendor" label="Vendor"><input id="na-vendor" required className={inputCls} value={f.vendor} onChange={(e) => set('vendor', e.target.value)} /></Field>
-                    <Field id="na-model" label="Model"><input id="na-model" required className={inputCls} value={f.model} onChange={(e) => set('model', e.target.value)} /></Field>
+                    <Field id="na-model" label="Model"><ModelInput id="na-model" required platforms={platforms} value={f.model} onChange={(v) => set('model', v)} /></Field>
                     <Field id="na-ip" label="Management IP"><input id="na-ip" className={inputCls} placeholder={row.nasname} value={f.mgmt_ip} onChange={(e) => set('mgmt_ip', e.target.value)} /></Field>
                     <Field id="na-proto" label="Protocol">
                         <select id="na-proto" className={inputCls} value={f.protocol} onChange={(e) => set('protocol', e.target.value)}>
@@ -93,7 +128,7 @@ function NasEditModal({ row, profiles, onClose, onSaved, onError }) {
     );
 }
 
-function BulkPanel({ categories, profiles, onDone, onError }) {
+function BulkPanel({ categories, platforms, profiles, onDone, onError }) {
     const [b, setB] = useState({ category_id: '', vendor: '', model: '', protocol: '', port: '', credential_profile_id: '', backup_enabled: '' });
     const [result, setResult] = useState(null);
     const set = (k, v) => setB((s) => ({ ...s, [k]: v }));
@@ -128,7 +163,7 @@ function BulkPanel({ categories, profiles, onDone, onError }) {
                     </select>
                 </Field>
                 <Field id="bk-vendor" label="Bulk vendor"><input id="bk-vendor" className={inputCls} value={b.vendor} onChange={(e) => set('vendor', e.target.value)} /></Field>
-                <Field id="bk-model" label="Bulk model"><input id="bk-model" className={inputCls} value={b.model} onChange={(e) => set('model', e.target.value)} /></Field>
+                <Field id="bk-model" label="Bulk model"><ModelInput id="bk-model" platforms={platforms} value={b.model} onChange={(v) => set('model', v)} /></Field>
                 <Field id="bk-proto" label="Bulk protocol">
                     <select id="bk-proto" className={inputCls} value={b.protocol} onChange={(e) => set('protocol', e.target.value)}>
                         <option value="">Unchanged</option><option value="ssh">SSH</option><option value="telnet">Telnet</option>
@@ -149,6 +184,7 @@ function BulkPanel({ categories, profiles, onDone, onError }) {
             </div>
             <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700">Apply to category</button>
             {result && <p className="text-sm text-emerald-700">Updated: {result.updated} · Created: {result.created}</p>}
+            {result?.warnings?.map((w) => <p key={w} className="text-sm text-amber-700">{w}</p>)}
         </form>
     );
 }
@@ -233,6 +269,22 @@ function CsvPanel({ onDone, onError }) {
                             </tbody>
                         </table>
                     )}
+                    {result.warnings?.length > 0 && (
+                        <table className="w-full text-sm border border-amber-200">
+                            <thead className="bg-amber-50 text-amber-700 text-left">
+                                <tr><th className="px-3 py-2">Row</th><th className="px-3 py-2">NAS</th><th className="px-3 py-2">Warning (the row is not skipped)</th></tr>
+                            </thead>
+                            <tbody>
+                                {result.warnings.map((w) => (
+                                    <tr key={w.row} className="border-t border-amber-100">
+                                        <td className="px-3 py-2">{w.row}</td>
+                                        <td className="px-3 py-2">{w.nasname}</td>
+                                        <td className="px-3 py-2 text-amber-700">{w.warning}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
                 </div>
             )}
         </div>
@@ -264,6 +316,7 @@ function NasManagementTab({ onError }) {
         DeviceAccessService.listProfiles().then(setProfiles).catch(() => setProfiles([]));
     }, []);
 
+    const platforms = data.automation_platforms || [];
     const pages = Math.max(1, Math.ceil(data.total / PAGE));
 
     return (
@@ -281,7 +334,7 @@ function NasManagementTab({ onError }) {
                 <table className="w-full text-sm">
                     <thead className="bg-slate-50 text-slate-600 text-left">
                         <tr>
-                            {['NAS', 'Category', 'Managed', 'Vendor', 'Model', 'Mgmt IP', 'Protocol', 'Port', 'Credential profile', 'Backup', ''].map((h, i) => (
+                            {['NAS', 'Category', 'Managed', 'Vendor', 'Model', 'Automation', 'Mgmt IP', 'Protocol', 'Port', 'Credential profile', 'Backup', ''].map((h, i) => (
                                 <th key={i} className="px-4 py-3">{h}</th>
                             ))}
                         </tr>
@@ -294,6 +347,7 @@ function NasManagementTab({ onError }) {
                                 <td className="px-4 py-3">{r.managed ? 'Managed' : 'Not managed'}</td>
                                 <td className="px-4 py-3">{r.vendor}</td>
                                 <td className="px-4 py-3">{r.model}</td>
+                                <td className="px-4 py-3"><AutomationBadge row={r} platforms={platforms} /></td>
                                 <td className="px-4 py-3">{r.effective_mgmt_ip}</td>
                                 <td className="px-4 py-3">{r.protocol}</td>
                                 <td className="px-4 py-3">{r.effective_port}</td>
@@ -304,7 +358,7 @@ function NasManagementTab({ onError }) {
                                 </td>
                             </tr>
                         ))}
-                        {data.items.length === 0 && <tr><td colSpan={11} className="px-4 py-3 text-slate-500">No NAS found.</td></tr>}
+                        {data.items.length === 0 && <tr><td colSpan={12} className="px-4 py-3 text-slate-500">No NAS found.</td></tr>}
                     </tbody>
                 </table>
             </div>
@@ -315,11 +369,11 @@ function NasManagementTab({ onError }) {
                 <button type="button" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)} className="px-3 py-1 rounded bg-slate-100 disabled:opacity-50">Next</button>
             </div>
 
-            <BulkPanel categories={categories} profiles={profiles} onDone={load} onError={onError} />
+            <BulkPanel categories={categories} platforms={platforms} profiles={profiles} onDone={load} onError={onError} />
             <CsvPanel onDone={load} onError={onError} />
 
             {editing && (
-                <NasEditModal row={editing} profiles={profiles} onError={onError}
+                <NasEditModal row={editing} platforms={platforms} profiles={profiles} onError={onError}
                     onClose={() => setEditing(null)}
                     onSaved={() => { setEditing(null); load(); }} />
             )}

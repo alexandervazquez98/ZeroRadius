@@ -436,3 +436,20 @@ async def test_the_rotation_playbook_cannot_be_started_as_a_generic_run(async_cl
 
     assert resp.status_code == 422
     assert "Unknown playbook" in resp.text
+
+
+async def test_a_platform_saved_in_uppercase_is_supported_everywhere(async_client, superadmin_token, maker, on):
+    """#305: rows saved before the model was normalized keep working."""
+    from app.services import credential_rotation, radius_secret_rotation
+
+    nas_id = await seed(maker, model="Moxa")
+    async with maker() as db:
+        assert await credential_rotation.supported_nas_ids(db) == [nas_id]
+        nas, mgmt = await db.get(Nas, nas_id), await db.get(NasManagement, nas_id)
+        assert radius_secret_rotation.ineligible_reason(nas, mgmt, None) is None
+        fake = FakeRunner(ok_answer)
+        await ansible_engine.run_playbook(db, playbook="zr_show_version", nas_ids=[nas_id], purpose="t",
+                                          requested_by="t", runner=fake)
+    assert fake.payloads[0]["hosts"][0]["platform"] == "moxa"
+    rows = (await async_client.get("/credential-rotation/accounts", headers=auth(superadmin_token))).json()
+    assert [r["supported"] for r in rows if r["nas_id"] == nas_id] == [True]

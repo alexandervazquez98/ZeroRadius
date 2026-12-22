@@ -29,7 +29,7 @@ import secrets
 import string
 from typing import Any, Awaitable, Callable, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
@@ -98,7 +98,7 @@ async def supported_nas_ids(
         .join(NasManagement, NasManagement.nas_id == Nas.id)
         .where(
             NasManagement.credential_profile_id.is_not(None),
-            NasManagement.model.in_(sorted(ansible_engine.PLATFORMS)),
+            func.lower(NasManagement.model).in_(sorted(ansible_engine.PLATFORMS)),
         )
         .order_by(Nas.id)
     )

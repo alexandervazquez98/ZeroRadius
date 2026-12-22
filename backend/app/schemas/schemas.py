@@ -1070,6 +1070,11 @@ class CredentialProfileOut(BaseModel):
     updated_by: str
 
 
+def _normalize_model(v: object) -> object:
+    """Oxidized models and automation platforms are lowercase names (#305)."""
+    return v.strip().lower() if isinstance(v, str) else v
+
+
 class NasManagementIn(BaseModel):
     vendor: str = Field(..., min_length=1, max_length=32)
     model: str = Field(..., min_length=1, max_length=32)
@@ -1078,6 +1083,8 @@ class NasManagementIn(BaseModel):
     port: Optional[int] = Field(None, ge=1, le=65535)
     credential_profile_id: Optional[int] = None
     backup_enabled: bool = False
+
+    _model = field_validator("model", mode="before")(_normalize_model)
 
     @field_validator("mgmt_ip")
     @classmethod
@@ -1107,6 +1114,8 @@ class NasManagementOut(BaseModel):
     credential_profile_id: Optional[int] = None
     credential_profile_name: Optional[str] = None
     backup_enabled: Optional[bool] = None
+    # The automation engine can drive this model; None while unmanaged.
+    automation_supported: Optional[bool] = None
     updated_at: Optional[datetime] = None
     updated_by: Optional[str] = None
 
@@ -1114,6 +1123,7 @@ class NasManagementOut(BaseModel):
 class NasManagementList(BaseModel):
     items: list[NasManagementOut]
     total: int
+    automation_platforms: list[str]
 
 
 class NasManagementBulk(BaseModel):
@@ -1125,16 +1135,27 @@ class NasManagementBulk(BaseModel):
     credential_profile_id: Optional[int] = None
     backup_enabled: Optional[bool] = None
 
+    _model = field_validator("model", mode="before")(_normalize_model)
+
 
 class NasManagementBulkResult(BaseModel):
     created: int
     updated: int
+    warnings: list[str] = []
+
+
+class NasManagementRowWarning(BaseModel):
+    row: int
+    nasname: str
+    warning: str
 
 
 class NasManagementCsvResult(BaseModel):
     created: int
     updated: int
     errors: list[NasBulkRowError]
+    # Rows that were applied (or would be) but need attention.
+    warnings: list[NasManagementRowWarning] = []
     dry_run: bool
 
 

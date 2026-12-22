@@ -122,7 +122,7 @@ def ineligible_reason(
         return "The NAS is a range or a hostname, not a single IP"
     if mgmt is None or mgmt.credential_profile_id is None:
         return "No management data or credential profile"
-    if mgmt.model not in ansible_engine.PLATFORMS:
+    if ansible_engine.platform_of(mgmt.model) is None:
         return "Unsupported platform"
     return servers_problem
 

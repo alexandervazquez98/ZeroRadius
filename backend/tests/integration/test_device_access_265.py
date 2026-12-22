@@ -418,6 +418,47 @@ async def test_put_unknown_nas_or_profile(async_client, admin_token, maker, enab
     assert unknown_profile.status_code == 422
 
 
+UNSUPPORTED = "Not supported by Automation and Credential rotation (supported: ios, nxos, aoscx, routeros, moxa)"
+
+
+@pytest.mark.parametrize("model,stored,supported", [
+    ("ios", "ios", True), (" Moxa ", "moxa", True), ("EDS", "eds", False), ("aosw", "aosw", False)])
+async def test_put_normalizes_the_model_and_says_if_automation_supports_it(
+        async_client, admin_token, maker, enabled, model, stored, supported):
+    nas_id = await make_nas(maker, "192.0.2.68")
+
+    resp = await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "x", "model": model},
+                                  headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    assert (resp.json()["model"], resp.json()["automation_supported"]) == (stored, supported)
+
+
+async def test_put_rejects_a_blank_model(async_client, admin_token, maker, enabled):
+    nas_id = await make_nas(maker, "192.0.2.68")
+
+    resp = await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "x", "model": "  "},
+                                  headers=auth(admin_token))
+
+    assert resp.status_code == 422
+
+
+async def test_list_flags_existing_models_without_changing_them(async_client, admin_token, maker, enabled):
+    cat = await make_category(maker)
+    ids = {m: await make_nas(maker, ip, category_id=cat) for m, ip in (
+        ("EDS", "192.0.2.60"), ("Moxa", "192.0.2.61"), (None, "192.0.2.62"))}
+    async with maker() as db:
+        for model in ("EDS", "Moxa"):
+            db.add(NasManagement(nas_id=ids[model], vendor="moxa", model=model, protocol="ssh", updated_by="t"))
+        await db.commit()
+
+    body = (await async_client.get(f"/device-access/nas?category_id={cat}", headers=auth(admin_token))).json()
+
+    assert body["automation_platforms"] == ["ios", "nxos", "aoscx", "routeros", "moxa"]
+    assert [(i["model"], i["automation_supported"]) for i in body["items"]] == [
+        ("EDS", False), ("Moxa", True), (None, None)]
+
+
 async def test_delete_management_keeps_the_nas(async_client, admin_token, maker, enabled):
     nas_id = await make_nas(maker, "192.0.2.65")
     await async_client.put(f"/device-access/nas/{nas_id}", json={"vendor": "cisco", "model": "ios",
@@ -471,12 +512,26 @@ async def test_bulk_by_category(async_client, admin_token, superadmin_token, mak
                                    headers=auth(admin_token))
 
     assert resp.status_code == 200
-    assert resp.json() == {"created": 1, "updated": 1}
+    assert resp.json() == {"created": 1, "updated": 1, "warnings": []}
     async with maker() as db:
         ma, mb = await db.get(NasManagement, a), await db.get(NasManagement, b)
         assert (ma.vendor, ma.port, ma.credential_profile_id, ma.backup_enabled) == ("cisco", 2200, pid, True)
         assert (mb.vendor, mb.protocol, mb.backup_enabled) == ("cisco", "ssh", True)
         assert await db.get(NasManagement, other) is None
+
+
+async def test_bulk_by_category_warns_about_an_unsupported_model_and_still_applies(
+        async_client, admin_token, maker, enabled):
+    cat = await make_category(maker)
+    nas_id = await make_nas(maker, "192.0.2.70", category_id=cat)
+
+    resp = await async_client.post("/device-access/nas/bulk", json={"category_id": cat, "vendor": "moxa",
+                                   "model": "EDS"}, headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    assert resp.json() == {"created": 1, "updated": 0, "warnings": [f"eds: {UNSUPPORTED}"]}
+    async with maker() as db:
+        assert (await db.get(NasManagement, nas_id)).model == "eds"
 
 
 async def test_bulk_by_category_needs_vendor_and_model_for_new_rows(async_client, admin_token, maker, enabled):
@@ -543,6 +598,21 @@ async def test_bulk_csv_applies_valid_rows(async_client, admin_token, superadmin
         assert await db.get(NasManagement, ids["192.0.2.83"]) is None
     entry = await last_audit(maker, "nas_management")
     assert entry.action == "nas_management_bulk_csv"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_bulk_csv_warns_per_row_about_unsupported_models(async_client, admin_token, maker, enabled, dry_run):
+    ids = [await make_nas(maker, ip) for ip in ("192.0.2.80", "192.0.2.81")]
+    content = ("nasname;vendor;model;mgmt_ip;protocol;port;credential_profile;backup_enabled\n"
+               "192.0.2.80;moxa;MOXA;;ssh;;;no\n192.0.2.81;moxa;EDS;;ssh;;;no\n")
+
+    body = (await post_csv(async_client, admin_token, content, dry_run=dry_run)).json()
+
+    assert (body["created"], body["errors"]) == (2, [])
+    assert body["warnings"] == [{"row": 2, "nasname": "192.0.2.81", "warning": f"eds: {UNSUPPORTED}"}]
+    if not dry_run:
+        async with maker() as db:
+            assert [(await db.get(NasManagement, i)).model for i in ids] == ["moxa", "eds"]
 
 
 async def test_bulk_csv_missing_header_is_422(async_client, admin_token, maker, enabled):
