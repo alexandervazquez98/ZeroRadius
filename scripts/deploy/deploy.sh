@@ -14,7 +14,9 @@
 #   4. Checks out the tag, builds, starts the backend first when there is a
 #      migration, then the rest (compose recreates only what changed). The
 #      containers of the optional modules are started but not waited for: the
-#      backend stops them while their module is disabled.
+#      backend stops them while their module is disabled. An existing
+#      radius-ansible is updated and rolled back with the release even when the
+#      netdevops profile is not active (#315).
 #   5. Health gate, until DEPLOY_HEALTH_TIMEOUT: containers running and not
 #      unhealthy, backend /health ok and reporting the tag's version (the
 #      running process, not the bind-mounted files), Alembic at the release
@@ -65,6 +67,9 @@ GATE_CONTAINERS=(radius-db "${CONTAINERS[@]}")
 # Services of the optional modules (netdevops profile). The backend stops their
 # containers while the module is disabled, so their state is never waited for.
 MODULE_SERVICES=" oxidized ansible "
+# Automation runner: the only module container whose image is built here.
+RUNNER_CONTAINER=radius-ansible
+RUNNER_SERVICE=ansible
 
 usage() {
     echo "usage: scripts/deploy/deploy.sh [--dry-run] [--yes] vX.Y.Z" >&2
@@ -96,23 +101,33 @@ restore_latest() {
 # start_stack [UP_OPTION...]: starts every service and waits for the ones that
 # are not a module's; the module containers are started after them, without
 # waiting (#313). When compose cannot list the services, waits for all of them.
+# An existing runner outside the active profiles is started by name (#315).
 start_stack() {
-    local svc modules=no core=()
+    local svc modules=no runner="$HAS_RUNNER" core=()
     while IFS= read -r svc; do
         # scripts/start.sh prints a banner before the names.
         [[ "$svc" =~ ^[A-Za-z0-9._-]+$ ]] || continue
         if [[ "$MODULE_SERVICES" == *" $svc "* ]]; then
             modules=yes
+            [[ "$svc" != "$RUNNER_SERVICE" ]] || runner=no
         else
             core+=("$svc")
         fi
     done < <(t "${DC[@]}" config --services 2>/dev/null)
     [[ ${#core[@]} -gt 0 ]] || log "could not list the compose services: waiting for all of them"
     if [[ "$modules" == no || ${#core[@]} -eq 0 ]]; then
-        bg "${DC[@]}" up -d "$@" --wait
-        return
+        bg "${DC[@]}" up -d "$@" --wait || return 1
+    else
+        bg "${DC[@]}" up -d "$@" --wait "${core[@]}" && bg "${DC[@]}" up -d "$@" || return 1
     fi
-    bg "${DC[@]}" up -d "$@" --wait "${core[@]}" && bg "${DC[@]}" up -d "$@"
+    [[ "$runner" == no ]] || bg "${DC[@]}" up -d "$@" --no-deps "$RUNNER_SERVICE"
+}
+
+# build_images: builds the release. Naming the runner's service builds it even
+# when its profile is not active; when it is, the second build is cached.
+build_images() {
+    bg "${DC[@]}" build || return 1
+    [[ "$HAS_RUNNER" == no ]] || bg "${DC[@]}" build "$RUNNER_SERVICE"
 }
 
 # Prints "<status> <version>" from the running backend's /health.
@@ -249,7 +264,7 @@ rollback() {
 }
 
 main() {
-    local dry_run=no yes=no arg answer c img id
+    local dry_run=no yes=no arg answer c img id names
     TAG=""
     for arg in "$@"; do
         case "$arg" in
@@ -300,6 +315,13 @@ main() {
     [[ "$CURRENT" != "$TARGET" ]] || refuse "v$TARGET is already running"
     [[ "$(printf '%s\n%s\n' "$CURRENT" "$TARGET" | sort -V | tail -n 1)" == "$TARGET" ]] \
         || refuse "$TAG is older than the running v$CURRENT; use the rollback procedure (docs/deployment.md 6.5)"
+
+    names="$(t docker ps -a --format '{{.Names}}')" || refuse "cannot list the containers"
+    HAS_RUNNER=no
+    if grep -qx "$RUNNER_CONTAINER" <<<"$names"; then
+        HAS_RUNNER=yes
+        CONTAINERS+=("$RUNNER_CONTAINER")  # its image is tagged and restored too
+    fi
 
     OLD_REF="$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)"
     MIGRATION=no
@@ -355,7 +377,7 @@ main() {
 
     git checkout -q --detach "$TAG" || finish 1 "failed: cannot check out $TAG; v$CURRENT is still running"
     log "building $TAG"
-    if ! bg "${DC[@]}" build; then
+    if ! build_images; then
         trap '' INT TERM HUP
         # Services that did build moved :latest; the running containers still
         # use the old images, and so will the next recreate.

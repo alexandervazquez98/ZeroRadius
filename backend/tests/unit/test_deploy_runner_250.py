@@ -54,6 +54,8 @@ if args[0] == "compose":
         time.sleep(cfg["build_sleep"])
     elif "build" in args and cfg.get("build_fails"):
         code = 1
+    elif "build" in args and "ansible" in args and cfg.get("runner_build_fails"):
+        code = 1
     elif "config" in args:
         if cfg.get("services_fails"):
             code = 1
@@ -80,11 +82,17 @@ if args[0] == "compose":
         save()
 elif args[0] == "tag":
     pass
+elif args[0] == "ps":
+    if cfg.get("ps_fails"):
+        code = 1
+    elif cfg.get("runner"):
+        out = "radius-ansible\n"
 elif args[0] == "inspect":
     name = args[-1]
     if "Config.Image" in text:
         out = "zeroradius-" + {{"radius-backend": "backend", "radius-frontend": "frontend",
-                               "radius-server": "radius", "radius-syslog": "syslog"}}[name] + "\n"
+                               "radius-server": "radius", "radius-syslog": "syslog",
+                               "radius-ansible": "ansible"}}[name] + "\n"
     elif "{{{{.Image}}}}" in text:
         out = "sha256:id-" + name + "\n"
     elif "containers" in fail:
@@ -609,6 +617,80 @@ def test_without_module_services_the_whole_stack_is_waited_for(tmp_path, cfg):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert _ups(node) == [["compose", "up", "-d", "--wait"]]
     assert ("could not list the compose services" in proc.stdout) == ("services_fails" in cfg)
+
+
+# ------------------------------------------- automation runner image (#315) ---
+
+RUNNER_TAG = ["tag", "sha256:id-radius-ansible", "zeroradius-ansible:rollback-v1.0.0"]
+RUNNER_RESTORE = ["tag", "zeroradius-ansible:rollback-v1.0.0", "zeroradius-ansible:latest"]
+
+
+def test_the_runner_is_updated_when_its_profile_is_not_active(tmp_path):
+    node = Node(tmp_path, services=CORE_SERVICES, runner=True)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"
+    assert node.calls_with("compose", "build") == [["compose", "build"], ["compose", "build", "ansible"]]
+    assert _ups(node) == [
+        ["compose", "up", "-d", "--wait"],
+        # Never waited for: the backend stops it while its module is disabled.
+        ["compose", "up", "-d", "--no-deps", "ansible"],
+    ]
+    assert node.calls.index(RUNNER_TAG) < node.index("compose", "build")
+    assert RUNNER_RESTORE not in node.calls
+
+
+@pytest.mark.parametrize("services", [CORE_SERVICES, NETDEVOPS_SERVICES])
+def test_a_rollback_restores_the_runner_image(tmp_path, services):
+    node = Node(tmp_path, services=services, runner=True, module_disabled=True,
+                fail_on_new=["heartbeat"])
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert _result(proc).startswith("RESULT: rolled_back to v1.0.0: health check failed")
+    assert RUNNER_TAG in node.calls
+    last = _ups(node)[-1]
+    assert node.calls.index(RUNNER_RESTORE) < node.calls.index(last)
+    assert last == (
+        ["compose", "up", "-d", "--no-build", "--no-deps", "ansible"]
+        if services is CORE_SERVICES else ["compose", "up", "-d", "--no-build"]
+    )
+
+
+def test_a_failed_runner_build_leaves_the_running_version(tmp_path):
+    node = Node(tmp_path, services=CORE_SERVICES, runner=True, runner_build_fails=True)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 1
+    assert _result(proc) == "RESULT: failed: build failed; v1.0.0 is still running"
+    assert not _ups(node)
+    assert RUNNER_RESTORE in node.calls
+    assert node.head == node.old_commit
+
+
+def test_a_server_without_the_runner_does_not_get_one(tmp_path):
+    node = Node(tmp_path, services=CORE_SERVICES)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not node.calls_with("ansible")
+    assert not any("zeroradius-ansible" in " ".join(c) for c in node.calls)
+
+
+def test_refuses_when_the_containers_cannot_be_listed(tmp_path):
+    node = Node(tmp_path, ps_fails=True)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 2
+    assert "cannot list the containers" in proc.stderr
+    assert not node.calls_with("tag") and not node.calls_with("compose")
+    assert node.head == node.old_commit
 
 
 def test_failed_build_leaves_the_running_version(tmp_path):

@@ -369,7 +369,10 @@ already running or older. Otherwise:
    untouched. Starts the backend first when there is a migration, then the
    rest. The containers of the optional modules (`radius-oxidized`,
    `radius-ansible`) are started but not waited for, in the deploy and in the
-   rollback: the backend stops them while their module is disabled.
+   rollback: the backend stops them while their module is disabled. When
+   `radius-ansible` exists, its image is tagged, built, updated and rolled
+   back with the others, even if `COMPOSE_PROFILES` does not include
+   `netdevops`; a server without that container does not get one.
 4. Health gate, for up to `DEPLOY_HEALTH_TIMEOUT` seconds (default 300):
    containers running and not unhealthy, backend `/health` ok, app version
    equal to the tag, Alembic at the release head, Status-Server answering
