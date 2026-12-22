@@ -15,6 +15,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.15.1] - 2026-12-22
 
+RADIUS shared secret rotation now works on Moxa switches, and closing a manual
+review records which secret the device ended with.
+
+> **Upgrade note:** no migration and no new setting. The fix is in the
+> `backend`, `frontend` and `ansible` images. Primary: `scripts/deploy/deploy.sh
+> v1.15.1` from the checkout, following
+> [docs/upgrade-runbook.md](docs/upgrade-runbook.md). The script only rebuilds
+> the automation runner when `COMPOSE_PROFILES` in `.env` includes `netdevops`;
+> otherwise rebuild it afterwards, with the compose files of this server:
+> `docker compose --profile netdevops up -d --build --no-deps ansible`. Until
+> the runner is updated, do not rotate RADIUS secrets on Moxa devices. API
+> clients of `POST /credential-rotation/radius-secrets/{nas_id}/resolve` must
+> send `{"outcome": "new" | "previous"}`. To roll back: retag the
+> `rollback-v1.15.0` images and check out v1.15.0; rebuild `ansible` from that
+> checkout.
+
 ### Changed
 
 - **Mark resolved records the outcome of a RADIUS secret manual review** ([#306](https://github.com/alexandervazquez98/ZeroRadius/issues/306)). The panel asks whether the device ended with the new or the previous secret; the row becomes `done` (with **Last rotated**) or `reverted`, and the audit entry keeps the choice. `POST /credential-rotation/radius-secrets/{nas_id}/resolve` now requires `{"outcome": "new" | "previous"}` (`422` otherwise).
