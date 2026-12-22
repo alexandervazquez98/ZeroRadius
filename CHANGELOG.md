@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.18.1] - 2026-12-22
+
 ### Changed
 
 - **Deleting a RADIUS user asks first** ([#326](https://github.com/alexandervazquez98/ZeroRadius/issues/326)) and says how many access policies it has. A failed edit or delete now shows the reason.
