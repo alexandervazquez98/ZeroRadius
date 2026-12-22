@@ -175,7 +175,8 @@ describe('credential profiles', () => {
 describe('profiles that use a RADIUS user', () => {
   beforeEach(() => {
     server.use(http.get('/api/device-access/service-accounts', () => HttpResponse.json([
-      { username: 'svc-user', problem: null },
+      { username: 'svc-user', problem: null, has_policy: true },
+      { username: 'svc-nopolicy', problem: null, has_policy: false },
       { username: 'svc-md5', problem: 'stored as MD5-Password' },
     ])))
   })
@@ -194,6 +195,16 @@ describe('profiles that use a RADIUS user', () => {
     expect(screen.getByRole('option', { name: 'svc-md5 — stored as MD5-Password' })).toBeDisabled()
     expect(screen.getByLabelText('RADIUS username')).toHaveValue('')
     expect(screen.getByLabelText('RADIUS username')).toBeRequired()
+  })
+
+  it('warns about a service account without an access policy, and still accepts it', async () => {
+    await openRadiusForm()
+    await screen.findByRole('option', { name: 'svc-nopolicy' })
+    fireEvent.change(screen.getByLabelText('RADIUS username'), { target: { value: 'svc-user' } })
+    expect(screen.queryByText(/no active access policy/)).toBeNull()
+    fireEvent.change(screen.getByLabelText('RADIUS username'), { target: { value: 'svc-nopolicy' } })
+    expect(screen.getByText(/no active access policy/)).toBeInTheDocument()
+    expect(screen.getByLabelText('RADIUS username')).toBeValid()
   })
 
   it('explains what to do when there is no service account', async () => {

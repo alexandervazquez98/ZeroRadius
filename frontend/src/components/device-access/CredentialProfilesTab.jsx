@@ -34,6 +34,7 @@ function ServiceAccountSelect({ value, onChange }) {
     if (failed) {
         return <input id="cp-user" required className={inputCls} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} />;
     }
+    const noPolicy = accounts?.some((a) => a.username === value && a.has_policy === false);
     const missing = accounts && value && !accounts.some((a) => a.username === value);
     return (
         <>
@@ -47,6 +48,9 @@ function ServiceAccountSelect({ value, onChange }) {
                     </option>
                 ))}
             </select>
+            {noPolicy && (
+                <p className="mt-1 text-sm text-amber-700">This user has no active access policy, so RADIUS will reject its logins. Add one in Access Policies.</p>
+            )}
             {accounts?.length === 0 && (
                 <p className="mt-1 text-sm text-amber-700">No service accounts yet. Allow a RADIUS user first, as explained here.</p>
             )}

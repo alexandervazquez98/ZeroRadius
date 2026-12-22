@@ -25,6 +25,7 @@ from app.schemas.schemas import (
 from app.services import password_setup
 from app.services.device_access import SERVICE_ACCOUNT_GROUP, drop_orphan_service_account
 from app.services.audit import log_audit
+from app.services.user_policies import NameTaken, delete_policies_without_user, move_policies
 from app.core.radius_passwords import hash_password_value
 from app.core.security import get_current_active_user
 from app.core.rbac import require_roles, Role
@@ -170,6 +171,16 @@ async def update_user_check(
         # Input is always the plaintext password; hash it like create does.
         update_data["value"] = hash_password_value(target_attribute, update_data["value"])
 
+    moved = 0
+    new_name = update_data.get("username")
+    if new_name is not None and new_name != user.username:
+        if not new_name.strip():
+            raise HTTPException(status_code=422, detail="Username cannot be empty")
+        try:
+            moved = await move_policies(db, current_user.username, user, new_name)
+        except NameTaken as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
     # A pending self-service link must not outlive an admin edit of the
     # credential or its owner: it would overwrite the new state when used.
     if any(update_data.get(k, getattr(user, k)) != getattr(user, k) for k in ("username", "attribute")) or (
@@ -195,7 +206,9 @@ async def update_user_check(
         old_value=_audit_safe(old_data, old_data["attribute"]),
         new_value=_audit_safe(update_data, target_attribute),
     )
-    return user
+    out = RadCheckOut.model_validate(user)
+    out.moved_policies = moved or None
+    return out
 
 
 @router.post("/check/{id}/reset-password", response_model=PasswordResetOut)
@@ -332,6 +345,7 @@ async def delete_user_check(
     }
     await db.delete(user)
     await password_setup.delete_links(db, id)
+    deleted_policies = await delete_policies_without_user(db, current_user.username, old_data["username"])
     dropped = await drop_orphan_service_account(db, old_data["username"])
     await db.commit()
     if dropped:
@@ -345,7 +359,7 @@ async def delete_user_check(
         user.username,
         old_value=_audit_safe(old_data, old_data["attribute"]),
     )
-    return {"ok": True}
+    return {"ok": True, "deleted_policies": deleted_policies}
 
 
 @router.post("/reply", response_model=RadReplyOut)

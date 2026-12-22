@@ -196,6 +196,8 @@ class RadCheckOut(BaseModel):
     has_password: bool = False
     # Latest self-service setup link for this row, if any (#101 C).
     setup_link: Optional[SetupLinkStatus] = None
+    # Only in the answer to a rename: access policies moved to the new name (#326).
+    moved_policies: Optional[int] = None
     model_config = ConfigDict(from_attributes=True)
 
     @model_validator(mode="after")
@@ -1066,6 +1068,8 @@ class ServiceAccountOut(BaseModel):
 
     username: str
     problem: Optional[str] = None
+    # Without an active access policy RADIUS rejects its logins (#326).
+    has_policy: bool = False
 
 
 class CredentialProfileOut(BaseModel):
