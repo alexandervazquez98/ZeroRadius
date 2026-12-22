@@ -41,12 +41,12 @@ function ModelInput({ id, value, onChange, platforms, required }) {
 function AutomationBadge({ row, platforms }) {
     if (!row.managed) return null;
     if (!row.automation_supported) {
-        return <span title={unsupportedText(platforms)} className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Unsupported model</span>;
+        return <span title={unsupportedText(platforms)} className="whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Unsupported model</span>;
     }
     if (!row.credential_profile_id) {
-        return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">No credential profile</span>;
+        return <span className="whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">No credential profile</span>;
     }
-    return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">Supported</span>;
+    return <span className="whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">Supported</span>;
 }
 
 function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
