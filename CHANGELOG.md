@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.15.1] - 2026-12-22
+
 ### Changed
 
 - **Mark resolved records the outcome of a RADIUS secret manual review** ([#306](https://github.com/alexandervazquez98/ZeroRadius/issues/306)). The panel asks whether the device ended with the new or the previous secret; the row becomes `done` (with **Last rotated**) or `reverted`, and the audit entry keeps the choice. `POST /credential-rotation/radius-secrets/{nas_id}/resolve` now requires `{"outcome": "new" | "previous"}` (`422` otherwise).
