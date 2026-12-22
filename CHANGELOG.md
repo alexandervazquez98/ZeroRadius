@@ -15,6 +15,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.18.0] - 2026-12-22
 
+Choose devices, service accounts, vendors and models from lists, and find or
+assign many devices at once.
+
+> **Upgrade note:** no database migration and no new setting. Rebuilds backend and
+> frontend; radius only changes its version. Primary: `scripts/deploy/deploy.sh v1.18.0`
+> from the checkout. Rollback: automatic by the script, or the
+> `rollback-v<previous>` images.
+
 ### Added
 
 - **Choose the service account from a list** ([#321](https://github.com/alexandervazquez98/ZeroRadius/issues/321)). A credential profile that uses a RADIUS user now lists the users allowed as service accounts, and says why one cannot be used, instead of asking for the name.
