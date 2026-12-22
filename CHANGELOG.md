@@ -11,6 +11,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.18.1] - 2026-12-22
+
+Access policies follow their RADIUS user when it is renamed or deleted.
+
+> **Upgrade note:** no database migration and no new setting. Rebuilds backend and
+> frontend; radius only changes its version. Primary: `scripts/deploy/deploy.sh v1.18.1`
+> from the checkout. Rollback: automatic by the script, or the
+> `rollback-v<previous>` images. Review Access Policies for entries of users that no
+> longer exist and delete them: this release does not touch them.
+
 ### Changed
 
 - **Deleting a RADIUS user asks first** ([#326](https://github.com/alexandervazquez98/ZeroRadius/issues/326)) and says how many access policies it has. A failed edit or delete now shows the reason.
