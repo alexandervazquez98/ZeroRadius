@@ -11,6 +11,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.17.0] - 2026-12-22
+
+Shows the stored device configurations in the panel, complete and side by side,
+without downloading them.
+
+> **Upgrade note:** no database migration and no new setting. Rebuilds backend and
+> frontend; radius only changes its version. Primary: `scripts/deploy/deploy.sh v1.17.0`
+> from the checkout. Rollback: automatic by the script, or the
+> `rollback-v<previous>` images.
+
 ### Added
 
 - **Stored configurations in the panel** ([#318](https://github.com/alexandervazquez98/ZeroRadius/issues/318)). **Config Backup → History** shows any version in the page, with line numbers, search and copy, and **View changes** compares a version with the one before it. The comparison can show only the changes or the full configuration. **View current** on the Config Backup page opens the newest one. Each view is audited as `config_view`.
