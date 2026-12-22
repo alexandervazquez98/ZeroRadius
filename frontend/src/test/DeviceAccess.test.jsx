@@ -172,6 +172,27 @@ describe('credential profiles', () => {
   })
 })
 
+describe('credential profile search', () => {
+  it('matches name, description and the set columns, never the username', async () => {
+    server.use(http.get('/api/device-access/credential-profiles', () => HttpResponse.json([
+      profile,
+      { ...profile, id: 8, name: 'Towers', description: 'Moxa rings', username: 'svc-login', has_enable_secret: false },
+    ])))
+    render(<DeviceAccess />)
+    await screen.findByText('Towers')
+    const search = (value) => fireEvent.change(screen.getByLabelText('Search profiles'), { target: { value } })
+    const shown = () => ['core-switches', 'Towers'].filter((n) => screen.queryByText(n))
+
+    search('TOWER'); expect(shown()).toEqual(['Towers'])
+    search(' rings '); expect(shown()).toEqual(['Towers'])
+    search('no'); expect(shown()).toEqual(['Towers'])
+    search('yes'); expect(shown()).toEqual(['core-switches', 'Towers'])
+    search('svc-login'); expect(shown()).toEqual([])
+    expect(screen.getByText('No matches.')).toBeInTheDocument()
+    search(''); expect(shown()).toEqual(['core-switches', 'Towers'])
+  })
+})
+
 describe('NAS management', () => {
   async function openNasTab() {
     render(<DeviceAccess />)
@@ -233,6 +254,53 @@ describe('NAS management', () => {
     expect(cells('sw-4').getByText('Unsupported model')).toHaveAttribute('title', UNSUPPORTED)
     expect(cells('sw-5').getByText('No credential profile')).toBeInTheDocument()
     expect(cells('sw-edge').queryByText(/Supported|Unsupported|No credential/)).toBeNull()
+  })
+
+  it('searches on the server with the category, from the first page', async () => {
+    const queries = []
+    server.use(
+      http.get('/api/nas-categories', () => HttpResponse.json([{ id: 1, name: 'AP_CAMBIUM' }])),
+      http.get('/api/device-access/nas', ({ request }) => {
+        const params = Object.fromEntries(new URL(request.url).searchParams)
+        queries.push(params)
+        const none = params.q === 'zzz'
+        return HttpResponse.json({ items: none ? [] : nasRows, total: none ? 0 : 60, automation_platforms: PLATFORMS })
+      }))
+    await openNasTab()
+    await screen.findAllByRole('option', { name: 'AP_CAMBIUM' })
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(queries.at(-1)).toEqual({ skip: '25', limit: '25', category_id: '1' }))
+
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: 'mo' } })
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: ' moxa ' } })
+    await waitFor(() => expect(queries.at(-1)).toEqual({ skip: '0', limit: '25', category_id: '1', q: 'moxa' }))
+    expect(queries.some((x) => x.q === 'mo')).toBe(false)
+
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: 'zzz' } })
+    expect(await screen.findByText('No matches.')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: '' } })
+    expect(await screen.findByText('sw-edge')).toBeInTheDocument()
+    expect(queries.at(-1)).not.toHaveProperty('q')
+  })
+
+  it('ignores an old search that answers after a newer one', async () => {
+    let releaseOld
+    server.use(http.get('/api/device-access/nas', async ({ request }) => {
+      const q = new URL(request.url).searchParams.get('q')
+      if (q === 'old') await new Promise((r) => { releaseOld = r })
+      const items = q ? [{ ...nasRows[0], shortname: `result-${q}` }] : nasRows
+      return HttpResponse.json({ items, total: items.length, automation_platforms: PLATFORMS })
+    }))
+    await openNasTab()
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: 'old' } })
+    await waitFor(() => expect(releaseOld).toBeDefined())
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: 'new' } })
+    await screen.findByText('result-new')
+    releaseOld()
+    await new Promise((r) => setTimeout(r, 100))
+    expect(screen.getByText('result-new')).toBeInTheDocument()
+    expect(screen.queryByText('result-old')).toBeNull()
   })
 
   it('applies bulk by category and shows the counts and the model warning', async () => {

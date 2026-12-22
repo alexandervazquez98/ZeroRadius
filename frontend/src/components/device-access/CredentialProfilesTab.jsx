@@ -6,6 +6,16 @@ import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
 const EMPTY = { name: '', description: '', username: '', password: '', enable_secret: '', clear_enable: false };
 const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm';
 
+const yesNo = (flag) => (flag ? 'Yes' : 'No');
+
+/** Name, description and the set/unset columns; never the username or a secret. */
+function matches(profile, search) {
+    const text = search.trim().toLowerCase();
+    if (!text) return true;
+    return [profile.name, profile.description].some((v) => (v || '').toLowerCase().includes(text))
+        || [profile.has_password, profile.has_enable_secret].some((flag) => yesNo(flag).toLowerCase() === text);
+}
+
 /**
  * Credential profiles. Secrets are write-only: the form never receives them,
  * starts empty and is wiped as soon as it is submitted or closed.
@@ -18,6 +28,7 @@ function CredentialProfilesTab({ onError }) {
     const [form, setForm] = useState(null); // null = closed; { id?, ...fields }
     const [confirmId, setConfirmId] = useState(null);
     const [saving, setSaving] = useState(false);
+    const [search, setSearch] = useState('');
 
     const load = useCallback(async () => {
         try {
@@ -69,14 +80,21 @@ function CredentialProfilesTab({ onError }) {
 
     const openEdit = (p) => setForm({ ...EMPTY, id: p.id, name: p.name, description: p.description || '', username: p.username });
 
+    const shown = profiles.filter((p) => matches(p, search));
+
     return (
         <div className="space-y-4">
-            {canWrite && (
-                <button type="button" onClick={() => setForm({ ...EMPTY })}
-                    className="inline-flex items-center gap-2 bg-blue-600 text-white px-3 py-2 rounded-lg text-sm hover:bg-blue-700">
-                    <Plus size={16} /> New profile
-                </button>
-            )}
+            <div className="flex items-center gap-3">
+                {canWrite && (
+                    <button type="button" onClick={() => setForm({ ...EMPTY })}
+                        className="inline-flex items-center gap-2 bg-blue-600 text-white px-3 py-2 rounded-lg text-sm hover:bg-blue-700">
+                        <Plus size={16} /> New profile
+                    </button>
+                )}
+                <input type="search" aria-label="Search profiles" value={search} onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name or description…"
+                    className="flex-1 max-w-md border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            </div>
 
             {form && (
                 <form onSubmit={submit} autoComplete="off" className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -131,13 +149,14 @@ function CredentialProfilesTab({ onError }) {
                     <tbody className="divide-y divide-slate-100">
                         {loading && <tr><td className="px-4 py-3 text-slate-500" colSpan={8}>Loading…</td></tr>}
                         {!loading && profiles.length === 0 && <tr><td className="px-4 py-3 text-slate-500" colSpan={8}>No credential profiles yet.</td></tr>}
-                        {profiles.map((p) => (
+                        {!loading && profiles.length > 0 && shown.length === 0 && <tr><td className="px-4 py-3 text-slate-500" colSpan={8}>No matches.</td></tr>}
+                        {shown.map((p) => (
                             <tr key={p.id}>
                                 <td className="px-4 py-3 font-medium text-slate-800">{p.name}</td>
                                 <td className="px-4 py-3 text-slate-600">{p.description}</td>
                                 <td className="px-4 py-3">{p.username}</td>
-                                <td className="px-4 py-3">{p.has_password ? 'Yes' : 'No'}</td>
-                                <td className="px-4 py-3">{p.has_enable_secret ? 'Yes' : 'No'}</td>
+                                <td className="px-4 py-3">{yesNo(p.has_password)}</td>
+                                <td className="px-4 py-3">{yesNo(p.has_enable_secret)}</td>
                                 <td className="px-4 py-3">{p.nas_count}</td>
                                 <td className="px-4 py-3 text-slate-500">{p.updated_at ? new Date(p.updated_at).toLocaleString() : ''}</td>
                                 {canWrite && (

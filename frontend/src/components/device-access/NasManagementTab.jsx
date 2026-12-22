@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Download } from 'lucide-react';
 import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
 
 const PAGE = 25;
+const SEARCH_DEBOUNCE_MS = 300;
 const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm';
 
 function Field({ id, label, children }) {
@@ -297,20 +298,34 @@ function NasManagementTab({ onError }) {
     const [profiles, setProfiles] = useState([]);
     const [categoryId, setCategoryId] = useState('');
     const [page, setPage] = useState(0);
+    const [search, setSearch] = useState(''); // what the box shows
+    const [query, setQuery] = useState(''); // what the server was asked
+    const lastRequest = useRef(0);
     const [editing, setEditing] = useState(null);
 
     const load = useCallback(async () => {
+        const request = ++lastRequest.current; // only the newest answer is shown
         try {
             const params = { skip: page * PAGE, limit: PAGE };
             if (categoryId) params.category_id = categoryId;
-            setData(await DeviceAccessService.listNas(params));
+            if (query) params.q = query;
+            const fresh = await DeviceAccessService.listNas(params);
+            if (request !== lastRequest.current) return;
+            setData(fresh);
             onError(null);
         } catch (err) {
+            if (request !== lastRequest.current) return;
             onError(errorDetail(err, 'Could not load NAS management data'));
         }
-    }, [categoryId, page, onError]);
+    }, [categoryId, page, query, onError]);
 
     useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+        const text = search.trim();
+        if (text === query) return undefined;
+        const timer = setTimeout(() => { setQuery(text); setPage(0); }, SEARCH_DEBOUNCE_MS);
+        return () => clearTimeout(timer);
+    }, [search, query]);
     useEffect(() => {
         DeviceAccessService.listCategories().then(setCategories).catch(() => setCategories([]));
         DeviceAccessService.listProfiles().then(setProfiles).catch(() => setProfiles([]));
@@ -328,6 +343,9 @@ function NasManagementTab({ onError }) {
                     <option value="">All categories</option>
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
+                <input type="search" aria-label="Search NAS" maxLength={128} value={search} onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name, IP, vendor, model, profile…"
+                    className="flex-1 max-w-md border border-slate-300 rounded-lg px-3 py-2 text-sm" />
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
@@ -358,7 +376,7 @@ function NasManagementTab({ onError }) {
                                 </td>
                             </tr>
                         ))}
-                        {data.items.length === 0 && <tr><td colSpan={12} className="px-4 py-3 text-slate-500">No NAS found.</td></tr>}
+                        {data.items.length === 0 && <tr><td colSpan={12} className="px-4 py-3 text-slate-500">{query ? 'No matches.' : 'No NAS found.'}</td></tr>}
                     </tbody>
                 </table>
             </div>
