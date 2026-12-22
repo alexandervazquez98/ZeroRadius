@@ -107,6 +107,68 @@ describe('Automation', () => {
     expect(await screen.findByRole('region', { name: 'Run detail' })).toHaveTextContent('Run #8')
   })
 
+  const many = [
+    { ...nasItems[0], category_id: 1, category_name: 'Core' },
+    { ...nasItems[0], nas_id: 11, nasname: '10.0.0.11', shortname: 'tower-a', model: 'moxa', category_id: 2, category_name: 'Towers' },
+    { ...nasItems[0], nas_id: 12, nasname: '10.0.0.12', shortname: 'tower-b', category_id: 2, category_name: 'Towers' },
+  ]
+  const openForm = async (items = many) => {
+    server.use(http.get('/api/device-access/nas', () => HttpResponse.json({ items, total: items.length })))
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    const form = within(await screen.findByRole('form', { name: 'Run playbook' }))
+    await form.findByLabelText(new RegExp(items[0].shortname))
+    return form
+  }
+
+  it('filters the devices by category and text, and selects all the ones shown', async () => {
+    const form = await openForm()
+    fireEvent.change(form.getByLabelText('Device category'), { target: { value: '2' } })
+    expect(form.queryByLabelText(/sw-core/)).toBeNull()
+    fireEvent.click(form.getByRole('button', { name: 'Select all shown (2)' }))
+    expect(form.getByText('2 selected')).toBeInTheDocument()
+
+    fireEvent.change(form.getByLabelText('Search devices'), { target: { value: 'MOXA' } })
+    expect(form.queryByLabelText(/tower-b/)).toBeNull()
+    expect(form.getByText('2 selected, 1 hidden by the filters')).toBeInTheDocument()
+
+    fireEvent.change(form.getByLabelText('Purpose'), { target: { value: 'audit' } })
+    fireEvent.click(form.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(posted[0].nas_ids).toEqual([11, 12]))
+  })
+
+  it('selects every device without filters and can clear the selection', async () => {
+    const form = await openForm()
+    fireEvent.click(form.getByRole('button', { name: 'Select all shown (3)' }))
+    expect(form.getByText('3 selected')).toBeInTheDocument()
+    fireEvent.click(form.getByRole('button', { name: 'Clear selection' }))
+    expect(form.getByText('0 selected')).toBeInTheDocument()
+  })
+
+  it('does not run on more devices than one run allows', async () => {
+    const form = await openForm(Array.from({ length: 101 }, (_, i) => ({ ...nasItems[0], nas_id: i + 1, shortname: `box-${i + 1}x` })))
+    fireEvent.click(form.getByRole('button', { name: 'Select all shown (101)' }))
+    fireEvent.change(form.getByLabelText('Purpose'), { target: { value: 'audit' } })
+    expect(form.getByText(/at most 100 devices/)).toBeInTheDocument()
+    expect(form.getByRole('button', { name: 'Run' })).toBeDisabled()
+  })
+
+  it('names the devices of each run and searches the runs on the server', async () => {
+    const queries = []
+    server.use(http.get('/api/automation/runs', ({ request }) => {
+      const q = new URL(request.url).searchParams.get('q')
+      queries.push(q)
+      return HttpResponse.json(q === 'zzz' ? { total: 0, items: [] }
+        : { total: 1, items: [run({ target_nas_ids: [1, 2, 3, 4, 5], target_names: ['a1', 'b2', 'c3', 'd4', 'e5'] })] })
+    }))
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    const cell = await screen.findByText('a1, b2, c3 +2 more')
+    expect(cell).toHaveAttribute('title', 'a1, b2, c3, d4, e5')
+    fireEvent.change(screen.getByLabelText('Search runs'), { target: { value: ' d4 ' } })
+    await waitFor(() => expect(queries.at(-1)).toBe('d4'))
+    fireEvent.change(screen.getByLabelText('Search runs'), { target: { value: 'zzz' } })
+    expect(await screen.findByText('No matches.')).toBeInTheDocument()
+  })
+
   it('shows the refusal of the backend', async () => {
     server.use(http.post('/api/automation/runs', () =>
       HttpResponse.json({ detail: 'Automation runs only on the primary node' }, { status: 409 })))

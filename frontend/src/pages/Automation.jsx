@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, RefreshCw } from 'lucide-react';
 import AutomationService, { errorDetail } from '../services/automation';
 import { useAuth } from '../context/AuthContext';
+import useDebouncedSearch from '../hooks/useDebouncedSearch';
 
 const PAGE_SIZE = 25;
+const MAX_TARGETS = 100; // per run, as in the API
+const NAMES_SHOWN = 3;
 const PLAYBOOKS = [{ value: 'zr_show_version', label: 'zr_show_version: show the software version' }];
 const inputCls = 'border border-slate-300 rounded-lg px-3 py-2 text-sm';
 const STATE_CLS = {
@@ -21,11 +24,22 @@ function Badge({ state }) {
     return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATE_CLS[state] || STATE_CLS.pending}`}>{state}</span>;
 }
 
+function Targets({ run }) {
+    const names = run.target_names || [];
+    if (names.length === 0) return run.target_nas_ids.length;
+    const more = names.length - NAMES_SHOWN;
+    return <span title={names.join(', ')}>{names.slice(0, NAMES_SHOWN).join(', ')}{more > 0 ? ` +${more} more` : ''}</span>;
+}
+
+const deviceText = (n) => [n.shortname, n.nasname, n.effective_mgmt_ip, n.vendor, n.model, n.category_name].filter(Boolean).join('\n').toLowerCase();
+
 function RunForm({ onCreated }) {
     const [nas, setNas] = useState([]);
     const [playbook, setPlaybook] = useState(PLAYBOOKS[0].value);
     const [selected, setSelected] = useState([]);
     const [purpose, setPurpose] = useState('');
+    const [categoryId, setCategoryId] = useState('');
+    const [search, setSearch] = useState('');
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
 
@@ -36,6 +50,16 @@ function RunForm({ onCreated }) {
     }, []);
 
     const toggle = (id) => setSelected((cur) => (cur.includes(id) ? cur.filter((i) => i !== id) : [...cur, id]));
+
+    const categories = useMemo(() => {
+        const found = new Map(nas.filter((n) => n.category_id).map((n) => [n.category_id, n.category_name]));
+        return [...found].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+    }, [nas]);
+    const text = search.trim().toLowerCase();
+    const shown = nas.filter((n) => (!categoryId || n.category_id === Number(categoryId)) && deviceText(n).includes(text));
+    const shownIds = new Set(shown.map((n) => n.nas_id));
+    const hidden = selected.filter((id) => !shownIds.has(id)).length;
+    const tooMany = selected.length > MAX_TARGETS;
 
     const submit = async (e) => {
         e.preventDefault();
@@ -69,17 +93,33 @@ function RunForm({ onCreated }) {
             </label>
             <fieldset className="text-sm text-slate-600">
                 <legend className="mb-1">Target devices</legend>
+                <div className="flex flex-wrap items-center gap-3 mb-2">
+                    <select aria-label="Device category" className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+                        <option value="">All categories</option>
+                        {categories.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                    </select>
+                    {/* Enter here would send the form. */}
+                    <input type="search" aria-label="Search devices" placeholder="Search name, IP, vendor, model…" className={inputCls}
+                        value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
+                    <button type="button" disabled={shown.length === 0} onClick={() => setSelected((cur) => [...new Set([...cur, ...shownIds])])}
+                        className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50">Select all shown ({shown.length})</button>
+                    <button type="button" disabled={selected.length === 0} onClick={() => setSelected([])}
+                        className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50">Clear selection</button>
+                    <span>{selected.length} selected{hidden > 0 ? `, ${hidden} hidden by the filters` : ''}</span>
+                </div>
+                {tooMany && <p className="mb-2 text-amber-700">A run takes at most {MAX_TARGETS} devices: run it in several parts.</p>}
                 <div className="max-h-48 overflow-auto grid grid-cols-1 md:grid-cols-2 gap-1">
-                    {nas.map((n) => (
+                    {shown.map((n) => (
                         <label key={n.nas_id} className="flex items-center gap-2">
                             <input type="checkbox" checked={selected.includes(n.nas_id)} onChange={() => toggle(n.nas_id)} />
                             {n.shortname || n.nasname} <span className="text-slate-400">({n.model})</span>
                         </label>
                     ))}
                     {nas.length === 0 && <span className="text-slate-400">No device with a supported platform and credentials.</span>}
+                    {nas.length > 0 && shown.length === 0 && <span className="text-slate-400">No device matches the filters.</span>}
                 </div>
             </fieldset>
-            <button type="submit" disabled={busy || selected.length === 0 || !purpose.trim()}
+            <button type="submit" disabled={busy || selected.length === 0 || tooMany || !purpose.trim()}
                 className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm bg-blue-600 text-white disabled:opacity-50">
                 <Play size={14} /> Run
             </button>
@@ -120,17 +160,25 @@ function Automation() {
     const { role } = useAuth();
     const [data, setData] = useState(null);
     const [page, setPage] = useState(0);
+    const { search, setSearch, query } = useDebouncedSearch(setPage);
+    const lastRequest = useRef(0);
     const [detail, setDetail] = useState(null);
     const [error, setError] = useState(null);
 
     const load = useCallback(async () => {
+        const request = ++lastRequest.current; // only the newest answer is shown
+        const params = { skip: page * PAGE_SIZE, limit: PAGE_SIZE };
+        if (query) params.q = query;
         try {
-            setData(await AutomationService.listRuns({ skip: page * PAGE_SIZE, limit: PAGE_SIZE }));
+            const fresh = await AutomationService.listRuns(params);
+            if (request !== lastRequest.current) return;
+            setData(fresh);
             setError(null);
         } catch (err) {
+            if (request !== lastRequest.current) return;
             setError(errorDetail(err, 'Could not load the runs'));
         }
-    }, [page]);
+    }, [page, query]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -160,6 +208,8 @@ function Automation() {
             {role === 'superadmin' && <RunForm onCreated={created} />}
 
             <div className="flex items-center gap-4">
+                <input type="search" aria-label="Search runs" maxLength={128} value={search} onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search device, playbook, purpose, user, state or #run…" className={`${inputCls} flex-1 max-w-md`} />
                 <button type="button" onClick={load} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200">
                     <RefreshCw size={14} /> Refresh
                 </button>
@@ -169,7 +219,7 @@ function Automation() {
                 <table className="w-full text-sm bg-white rounded-xl border border-slate-200">
                     <thead>
                         <tr className="text-left text-slate-500">
-                            <th className="p-2">Run</th><th>State</th><th>Playbook</th><th>Requested by</th><th>Targets</th><th>Created</th><th>Finished</th>
+                            <th className="p-2">Run</th><th>State</th><th>Playbook</th><th>Requested by</th><th>Devices</th><th>Created</th><th>Finished</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -181,13 +231,13 @@ function Automation() {
                                 <td><Badge state={r.state} /></td>
                                 <td>{r.playbook}</td>
                                 <td>{r.requested_by}</td>
-                                <td>{r.target_nas_ids.length}</td>
+                                <td className="pr-2"><Targets run={r} /></td>
                                 <td>{when(r.created_at)}</td>
                                 <td>{when(r.finished_at)}</td>
                             </tr>
                         ))}
                         {data.items.length === 0 && (
-                            <tr><td colSpan={7} className="p-4 text-center text-slate-400">No runs yet.</td></tr>
+                            <tr><td colSpan={7} className="p-4 text-center text-slate-400">{query ? 'No matches.' : 'No runs yet.'}</td></tr>
                         )}
                     </tbody>
                 </table>

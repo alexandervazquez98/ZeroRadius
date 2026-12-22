@@ -47,6 +47,7 @@ from app.schemas.schemas import (
     NasManagementList,
     NasManagementOut,
     NasManagementRowWarning,
+    ServiceAccountOut,
 )
 from app.services import ansible_engine
 from app.services.audit import log_audit
@@ -56,6 +57,7 @@ from app.services.device_access import (
     effective_mgmt_ip,
     effective_port,
     radius_password,
+    service_accounts,
 )
 from app.services.modules import require_module
 from app.services.update_orders import naive_utc
@@ -175,6 +177,17 @@ async def list_credential_profiles(
         await db.execute(select(CredentialProfile).order_by(CredentialProfile.name))
     ).scalars().all()
     return [_profile_out(p, counts.get(p.id, 0)) for p in profiles]
+
+
+@router.get("/service-accounts", response_model=list[ServiceAccountOut])
+@limiter.limit("60/minute")
+async def list_service_accounts(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.SUPERADMIN),
+):
+    """RADIUS users to choose from in a profile. Never returns a password."""
+    return [ServiceAccountOut(username=u, problem=p) for u, p in await service_accounts(db)]
 
 
 @router.post("/credential-profiles", response_model=CredentialProfileOut, status_code=201)
@@ -380,19 +393,31 @@ def _joined():
     )
 
 
-def _search(q: str):
-    """Case-insensitive substring match on what the NAS table shows; never on a secret."""
-    pattern = f"%{_escape_like(q)}%"
-    port = case(
+# Searchable columns, never a secret. Also used by the Config Backup page.
+NAS_COLUMNS = (Nas.shortname, Nas.nasname, NasCategory.name)
+MANAGEMENT_COLUMNS = (
+    NasManagement.vendor,
+    NasManagement.model,
+    NasManagement.mgmt_ip,
+    NasManagement.protocol,
+    case(
         (NasManagement.port.is_not(None), cast(NasManagement.port, String(5))),
         (NasManagement.protocol == "telnet", "23"),
         (NasManagement.protocol == "ssh", "22"),
-    )
-    columns = (
-        Nas.shortname, Nas.nasname, NasCategory.name, NasManagement.vendor, NasManagement.model,
-        NasManagement.mgmt_ip, NasManagement.protocol, port, CredentialProfile.name,
-    )
-    matches = [column.ilike(pattern, escape="\\") for column in columns]
+    ),
+    CredentialProfile.name,
+)
+
+
+def contains(q: str, columns) -> list:
+    """One case-insensitive substring condition per column."""
+    pattern = f"%{_escape_like(q)}%"
+    return [column.ilike(pattern, escape="\\") for column in columns]
+
+
+def _search(q: str):
+    """Match on what the NAS table shows."""
+    matches = contains(q, NAS_COLUMNS + MANAGEMENT_COLUMNS)
     # The backup column shows Yes or No: only the whole word selects it.
     if q.lower() in ("yes", "no"):
         matches.append(and_(NasManagement.nas_id.is_not(None),
@@ -520,24 +545,31 @@ async def delete_nas_management(
 
 @router.post("/nas/bulk", response_model=NasManagementBulkResult)
 @limiter.limit("10/minute")
-async def bulk_by_category(
+async def bulk_assign(
     request: Request,
     body: NasManagementBulk,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(*ADMINS),
 ):
-    """Apply the given fields to every NAS of a category. Omitted fields keep
-    their value; NAS without management data need ``vendor`` and ``model``."""
-    if await db.get(NasCategory, body.category_id) is None:
-        raise HTTPException(status_code=422, detail="category_id not found")
+    """Apply the given fields to every NAS of a category, or to the chosen NAS.
+    Omitted fields keep their value; NAS without management data need ``vendor``
+    and ``model``."""
+    if body.nas_ids is None:
+        if await db.get(NasCategory, body.category_id) is None:
+            raise HTTPException(status_code=422, detail="category_id not found")
+        nas_ids = list(
+            (await db.execute(select(Nas.id).where(Nas.category_id == body.category_id))).scalars()
+        )
+    else:
+        nas_ids = list(dict.fromkeys(body.nas_ids))
+        known = set((await db.execute(select(Nas.id).where(Nas.id.in_(nas_ids)))).scalars())
+        if unknown := [i for i in nas_ids if i not in known]:
+            raise HTTPException(status_code=422, detail=f"Unknown NAS: {unknown[:20]}")
     await _check_profile(db, body.credential_profile_id)
-    fields = body.model_dump(exclude={"category_id"}, exclude_unset=True)
+    fields = body.model_dump(exclude={"category_id", "nas_ids"}, exclude_unset=True)
     for field in _BULK_NOT_NULL:
         if field in fields and fields[field] is None:
             raise HTTPException(status_code=422, detail=f"{field} cannot be null")
-    nas_ids = (
-        await db.execute(select(Nas.id).where(Nas.category_id == body.category_id))
-    ).scalars().all()
     existing = {
         m.nas_id: m
         for m in (
@@ -548,7 +580,7 @@ async def bulk_by_category(
     if missing and not (fields.get("vendor") and fields.get("model")):
         raise HTTPException(
             status_code=422,
-            detail=f"{len(missing)} NAS of the category have no management data: vendor and model are required",
+            detail=f"{len(missing)} {'NAS of the category' if body.nas_ids is None else 'of the NAS'} have no management data: vendor and model are required",
         )
     now = naive_utc()
     for nas_id in nas_ids:
@@ -564,10 +596,15 @@ async def bulk_by_category(
     await log_audit(
         db,
         admin_user=current_user.username,
-        action="nas_management_bulk_category",
+        action="nas_management_bulk_category" if body.nas_ids is None else "nas_management_bulk_selection",
         table_affected="nas_management",
-        target_user=f"category {body.category_id}",
-        new_value={**fields, "created": result.created, "updated": result.updated},
+        target_user=f"category {body.category_id}" if body.nas_ids is None else f"{len(nas_ids)} NAS",
+        new_value={
+            **fields,
+            **({} if body.nas_ids is None else {"nas_ids": nas_ids}),
+            "created": result.created,
+            "updated": result.updated,
+        },
         commit=False,
     )
     await db.commit()

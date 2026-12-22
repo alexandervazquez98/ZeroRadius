@@ -173,6 +173,50 @@ describe('credential profiles', () => {
 })
 
 describe('profiles that use a RADIUS user', () => {
+  beforeEach(() => {
+    server.use(http.get('/api/device-access/service-accounts', () => HttpResponse.json([
+      { username: 'svc-user', problem: null },
+      { username: 'svc-md5', problem: 'stored as MD5-Password' },
+    ])))
+  })
+
+  const openRadiusForm = async () => {
+    render(<DeviceAccess />)
+    await screen.findByText('core-switches')
+    fireEvent.click(screen.getByRole('button', { name: 'New profile' }))
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'typed-before' } })
+    fireEvent.change(screen.getByLabelText('Password source'), { target: { value: 'radius' } })
+  }
+
+  it('lists the service accounts and disables the ones that cannot be used', async () => {
+    await openRadiusForm()
+    expect(await screen.findByRole('option', { name: 'svc-user' })).toBeEnabled()
+    expect(screen.getByRole('option', { name: 'svc-md5 — stored as MD5-Password' })).toBeDisabled()
+    expect(screen.getByLabelText('RADIUS username')).toHaveValue('')
+    expect(screen.getByLabelText('RADIUS username')).toBeRequired()
+  })
+
+  it('explains what to do when there is no service account', async () => {
+    server.use(http.get('/api/device-access/service-accounts', () => HttpResponse.json([])))
+    await openRadiusForm()
+    expect(await screen.findByText(/No service accounts yet/)).toBeInTheDocument()
+  })
+
+  it('lets the username be typed when the list cannot be loaded', async () => {
+    server.use(http.get('/api/device-access/service-accounts', () => new HttpResponse(null, { status: 500 })))
+    await openRadiusForm()
+    await waitFor(() => expect(screen.getByLabelText('RADIUS username').tagName).toBe('INPUT'))
+  })
+
+  it('keeps the saved user when it is no longer a service account', async () => {
+    server.use(http.get('/api/device-access/credential-profiles', () =>
+      HttpResponse.json([{ ...profile, username: 'svc-gone', source: 'radius', has_password: false }])))
+    render(<DeviceAccess />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit core-switches' }))
+    expect(await screen.findByRole('option', { name: 'svc-gone — not a service account' })).toBeInTheDocument()
+    expect(screen.getByLabelText('RADIUS username')).toHaveValue('svc-gone')
+  })
+
   it('creates one without asking for a password', async () => {
     render(<DeviceAccess />)
     await screen.findByText('core-switches')
@@ -180,6 +224,7 @@ describe('profiles that use a RADIUS user', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'svc' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'typed-before' } })
     fireEvent.change(screen.getByLabelText('Password source'), { target: { value: 'radius' } })
+    await screen.findByRole('option', { name: 'svc-user' })
     fireEvent.change(screen.getByLabelText('RADIUS username'), { target: { value: 'svc-user' } })
     expect(screen.queryByLabelText('Password')).toBeNull()
     expect(screen.getByText(/zr-service-accounts/)).toBeInTheDocument()
@@ -250,25 +295,85 @@ describe('NAS management', () => {
     })
   })
 
-  it('suggests the automation platforms first, then other Oxidized models, and keeps free text', async () => {
+  const optionsOf = (label) => [...screen.getByLabelText(label).options].map((o) => o.value)
+
+  it('offers the known vendors and only the models of the chosen one', async () => {
     await openNasTab()
     fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.2' }))
-    const input = screen.getByLabelText('Model')
-    const options = [...document.getElementById(input.getAttribute('list')).options].map((o) => o.value)
-    expect(options.slice(0, 5)).toEqual(PLATFORMS)
-    expect(options).toContain('aosw')
-    expect(new Set(options).size).toBe(options.length)
-    expect(screen.queryByText(UNSUPPORTED)).toBeNull()
+    expect(optionsOf('Vendor')).toEqual(['', 'cisco', 'aruba', 'mikrotik', 'moxa', 'cambium', '__other__'])
 
-    fireEvent.change(input, { target: { value: 'EDS' } })
+    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'cisco' } })
+    expect(optionsOf('Model')).toEqual(['', 'ios', 'nxos', 'iosxr', 'asa', '__other__'])
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'ios' } })
+    expect(screen.queryByText(UNSUPPORTED)).toBeNull()
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'asa' } })
     expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument()
-    fireEvent.change(input, { target: { value: ' Moxa ' } })
-    expect(screen.queryByText(UNSUPPORTED)).toBeNull()
 
-    fireEvent.change(input, { target: { value: 'EDS' } })
+    // The only model of a vendor is chosen for it, and no model of another vendor stays.
     fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'moxa' } })
+    expect(screen.getByLabelText('Model')).toHaveValue('moxa')
+    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'aruba' } })
+    expect(screen.getByLabelText('Model')).toHaveValue('')
+  })
+
+  it('still accepts a vendor and a model outside the list, on purpose', async () => {
+    await openNasTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.2' }))
+    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: '__other__' } })
+    fireEvent.change(screen.getByLabelText('Other vendor'), { target: { value: 'juniper' } })
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: '__other__' } })
+    fireEvent.change(screen.getByLabelText('Other model'), { target: { value: 'junos' } })
+    expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(bodies.nasPut).toMatchObject({ model: 'EDS' }))
+    await waitFor(() => expect(bodies.nasPut).toMatchObject({ vendor: 'juniper', model: 'junos' }))
+  })
+
+  it('shows saved values: another case of a known vendor, and unknown ones as typed', async () => {
+    server.use(http.get('/api/device-access/nas', () => HttpResponse.json({ total: 3, automation_platforms: PLATFORMS, items: [
+      nasRows[1], { ...nasRows[0], vendor: 'Moxa', model: 'moxa' },
+      { ...nasRows[0], nas_id: 5, nasname: '10.0.0.5', vendor: 'juniper', model: 'junos' }] })))
+    await openNasTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.1' }))
+    expect(screen.getByLabelText('Vendor')).toHaveValue('moxa')
+    expect(screen.getByLabelText('Model')).toHaveValue('moxa')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.5' }))
+    expect(screen.getByLabelText('Other vendor')).toHaveValue('juniper')
+    expect(screen.getByLabelText('Other model')).toHaveValue('junos')
+  })
+
+  it('assigns vendor, model and profile to the selected NAS', async () => {
+    await openNasTab()
+    fireEvent.click(screen.getByLabelText('Select 10.0.0.2'))
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select this page'))
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Bulk category')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Bulk vendor'), { target: { value: 'cisco' } })
+    fireEvent.change(screen.getByLabelText('Bulk model'), { target: { value: 'ios' } })
+    fireEvent.change(screen.getByLabelText('Bulk credential profile'), { target: { value: '7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 selected NAS' }))
+
+    await waitFor(() => expect(bodies.bulk).toEqual({ nas_ids: [2, 1], vendor: 'cisco', model: 'ios', credential_profile_id: 7 }))
+    expect(await screen.findByText(/Updated: 2/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(screen.getByLabelText('Bulk category')).toBeInTheDocument()
+  })
+
+  it('selects every NAS that matches the filters, not only the page', async () => {
+    const all = Array.from({ length: 230 }, (_, i) => ({ ...nasRows[1], nas_id: i + 1, nasname: `10.1.0.${i}`, shortname: i ? `n-${i}` : 'sw-edge' }))
+    const queries = []
+    server.use(http.get('/api/device-access/nas', ({ request }) => {
+      const p = Object.fromEntries(new URL(request.url).searchParams)
+      queries.push(p)
+      return HttpResponse.json({ items: all.slice(Number(p.skip), Number(p.skip) + Number(p.limit)), total: 230, automation_platforms: PLATFORMS })
+    }))
+    await openNasTab()
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: 'n' } })
+    await waitFor(() => expect(queries.at(-1).q).toBe('n'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Select all 230' }))
+    expect(await screen.findByText('230 selected')).toBeInTheDocument()
+    expect(queries.at(-1)).toEqual({ skip: '200', limit: '200', q: 'n' })
   })
 
   it('shows in the table which NAS the automation engine can use and why not', async () => {
@@ -342,7 +447,7 @@ describe('NAS management', () => {
     await waitFor(() => expect(bodies.bulk).toMatchObject({ category_id: 1, vendor: 'cambium' }))
     expect(await screen.findByText(/Updated: 2/)).toHaveTextContent('Created: 3')
     expect(screen.getByText(`eds: ${UNSUPPORTED}`)).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Bulk model'), { target: { value: 'EDS' } })
+    fireEvent.change(screen.getByLabelText('Bulk model'), { target: { value: 'cambiumepmp' } })
     expect(screen.getByText(UNSUPPORTED)).toBeInTheDocument()
   })
 

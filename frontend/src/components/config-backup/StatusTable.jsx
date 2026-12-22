@@ -20,7 +20,7 @@ function When({ value, empty = '—' }) {
     return <span title={utcTime(value)}>{dayjs.utc(value).fromNow()}</span>;
 }
 
-function StatusTable({ items }) {
+function StatusTable({ items, emptyText = 'No NAS to show.' }) {
     const heads = ['NAS', 'Category', 'Last success', 'Last attempt', 'Status', 'Last error', 'Commit', ''];
     return (
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
@@ -61,7 +61,7 @@ function StatusTable({ items }) {
                         );
                     })}
                     {items.length === 0 && (
-                        <tr><td colSpan={heads.length} className="px-4 py-6 text-center text-slate-500">No NAS to show.</td></tr>
+                        <tr><td colSpan={heads.length} className="px-4 py-6 text-center text-slate-500">{emptyText}</td></tr>
                     )}
                 </tbody>
             </table>

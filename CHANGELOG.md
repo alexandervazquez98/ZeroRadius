@@ -11,6 +11,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the service account from a list** ([#321](https://github.com/alexandervazquez98/ZeroRadius/issues/321)). A credential profile that uses a RADIUS user now lists the users allowed as service accounts, and says why one cannot be used, instead of asking for the name.
+- **Search on the Config Backup page** ([#322](https://github.com/alexandervazquez98/ZeroRadius/issues/322)). Matches part of any field of a NAS: name, address, category, status, error and commit, and for admins also vendor, model, management IP, protocol, port and credential profile. It covers every page and combines with the filters.
+- **Assign vendor, model, credential profile and backup to selected NAS** ([#321](https://github.com/alexandervazquez98/ZeroRadius/issues/321)). Device Access → NAS management has checkboxes and **Select all** for every NAS that matches the filters, on all pages.
+- **Category filter, search and Select all in the Automation run form** ([#323](https://github.com/alexandervazquez98/ZeroRadius/issues/323)), and a search box for the runs.
+
+### Changed
+
+- **Vendor and model are chosen from a list** ([#321](https://github.com/alexandervazquez98/ZeroRadius/issues/321)) of supported devices in Device Access, and each vendor offers only its models. *Other…* still accepts any value.
+- **The Automation runs name their devices** ([#323](https://github.com/alexandervazquez98/ZeroRadius/issues/323)) instead of showing only how many there were.
+
 ---
 
 ## [v1.17.0] - 2026-12-22

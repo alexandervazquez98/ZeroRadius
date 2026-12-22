@@ -97,6 +97,24 @@ async def radius_password(db: AsyncSession, username: str) -> str:
     return value
 
 
+async def service_accounts(db: AsyncSession) -> list[tuple[str, Optional[str]]]:
+    """RADIUS users a profile may point at, each with what stops its use, or None."""
+    names = await db.execute(
+        select(RadUserGroup.username)
+        .where(RadUserGroup.groupname == SERVICE_ACCOUNT_GROUP)
+        .distinct()
+        .order_by(RadUserGroup.username)
+    )
+    accounts: list[tuple[str, Optional[str]]] = []
+    for username in names.scalars().all():
+        try:
+            await radius_password(db, username)
+            accounts.append((username, None))
+        except CredentialsUnavailable as exc:
+            accounts.append((username, str(exc)))
+    return accounts
+
+
 async def resolve_credentials(db: AsyncSession, profile: CredentialProfile) -> Credentials:
     """Credentials of a profile, whatever its source. The caller audits the read."""
     vault = get_vault()

@@ -10,6 +10,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.limiter import limiter
 from app.models.models import (
     AppAuditLog,
     CredentialProfile,
@@ -824,3 +825,48 @@ async def test_service_read_after_profile_vanishes_fails_cleanly(maker, enabled)
     async with maker() as db:
         with pytest.raises(NoCredentials):
             await reveal_credentials(db, nas_id, actor="t", purpose="p")
+
+
+# ── bulk assignment to chosen NAS ─────────────────────────────────────────────
+
+
+async def test_bulk_by_selection_changes_only_those_nas(async_client, superadmin_token, admin_token, maker, enabled):
+    pid = (await create_profile(async_client, superadmin_token)).json()["id"]
+    a, b, other = [await make_nas(maker, f"192.0.2.{n}") for n in (76, 77, 78)]
+    await async_client.put(f"/device-access/nas/{a}", json={"vendor": "aruba", "model": "aoscx",
+                           "protocol": "ssh", "port": 2200, "backup_enabled": False}, headers=auth(admin_token))
+
+    resp = await async_client.post("/device-access/nas/bulk", json={"nas_ids": [a, b, b], "vendor": "cisco",
+                                   "model": "ios", "credential_profile_id": pid}, headers=auth(admin_token))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"created": 1, "updated": 1, "warnings": []}
+    async with maker() as db:
+        ma, mb = await db.get(NasManagement, a), await db.get(NasManagement, b)
+        assert (ma.vendor, ma.model, ma.port, ma.credential_profile_id) == ("cisco", "ios", 2200, pid)
+        assert (mb.vendor, mb.model, mb.credential_profile_id, mb.backup_enabled) == ("cisco", "ios", pid, False)
+        assert await db.get(NasManagement, other) is None
+        entry = (await db.execute(select(AppAuditLog).where(
+            AppAuditLog.action == "nas_management_bulk_selection").order_by(AppAuditLog.id.desc()))).scalars().first()
+        assert entry.target_user == "2 NAS"
+        assert json.loads(entry.new_value)["nas_ids"] == [a, b]
+
+
+async def test_bulk_needs_vendor_and_model_for_selected_nas_without_data(async_client, admin_token, maker, enabled):
+    a = await make_nas(maker, "192.0.2.76")
+    resp = await async_client.post("/device-access/nas/bulk", json={"nas_ids": [a], "backup_enabled": True},
+                                   headers=auth(admin_token))
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "1 of the NAS have no management data: vendor and model are required"
+
+
+async def test_bulk_takes_a_category_or_a_selection(async_client, admin_token, maker, enabled):
+    limiter.reset()  # the other bulk tests spend the 10 requests per minute
+    cat = await make_category(maker)
+    a = await make_nas(maker, "192.0.2.76", category_id=cat)
+    fields = {"vendor": "cisco", "model": "ios"}
+    for target in ({}, {"category_id": cat, "nas_ids": [a]}, {"nas_ids": []}, {"nas_ids": [a, 99999999]}):
+        resp = await async_client.post("/device-access/nas/bulk", json={**target, **fields}, headers=auth(admin_token))
+        assert resp.status_code == 422, target
+    async with maker() as db:
+        assert await db.get(NasManagement, a) is None

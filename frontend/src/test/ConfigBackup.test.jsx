@@ -86,6 +86,25 @@ describe('ConfigBackup', () => {
     expect(queries.at(-1).get('limit')).toBe('25')
   })
 
+  it('searches on the server, from the first page, together with the filters', async () => {
+    server.use(http.get('/api/config-backup/status', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      queries.push(params)
+      return HttpResponse.json(params.get('q') === 'nothing' ? respond({ items: [], total: 0 }) : respond({ total: 60 }))
+    }))
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-core')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(queries.at(-1).get('skip')).toBe('25'))
+    fireEvent.click(screen.getByLabelText('Only stale'))
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: ' cisco ' } })
+    await waitFor(() => expect(queries.at(-1).get('q')).toBe('cisco'))
+    expect(queries.at(-1).get('skip')).toBe('0')
+    expect(queries.at(-1).get('stale')).toBe('true')
+    fireEvent.change(screen.getByLabelText('Search NAS'), { target: { value: 'nothing' } })
+    expect(await screen.findByText('No matches.')).toBeInTheDocument()
+  })
+
   it('shows "Never" without a success and the error text of a failure', async () => {
     render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
     await screen.findByText('sw-new')

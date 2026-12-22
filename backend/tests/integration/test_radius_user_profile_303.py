@@ -481,3 +481,40 @@ async def test_a_name_without_password_stops_being_a_service_account(
     async with maker() as db:
         await db.execute(delete(RadCheck).where(RadCheck.username == "svc-303-new"))
         await db.commit()
+
+
+# ── choosing the RADIUS user in the profile form ──────────────────────────────
+
+ACCOUNTS = "/device-access/service-accounts"
+
+
+async def test_service_accounts_lists_the_group_with_what_stops_each_one(async_client, superadmin_token, maker, on):
+    await radius_user(maker)
+    other = f"{USER}-person"
+    try:
+        async with maker() as db:
+            db.add(RadCheck(username=other, attribute="Cleartext-Password", op=":=", value=VAULT_PASSWORD))
+            await db.commit()
+        resp = await async_client.get(ACCOUNTS, headers=auth(superadmin_token))
+        assert resp.status_code == 200
+        assert resp.json() == [{"username": USER, "problem": None}]  # not the user outside the group
+        assert not any(s in resp.text for s in SECRETS)
+
+        await set_password(maker, attribute="MD5-Password")
+        resp = await async_client.get(ACCOUNTS, headers=auth(superadmin_token))
+        assert resp.json() == [{"username": USER, "problem": HASHED}]
+    finally:
+        async with maker() as db:
+            await db.execute(delete(RadCheck).where(RadCheck.username == other))
+            await db.commit()
+
+
+async def test_service_accounts_is_empty_without_members(async_client, superadmin_token, maker, on):
+    await radius_user(maker, group=False)
+    assert (await async_client.get(ACCOUNTS, headers=auth(superadmin_token))).json() == []
+
+
+@pytest.mark.parametrize("token", ["admin_token", "auditor_token"])
+async def test_service_accounts_only_for_who_edits_profiles(async_client, request, maker, on, token):
+    resp = await async_client.get(ACCOUNTS, headers=auth(request.getfixturevalue(token)))
+    assert resp.status_code == 403
