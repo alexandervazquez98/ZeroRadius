@@ -54,7 +54,15 @@ if args[0] == "compose":
         time.sleep(cfg["build_sleep"])
     elif "build" in args and cfg.get("build_fails"):
         code = 1
+    elif "config" in args:
+        if cfg.get("services_fails"):
+            code = 1
+        else:
+            # The banner scripts/start.sh prints before running compose.
+            out = "Linux detected - using host networking\n" + "\n".join(cfg.get("services", [])) + "\n"
     elif "up" in args:
+        named = [a for a in args if a in cfg.get("services", [])]
+        started = named or cfg.get("services", [])
         if "--no-build" in args:
             st["deployed"] = "old"
             if cfg.get("rollback_up_fails"):
@@ -62,6 +70,13 @@ if args[0] == "compose":
         else:
             st["deployed"] = "new"
             st["rev"] = cfg["new_rev"]
+            if cfg.get("core_up_fails") and "frontend" in started:
+                code = 1
+        # The backend stops the container of a disabled module while compose
+        # still waits for it (#313).
+        if cfg.get("module_disabled") and "--wait" in args and {{"ansible", "oxidized"}} & set(started):
+            sys.stderr.write("container radius-ansible exited (143)\n")
+            code = 1
         save()
 elif args[0] == "tag":
     pass
@@ -533,6 +548,67 @@ def test_failed_rollback_start_is_reported_as_failed(tmp_path):
     proc = node.run("--yes", "v1.1.0")
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert _result(proc).startswith("RESULT: failed: ")
+
+
+# ---------------------------------------------- module containers (#313) ---
+
+CORE_SERVICES = ["backend", "backup", "db", "frontend", "radius", "syslog"]
+NETDEVOPS_SERVICES = ["ansible", *CORE_SERVICES, "oxidized"]
+
+
+def _ups(node: Node) -> list[list[str]]:
+    return node.calls_with("compose", "up")
+
+
+def test_a_disabled_module_does_not_fail_a_good_deploy(tmp_path):
+    node = Node(tmp_path, services=NETDEVOPS_SERVICES, module_disabled=True)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"
+    waited, rest = _ups(node)
+    assert waited == ["compose", "up", "-d", "--wait", *CORE_SERVICES]
+    # The module containers still start on the new release.
+    assert rest == ["compose", "up", "-d"]
+
+
+def test_a_disabled_module_does_not_turn_a_rollback_into_a_failure(tmp_path):
+    node = Node(tmp_path, services=NETDEVOPS_SERVICES, module_disabled=True,
+                fail_on_new=["heartbeat"])
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert _result(proc).startswith("RESULT: rolled_back to v1.0.0: health check failed")
+    assert _ups(node)[-2:] == [
+        ["compose", "up", "-d", "--no-build", "--wait", *CORE_SERVICES],
+        ["compose", "up", "-d", "--no-build"],
+    ]
+    assert node.head == node.old_commit
+
+
+def test_a_core_service_that_does_not_start_still_rolls_back(tmp_path):
+    node = Node(tmp_path, services=NETDEVOPS_SERVICES, core_up_fails=True)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert _result(proc) == (
+        "RESULT: rolled_back to v1.0.0: start failed: docker compose up returned an error"
+    )
+    assert node.head == node.old_commit
+
+
+@pytest.mark.parametrize("cfg", [{"services": CORE_SERVICES}, {"services_fails": True}])
+def test_without_module_services_the_whole_stack_is_waited_for(tmp_path, cfg):
+    node = Node(tmp_path, **cfg)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _ups(node) == [["compose", "up", "-d", "--wait"]]
+    assert ("could not list the compose services" in proc.stdout) == ("services_fails" in cfg)
 
 
 def test_failed_build_leaves_the_running_version(tmp_path):

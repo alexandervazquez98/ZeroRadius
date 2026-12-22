@@ -12,7 +12,9 @@
 #      out unless DEPLOY_BACKUP_SYSLOG=yes).
 #   3. Tags the running images as rollback-v<running version>.
 #   4. Checks out the tag, builds, starts the backend first when there is a
-#      migration, then the rest (compose recreates only what changed).
+#      migration, then the rest (compose recreates only what changed). The
+#      containers of the optional modules are started but not waited for: the
+#      backend stops them while their module is disabled.
 #   5. Health gate, until DEPLOY_HEALTH_TIMEOUT: containers running and not
 #      unhealthy, backend /health ok and reporting the tag's version (the
 #      running process, not the bind-mounted files), Alembic at the release
@@ -60,6 +62,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 CONTAINERS=(radius-backend radius-frontend radius-server radius-syslog)
 GATE_CONTAINERS=(radius-db "${CONTAINERS[@]}")
+# Services of the optional modules (netdevops profile). The backend stops their
+# containers while the module is disabled, so their state is never waited for.
+MODULE_SERVICES=" oxidized ansible "
 
 usage() {
     echo "usage: scripts/deploy/deploy.sh [--dry-run] [--yes] vX.Y.Z" >&2
@@ -86,6 +91,28 @@ restore_latest() {
     for img in "${IMAGES[@]}"; do
         docker tag "$img:rollback-v$CURRENT" "$img:latest" || return 1
     done
+}
+
+# start_stack [UP_OPTION...]: starts every service and waits for the ones that
+# are not a module's; the module containers are started after them, without
+# waiting (#313). When compose cannot list the services, waits for all of them.
+start_stack() {
+    local svc modules=no core=()
+    while IFS= read -r svc; do
+        # scripts/start.sh prints a banner before the names.
+        [[ "$svc" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+        if [[ "$MODULE_SERVICES" == *" $svc "* ]]; then
+            modules=yes
+        else
+            core+=("$svc")
+        fi
+    done < <(t "${DC[@]}" config --services 2>/dev/null)
+    [[ ${#core[@]} -gt 0 ]] || log "could not list the compose services: waiting for all of them"
+    if [[ "$modules" == no || ${#core[@]} -eq 0 ]]; then
+        bg "${DC[@]}" up -d "$@" --wait
+        return
+    fi
+    bg "${DC[@]}" up -d "$@" --wait "${core[@]}" && bg "${DC[@]}" up -d "$@"
 }
 
 # Prints "<status> <version>" from the running backend's /health.
@@ -215,7 +242,7 @@ rollback() {
     fi
     restore_latest || finish 1 "failed: $why; could not retag the rollback-v$CURRENT images"
     git checkout -q "$OLD_REF" || finish 1 "failed: $why; could not check out $OLD_REF again"
-    if ! "${DC[@]}" up -d --no-build --wait; then
+    if ! start_stack --no-build; then
         finish 1 "failed: $why; the rollback images did not start"
     fi
     finish 3 "rolled_back to v$CURRENT: $why"
@@ -343,7 +370,7 @@ main() {
         bg "${DC[@]}" up -d --wait backend || rollback "start failed: the backend did not come up"
     fi
     log "starting the stack"
-    bg "${DC[@]}" up -d --wait || rollback "start failed: docker compose up returned an error"
+    start_stack || rollback "start failed: docker compose up returned an error"
 
     log "health gate (up to ${DEPLOY_HEALTH_TIMEOUT:-300} s)"
     GATE_REASON=""
