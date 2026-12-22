@@ -83,6 +83,36 @@ function ReviewSecretsModal({ nas, secrets, onClose }) {
     );
 }
 
+const OUTCOMES = [['new', 'The new secret'], ['previous', 'The previous secret']];
+
+function ResolveReviewModal({ nas, onConfirm, onClose, busy }) {
+    const [outcome, setOutcome] = useState(null);
+    return (
+        <div role="dialog" aria-label="Mark the review resolved" className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+            <div className="bg-white rounded-xl p-6 w-full max-w-md space-y-3">
+                <h2 className="font-semibold text-slate-800">Mark {nas.name} resolved</h2>
+                <p className="text-sm text-slate-600">
+                    The device and the NAS must already hold the same secret. The stored copies are deleted.
+                </p>
+                <fieldset className="text-sm space-y-1">
+                    <legend className="font-medium text-slate-700">Which secret did the device end with?</legend>
+                    {OUTCOMES.map(([value, label]) => (
+                        <label key={value} className="flex items-center gap-2">
+                            <input type="radio" name="outcome" value={value} checked={outcome === value} onChange={() => setOutcome(value)} />
+                            {label}
+                        </label>
+                    ))}
+                </fieldset>
+                <div className="flex justify-end gap-2">
+                    <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm bg-slate-100 hover:bg-slate-200">Cancel</button>
+                    <button type="button" disabled={busy || !outcome} onClick={() => onConfirm(outcome)}
+                        className="px-3 py-1.5 rounded-lg text-sm bg-blue-600 text-white disabled:opacity-50">Mark resolved</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 function ConfirmRadiusModal({ count, onConfirm, onClose, busy }) {
     return (
         <div role="dialog" aria-label="Confirm RADIUS secret rotation" className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
@@ -164,6 +194,7 @@ function CredentialRotation() {
     const [rate, setRate] = useState(30);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [resolving, setResolving] = useState(null); // NAS whose manual review is being closed
 
     const load = useCallback(async () => {
         try {
@@ -249,12 +280,16 @@ function CredentialRotation() {
         }
     };
 
-    const resolve = async (nas) => {
+    const resolve = async (outcome) => {
+        setBusy(true);
         try {
-            await CredentialRotationService.resolveRadiusSecret(nas.nas_id);
+            await CredentialRotationService.resolveRadiusSecret(resolving.nas_id, outcome);
             load();
         } catch (err) {
             setError(errorDetail(err, 'Could not close the review'));
+        } finally {
+            setResolving(null);
+            setBusy(false);
         }
     };
 
@@ -363,7 +398,7 @@ function CredentialRotation() {
                                             className="flex items-center gap-1 text-blue-600 hover:underline">
                                             <Eye size={14} /> Show secrets
                                         </button>
-                                        <button type="button" aria-label={`Mark ${a.name} resolved`} onClick={() => resolve(a)}
+                                        <button type="button" aria-label={`Mark ${a.name} resolved`} onClick={() => setResolving(a)}
                                             className="text-slate-600 hover:underline">
                                             Mark resolved
                                         </button>
@@ -381,6 +416,7 @@ function CredentialRotation() {
             {job && <JobPanel job={job} canConfirm={isSuper} onConfirm={confirm} busy={busy} />}
             {secret && <RevealModal nas={secret.nas} secret={secret} onClose={() => setSecret(null)} />}
             {review && <ReviewSecretsModal nas={review.nas} secrets={review.secrets} onClose={() => setReview(null)} />}
+            {resolving && <ResolveReviewModal nas={resolving} busy={busy} onConfirm={resolve} onClose={() => setResolving(null)} />}
         </div>
     );
 }

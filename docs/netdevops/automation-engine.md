@@ -72,7 +72,7 @@ No Ansible collection covers Moxa, so ZeroRadius ships `zr.moxa` (`ansible/colle
 | Module | Does |
 |---|---|
 | `zr.moxa.moxa_command` | Runs `show` commands only and returns their output. |
-| `zr.moxa.moxa_config` | Enters `configure`, sends the lines, `end`, and runs `save config` only with `save: true`. Stops at the first rejected line and never saves after an error. In check mode it connects to nothing. |
+| `zr.moxa.moxa_config` | Enters `configure`, sends the lines, `end`, and runs `save config` only with `save: true`. Stops at the first rejected line and never saves after an error. `show_after` runs `show` commands in the same session, for changes that make the next login fail; the result says how many lines were `applied`. In check mode it connects to nothing. |
 
 Verified on EDS-G516E firmware V6.7 over SSH: `show version`, and setting then removing a port name (`interface ethernet 1/5`, `name ...`, `no name`) without saving. The switch accepts one SSH session at a time and refuses new sessions for 15–30 s after a failed login.
 

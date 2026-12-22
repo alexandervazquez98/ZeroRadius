@@ -11,6 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Mark resolved records the outcome of a RADIUS secret manual review** ([#306](https://github.com/alexandervazquez98/ZeroRadius/issues/306)). The panel asks whether the device ended with the new or the previous secret; the row becomes `done` (with **Last rotated**) or `reverted`, and the audit entry keeps the choice. `POST /credential-rotation/radius-secrets/{nas_id}/resolve` now requires `{"outcome": "new" | "previous"}` (`422` otherwise).
+
+### Fixed
+
+- **RADIUS secret rotation always failed on Moxa switches** ([#306](https://github.com/alexandervazquez98/ZeroRadius/issues/306)). Each Moxa task opened its own SSH session, and the switch rejected every login after its key changed, so the NAS ended in manual review (and a switch with two ZeroRadius servers could be left half changed). The change of every entry, the save and the confirmation now run in one session. When the device accepted the new secret on every entry but the change could not be confirmed (or, on Moxa, saved), the rotation continues with the new secret and shows a warning instead of going to manual review.
+
 ---
 
 ## [v1.15.0] - 2026-12-21

@@ -75,3 +75,50 @@ def test_moxa_config_apply_saves_when_asked():
     sent = []
     out, err = moxa_config.apply_lines(None, ["a"], True, 5, lambda c, cmd, t: sent.append(cmd) or "", lambda t: False)
     assert sent == ["configure", "a", "end", "save config"] and err is None
+
+
+def test_moxa_config_reads_after_the_save_in_the_same_session_and_counts_the_lines():
+    sent = []
+    state = {}
+    out, err = moxa_config.apply_lines(None, ["a", "", "b"], True, 5, lambda c, cmd, t: sent.append(cmd) or "<%s>" % cmd,
+                                       lambda t: False, show_after=["show running-config"], state=state)
+    assert sent == ["configure", "a", "b", "end", "save config", "show running-config"] and err is None
+    assert state == {"applied": 2, "after": ["<show running-config>"], "unanswered": False}
+
+
+def test_moxa_config_reports_the_applied_lines_when_the_session_breaks_later():
+    def run_cli(conn, cmd, timeout):
+        if cmd == "save config":
+            raise RuntimeError("lost")
+        return ""
+
+    state = {}
+    with pytest.raises(RuntimeError):
+        moxa_config.apply_lines(None, ["a", "b"], True, 5, run_cli, lambda t: False, state=state)
+    assert state["applied"] == 2
+
+
+def test_moxa_config_rejected_line_is_not_counted_and_nothing_is_read():
+    state = {}
+    _, err = moxa_config.apply_lines(None, ["a", "bad"], True, 5, lambda c, cmd, t: cmd, lambda t: t == "bad",
+                                     show_after=["show running-config"], state=state)
+    assert err and state == {"applied": 1, "after": [], "unanswered": False}
+
+
+def test_moxa_config_reports_a_rejected_save():
+    state = {}
+    _, err = moxa_config.apply_lines(None, ["a"], True, 5, lambda c, cmd, t: cmd, lambda t: t == "save config",
+                                     state=state)
+    assert err == "switch rejected save config" and state["applied"] == 1
+
+
+def test_moxa_config_flags_a_line_that_was_sent_but_never_answered():
+    def run_cli(conn, cmd, timeout):
+        if cmd == "a":
+            raise RuntimeError("timeout")
+        return ""
+
+    state = {}
+    with pytest.raises(RuntimeError):
+        moxa_config.apply_lines(None, ["a"], True, 5, run_cli, lambda t: False, state=state)
+    assert state["applied"] == 0 and state["unanswered"] is True

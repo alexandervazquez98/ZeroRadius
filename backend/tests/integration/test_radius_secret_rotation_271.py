@@ -37,6 +37,8 @@ AUDITS = [
     "radius_secret_rotation_result",
     "credential_rotation_dry_run_request",
     "credential_rotation_confirm",
+    "radius_secret_reveal",
+    "radius_secret_resolve",
 ]
 
 
@@ -113,7 +115,7 @@ class Device:
     def __init__(self, loop, maker, secret=OLD_SECRET):
         self.loop, self.maker = loop, maker
         self.secret = secret
-        self.set_mode = "ok"  # ok | not_applied | garbled | refused | unreachable | partial
+        self.set_mode = "ok"  # ok | not_applied | garbled | refused | unreachable | partial | unconfirmed | unknown
         self.failing_checks = 0  # the next N checks fail as if the device did not answer
         self.calls: list[dict] = []
         self.events: list[str] = []
@@ -159,8 +161,17 @@ class Device:
                 return answer("ok", {"action": "set", "ok": False,
                                      "servers_changed": payload["extravars"]["zr_radius_servers"][:1],
                                      "reason": "command rejected"})
+            if self.set_mode == "unknown":
+                return answer("ok", {"action": "set", "ok": False, "all_changed": False, "unknown": True,
+                                     "servers_changed": [], "reason": "no answer to the key change"})
             if self.set_mode == "refused":
                 return answer("ok", {"action": "set", "ok": False, "servers_changed": [], "reason": "not confirmed"})
+            if self.set_mode == "unconfirmed":
+                # Every key changed, then the session broke (#306).
+                self.secret = new
+                return answer("ok", {"action": "set", "ok": False, "all_changed": True,
+                                     "servers_changed": payload["extravars"]["zr_radius_servers"],
+                                     "reason": "key changed, but saving or reading the configuration failed"})
             if self.set_mode == "ok":
                 self.secret = new
             elif self.set_mode == "garbled":
@@ -364,6 +375,34 @@ async def test_a_refused_set_on_a_device_that_no_longer_logs_in_is_manual(maker,
     assert result["status"] == "manual"
     assert await nas_secret(maker, nas) == OLD_SECRET
     assert (await row_of(maker, nas)).state == "manual"
+
+
+async def test_regression_a_device_that_took_the_new_key_is_verified_with_it_even_if_the_set_failed(
+        maker, on, device, waits):
+    device.set_mode = "unconfirmed"
+    nas = await seed(maker)
+
+    result = await rotate(maker, nas, device, waits)
+
+    assert result["status"] == "rotated" and "saving or reading" in result["msg"]
+    assert device.events == ["set", "wait", "check"]
+    assert await nas_secret(maker, nas) == device.secret != OLD_SECRET
+    row = await row_of(maker, nas)
+    assert row.state == "done" and row.last_rotated_at is not None and row.pending_secret_enc is None
+    assert "saving or reading" in row.last_error  # the operator must check it was saved
+
+
+async def test_an_unanswered_key_change_goes_to_manual_review_and_keeps_both_secrets(maker, on, device, waits):
+    # The login could still work through the second RADIUS server: it proves nothing here.
+    device.set_mode = "unknown"
+    nas = await seed(maker)
+
+    result = await rotate(maker, nas, device, waits)
+
+    assert result["status"] == "manual" and "no answer" in result["msg"]
+    assert await nas_secret(maker, nas) == OLD_SECRET
+    row = await row_of(maker, nas)
+    assert row.state == "manual" and row.pending_secret_enc and row.previous_secret_enc
 
 
 async def test_an_unreachable_device_is_treated_as_a_failed_set(maker, on, device, waits):
@@ -594,25 +633,46 @@ async def test_revealing_or_resolving_a_nas_that_is_not_in_manual_review_is_refu
     nas = await seed(maker)
 
     reveal = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/reveal", headers=auth(superadmin_token))
-    resolve = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/resolve", headers=auth(superadmin_token))
+    resolve = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/resolve",
+                                      json={"outcome": "new"}, headers=auth(superadmin_token))
 
     assert reveal.status_code == 409 and resolve.status_code == 409
 
 
-async def test_resolving_a_manual_review_clears_the_stored_secrets_and_allows_rotations_again(
-        async_client, superadmin_token, maker, on, device, waits):
+@pytest.mark.parametrize("outcome,state", [("new", "done"), ("previous", "reverted")])
+async def test_resolving_a_manual_review_records_the_outcome_clears_the_secrets_and_allows_rotations_again(
+        async_client, superadmin_token, maker, on, device, waits, outcome, state):
+    nas = await seed(maker)
+    await leave(maker, nas, "manual", nas_has="old", device_has="old", device=device)
+    before = (await row_of(maker, nas)).updated_at
+
+    resp = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/resolve",
+                                   json={"outcome": outcome}, headers=auth(superadmin_token))
+
+    assert resp.status_code == 200 and resp.json() == {"nas_id": nas, "state": state}
+    row = await row_of(maker, nas)
+    assert (row.state, row.pending_secret_enc, row.previous_secret_enc, row.last_error) == (state, None, None, None)
+    assert row.updated_at > before
+    assert (row.last_rotated_at is not None) == (outcome == "new")
+    async with maker() as db:
+        audits = (await db.execute(select(AppAuditLog).where(AppAuditLog.action == "radius_secret_resolve"))).scalars().all()
+    assert len(audits) == 1 and outcome in str(audits[0].new_value)
+    assert "N" * 32 not in str(audits[0].new_value) and OLD_SECRET not in str(audits[0].new_value)
+    assert (await rotate(maker, nas, device, waits))["status"] == "rotated"
+
+
+@pytest.mark.parametrize("body", [None, {}, {"outcome": "none"}])
+async def test_resolving_without_a_valid_outcome_is_refused_and_changes_nothing(
+        async_client, superadmin_token, maker, on, device, body):
     nas = await seed(maker)
     await leave(maker, nas, "manual", nas_has="old", device_has="old", device=device)
 
-    resp = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/resolve", headers=auth(superadmin_token))
+    resp = await async_client.post(f"/credential-rotation/radius-secrets/{nas}/resolve",
+                                   json=body, headers=auth(superadmin_token))
 
-    assert resp.status_code == 200
+    assert resp.status_code == 422
     row = await row_of(maker, nas)
-    assert (row.state, row.pending_secret_enc, row.previous_secret_enc) == ("none", None, None)
-    async with maker() as db:
-        audits = (await db.execute(select(AppAuditLog).where(AppAuditLog.action == "radius_secret_resolve"))).scalars().all()
-    assert len(audits) == 1
-    assert (await rotate(maker, nas, device, waits))["status"] == "rotated"
+    assert row.state == "manual" and row.pending_secret_enc and row.previous_secret_enc
 
 
 async def test_a_verification_that_times_out_once_is_retried_before_reverting(maker, on, device, waits):
