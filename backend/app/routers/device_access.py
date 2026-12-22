@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +30,7 @@ from app.routers.nas import (
     BULK_MAX_ROWS,
     _clean_row,
     _delimiter,
+    _escape_like,
     _existing_by_nasname,
     _header,
     _validation_message,
@@ -345,6 +346,26 @@ def _joined():
     )
 
 
+def _search(q: str):
+    """Case-insensitive substring match on what the NAS table shows; never on a secret."""
+    pattern = f"%{_escape_like(q)}%"
+    port = case(
+        (NasManagement.port.is_not(None), cast(NasManagement.port, String(5))),
+        (NasManagement.protocol == "telnet", "23"),
+        (NasManagement.protocol == "ssh", "22"),
+    )
+    columns = (
+        Nas.shortname, Nas.nasname, NasCategory.name, NasManagement.vendor, NasManagement.model,
+        NasManagement.mgmt_ip, NasManagement.protocol, port, CredentialProfile.name,
+    )
+    matches = [column.ilike(pattern, escape="\\") for column in columns]
+    # The backup column shows Yes or No: only the whole word selects it.
+    if q.lower() in ("yes", "no"):
+        matches.append(and_(NasManagement.nas_id.is_not(None),
+                            NasManagement.backup_enabled.is_(q.lower() == "yes")))
+    return or_(*matches)
+
+
 async def _one(db: AsyncSession, nas_id: int) -> NasManagementOut:
     row = (await db.execute(_joined().where(Nas.id == nas_id))).first()
     return _mgmt_out(*row)
@@ -360,17 +381,23 @@ async def _check_profile(db: AsyncSession, profile_id: Optional[int]) -> None:
 async def list_nas_management(
     request: Request,
     category_id: Optional[int] = None,
+    q: Optional[str] = Query(None, max_length=128),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(*ADMINS),
 ):
-    """Every NAS with its management data; unmanaged NAS have ``managed: false``."""
-    count = select(func.count()).select_from(Nas)
+    """Every NAS with its management data; unmanaged NAS have ``managed: false``.
+
+    ``q`` searches the columns of the table and combines with ``category_id``;
+    ``total`` counts the filtered NAS.
+    """
     stmt = _joined().order_by(Nas.nasname, Nas.id)
     if category_id is not None:
-        count = count.where(Nas.category_id == category_id)
         stmt = stmt.where(Nas.category_id == category_id)
+    if q and q.strip():
+        stmt = stmt.where(_search(q.strip()))
+    count = stmt.with_only_columns(func.count(), maintain_column_froms=True).order_by(None)
     total = (await db.execute(count)).scalar_one()
     rows = (await db.execute(stmt.offset(skip).limit(limit))).all()
     return NasManagementList(items=[_mgmt_out(*r) for r in rows], total=total,

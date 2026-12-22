@@ -495,6 +495,91 @@ async def test_nas_api_is_unchanged_by_management_data(async_client, admin_token
     assert after == before
 
 
+async def seed_search(maker) -> tuple[int, dict[str, int]]:
+    """Four NAS of one category, one of them unmanaged, plus one of another category."""
+    from app.services.vault import get_vault
+
+    cat, other = await make_category(maker), await make_category(maker)
+    vault = get_vault()
+    async with maker() as db:
+        # Straight to the database: the create endpoint is rate limited.
+        profile = CredentialProfile(name="Core_Switches", username_enc=vault.encrypt("netops"),
+                                    password_enc=vault.encrypt(PASSWORD), updated_by="t")
+        db.add(profile)
+        # A fixed name: the random one could match a searched number.
+        (await db.get(NasCategory, cat)).name = "DA-Zone"
+        await db.commit()
+        pid = profile.id
+    rows = {
+        "Tower-North": ("192.0.2.140", cat, dict(vendor="moxa", model="moxa", mgmt_ip="198.51.100.7", port=2222,
+                                                 credential_profile_id=pid, backup_enabled=True)),
+        "tower-south": ("192.0.2.141", cat, dict(vendor="mikrotik", model="routeros", protocol="telnet")),
+        "edge%1": ("192.0.2.142", cat, dict(vendor="cisco", model="ios")),
+        "bare": ("192.0.2.143", cat, None),
+        "Tower-Other": ("192.0.2.144", other, dict(vendor="moxa", model="moxa")),
+    }
+    ids = {}
+    async with maker() as db:
+        for name, (ip, category_id, mgmt) in rows.items():
+            nas = Nas(nasname=ip, shortname=name, secret="radius-secret", type="cisco", category_id=category_id)
+            db.add(nas)
+            await db.flush()
+            ids[name] = nas.id
+            if mgmt is not None:
+                db.add(NasManagement(nas_id=nas.id, updated_by="t",
+                                     **{"protocol": "ssh", "backup_enabled": False, **mgmt}))
+        await db.commit()
+    return cat, ids
+
+
+@pytest.mark.parametrize("q,expected", [
+    ("tower", {"Tower-North", "tower-south"}),  # name, any case
+    ("192.0.2.14", {"Tower-North", "tower-south", "edge%1", "bare"}),  # NAS address
+    ("198.51", {"Tower-North"}),  # management IP
+    ("da-zone", {"Tower-North", "tower-south", "edge%1", "bare"}),  # category
+    ("MIKRO", {"tower-south"}),  # vendor
+    ("router", {"tower-south"}),  # model
+    ("telnet", {"tower-south"}),  # protocol
+    ("2222", {"Tower-North"}),  # stored port
+    ("23", {"tower-south"}),  # default port, as the table shows it
+    ("core_sw", {"Tower-North"}),  # credential profile
+    ("yes", {"Tower-North"}),  # backup flag
+    ("no", {"Tower-North", "tower-south", "edge%1"}),  # backup flag, and "North"
+    ("%", {"edge%1"}),  # wildcards are literal
+    ("_", {"Tower-North"}),
+    ("  tower  ", {"Tower-North", "tower-south"}),
+    ("   ", {"Tower-North", "tower-south", "edge%1", "bare"}),
+    ("nothing-like-this", set()),
+    ("netops", set()), (PASSWORD, set()), ("radius-secret", set()),  # never a credential
+])
+async def test_search_matches_any_column_within_the_category(
+        async_client, admin_token, maker, enabled, q, expected):
+    cat, _ = await seed_search(maker)
+
+    resp = await async_client.get("/device-access/nas", params={"q": q, "category_id": cat}, headers=auth(admin_token))
+
+    assert resp.status_code == 200
+    assert {i["shortname"] for i in resp.json()["items"]} == expected
+    assert resp.json()["total"] == len(expected)
+
+
+async def test_search_covers_every_page_and_reports_the_filtered_total(
+        async_client, admin_token, maker, enabled):
+    await seed_search(maker)
+
+    pages = [(await async_client.get("/device-access/nas", params={"q": "tower", "skip": s, "limit": 2},
+                                     headers=auth(admin_token))).json() for s in (0, 2)]
+
+    assert [p["total"] for p in pages] == [3, 3]
+    assert [i["shortname"] for p in pages for i in p["items"]] == ["Tower-North", "tower-south", "Tower-Other"]
+
+
+async def test_search_text_is_limited(async_client, admin_token, maker, enabled):
+    resp = await async_client.get("/device-access/nas", params={"q": "x" * 129}, headers=auth(admin_token))
+
+    assert resp.status_code == 422
+
+
 # ── bulk ──────────────────────────────────────────────────────────────────────
 
 

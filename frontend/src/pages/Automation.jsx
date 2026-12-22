@@ -30,8 +30,8 @@ function RunForm({ onCreated }) {
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
-        AutomationService.listNas({ limit: 200 })
-            .then((data) => setNas(data.items.filter((n) => n.managed && n.credential_profile_id && n.automation_supported)))
+        AutomationService.listAllNas()
+            .then((items) => setNas(items.filter((n) => n.managed && n.credential_profile_id && n.automation_supported)))
             .catch(() => setNas([]));
     }, []);
 

@@ -61,6 +61,18 @@ beforeEach(() => {
 })
 
 describe('Automation', () => {
+  it('offers the devices of every page of the NAS list', async () => {
+    const all = Array.from({ length: 401 }, (_, i) => ({ ...nasItems[0], nas_id: i + 1, shortname: `sw-${i + 1}` }))
+    server.use(http.get('/api/device-access/nas', ({ request }) => {
+      const p = new URL(request.url).searchParams
+      const skip = Number(p.get('skip') || 0)
+      return HttpResponse.json({ items: all.slice(skip, skip + Number(p.get('limit'))), total: all.length })
+    }))
+    render(<MemoryRouter><Automation /></MemoryRouter>)
+    expect(await screen.findByLabelText(/^sw-401 /)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^sw-1 /)).toBeInTheDocument()
+  })
+
   it('lists the runs with state, playbook, requester and targets', async () => {
     render(<MemoryRouter><Automation /></MemoryRouter>)
     await screen.findByText('#7')

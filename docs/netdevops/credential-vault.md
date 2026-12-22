@@ -38,6 +38,17 @@ The **Automation** column of the table shows which NAS the
 [automation engine](automation-engine.md) can use: *Supported*, *Unsupported
 model*, or *No credential profile*.
 
+### Search
+
+The search box matches part of any column, in upper or lower case: NAS name and
+address, category, management IP, vendor, model, protocol, port and credential
+profile. `yes` or `no` also selects by the **Backup** column. It covers every
+page and combines with the category filter.
+
+The **Credential profiles** tab searches the name and description, and `yes` or
+`no` in the two *set* columns. It never matches usernames, passwords or enable
+secrets.
+
 ### Bulk assignment
 
 - **By category:** applies the fields you fill in to every NAS of a NAS

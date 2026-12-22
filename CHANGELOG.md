@@ -13,11 +13,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Device access: search** ([#304](https://github.com/alexandervazquez98/ZeroRadius/issues/304)). One search box in **NAS management** matches any column on every page and combines with the category filter (`q` in `GET /device-access/nas`); another one in **Credential profiles** matches the name, the description and the set/unset columns, never a username or a secret.
 - **Device access: model suggestions and Automation support** ([#305](https://github.com/alexandervazquez98/ZeroRadius/issues/305)). The **Model** field suggests the automation platforms first, then common Oxidized models; any other value can still be typed. A model that Automation and Credential rotation do not support shows a warning in the form, the bulk assignment and the CSV import (per row, not an error), and the NAS table has an **Automation** column. `GET /device-access/nas` returns `automation_supported` and `automation_platforms`; the bulk endpoints return `warnings`.
 
 ### Changed
 
 - **NAS models are saved in lowercase** ([#305](https://github.com/alexandervazquez98/ZeroRadius/issues/305)), and the automation engine ignores case, so `Moxa` and `moxa` behave the same. Existing rows are not changed.
+
+### Fixed
+
+- **Automation only offered the first 200 NAS** ([#304](https://github.com/alexandervazquez98/ZeroRadius/issues/304)). The device list of the **Automation** page now reads every page.
 
 ---
 
