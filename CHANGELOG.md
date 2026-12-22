@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.18.0] - 2026-12-22
+
 ### Added
 
 - **Choose the service account from a list** ([#321](https://github.com/alexandervazquez98/ZeroRadius/issues/321)). A credential profile that uses a RADIUS user now lists the users allowed as service accounts, and says why one cannot be used, instead of asking for the name.
