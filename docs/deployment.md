@@ -367,7 +367,9 @@ already running or older. Otherwise:
 2. Tags the running images `rollback-v<running version>`.
 3. Checks out the tag and builds; a failed build leaves the running version
    untouched. Starts the backend first when there is a migration, then the
-   rest.
+   rest. The containers of the optional modules (`radius-oxidized`,
+   `radius-ansible`) are started but not waited for, in the deploy and in the
+   rollback: the backend stops them while their module is disabled.
 4. Health gate, for up to `DEPLOY_HEALTH_TIMEOUT` seconds (default 300):
    containers running and not unhealthy, backend `/health` ok, app version
    equal to the tag, Alembic at the release head, Status-Server answering

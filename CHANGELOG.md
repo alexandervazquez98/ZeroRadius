@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Deploy result with a disabled module** ([#313](https://github.com/alexandervazquez98/ZeroRadius/issues/313)). With the `netdevops` profile active, `scripts/deploy/deploy.sh` could report a failure, or roll back a good deploy, because the backend stops the container of a disabled module while the script waits for it. Module containers are now started without waiting for them.
+
 ---
 
 ## [v1.16.0] - 2026-12-22
