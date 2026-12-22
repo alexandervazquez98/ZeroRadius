@@ -15,6 +15,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.16.0] - 2026-12-22
 
+NetDevOps phase 3 follow-ups (#263): credential profiles that take the password
+from a RADIUS user, search in both Device access tabs, and model suggestions with
+a warning for the models that Automation does not support.
+
+> **Upgrade note:** 1 migration (`v0123e7` → `w0123e8`), additive (new column
+> `credential_profiles.source`), so replicas on an earlier version keep working
+> until they update. No setting is required and existing credential profiles do
+> not change. Every image is rebuilt because the version changes. Primary:
+> `scripts/deploy/deploy.sh v1.16.0` from the checkout, following
+> [docs/upgrade-runbook.md](docs/upgrade-runbook.md). Replicas with the update
+> agent: authorize the update on the **Nodes** page once the primary has soaked.
+> Before going back to v1.15.1, change the profiles that use a RADIUS user to a
+> stored password: v1.15.1 would try an empty one on the devices.
+
 ### Added
 
 - **Credential profiles that use a RADIUS user** ([#303](https://github.com/alexandervazquez98/ZeroRadius/issues/303)). A profile can take its password from a RADIUS user instead of storing a copy: automation, rotation and config backup read the current one on each use. Only users in the group `zr-service-accounts` with a `Cleartext-Password` can be used; **Users → Edit → Allow as service account** adds them, and only a superadmin can save the profile. Adds the column `credential_profiles.source` (migration `w0123e8`).
