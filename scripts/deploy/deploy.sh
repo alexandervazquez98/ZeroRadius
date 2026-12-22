@@ -369,6 +369,12 @@ main() {
             finish 1 "failed: cannot read the image of $c; v$CURRENT is still running"
         fi
         IMAGES+=("$(image_base "$img")")
+        # The containerd image store drops an image once a rebuild moves its tag,
+        # even if a container that was not recreated still uses it.
+        if [[ "$c" == "$RUNNER_CONTAINER" ]] && ! docker image inspect "$id" >/dev/null 2>&1; then
+            echo "WARNING: the image $c runs no longer exists; a rollback would use the current $(image_base "$img"):latest" >&2
+            id="$(image_base "$img"):latest"
+        fi
         docker tag "$id" "$(image_base "$img"):rollback-v$CURRENT" \
             || finish 1 "failed: cannot tag $(image_base "$img"):rollback-v$CURRENT; v$CURRENT is still running"
     done

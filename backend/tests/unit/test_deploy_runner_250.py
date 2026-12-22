@@ -81,12 +81,16 @@ if args[0] == "compose":
             code = 1
         save()
 elif args[0] == "tag":
-    pass
+    if args[1] == "sha256:id-radius-ansible" and cfg.get("runner_image_gone"):
+        sys.stderr.write("No such image: " + args[1] + "\n")
+        code = 1
 elif args[0] == "ps":
     if cfg.get("ps_fails"):
         code = 1
     elif cfg.get("runner"):
         out = "radius-ansible\n"
+elif args[:2] == ["image", "inspect"]:
+    code = 1 if cfg.get("runner_image_gone") else 0
 elif args[0] == "inspect":
     name = args[-1]
     if "Config.Image" in text:
@@ -658,6 +662,19 @@ def test_a_rollback_restores_the_runner_image(tmp_path, services):
         ["compose", "up", "-d", "--no-build", "--no-deps", "ansible"]
         if services is CORE_SERVICES else ["compose", "up", "-d", "--no-build"]
     )
+
+
+def test_a_runner_whose_image_is_gone_keeps_the_latest_one_for_the_rollback(tmp_path):
+    # A rebuild moves :latest and the containerd image store then drops the
+    # image of a runner that was not recreated.
+    node = Node(tmp_path, services=CORE_SERVICES, runner=True, runner_image_gone=True)
+
+    proc = node.run("--yes", "v1.1.0")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _result(proc) == "RESULT: deployed v1.1.0 (was v1.0.0)"
+    assert "WARNING: the image radius-ansible runs no longer exists" in proc.stderr
+    assert ["tag", "zeroradius-ansible:latest", "zeroradius-ansible:rollback-v1.0.0"] in node.calls
 
 
 def test_a_failed_runner_build_leaves_the_running_version(tmp_path):
