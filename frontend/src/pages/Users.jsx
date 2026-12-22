@@ -5,6 +5,7 @@ import { Plus, Trash2, Edit, X, Clock, ShieldAlert, KeyRound } from 'lucide-reac
 import UserWizard from '../components/UserWizard';
 import { useToast } from '../context/ToastContext';
 import PasswordResetModal from '../components/PasswordResetModal';
+import ServiceAccountControl from '../components/ServiceAccountControl';
 import { useAuth } from '../context/AuthContext';
 
 // Same rules as the API (backend/app/routers/users.py).
@@ -306,6 +307,12 @@ const UsersPage = () => {
                                         />
                                     </div>
                                 </>
+                            )}
+                            {editingUser.has_password && (
+                                <ServiceAccountControl
+                                    username={users.find((u) => u.id === editingUser.id)?.username ?? editingUser.username}
+                                    attribute={editingUser.attribute}
+                                />
                             )}
                             <div>
                                 <label htmlFor="edit-op" className="block text-sm font-medium text-gray-700">Op</label>

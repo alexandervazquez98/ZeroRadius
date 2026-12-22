@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import CredentialProfile, Nas, NasManagement
+from app.services.device_access import SOURCE_RADIUS, CredentialsUnavailable, resolve_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -161,9 +162,20 @@ def eligible_nodes():
 
 
 async def node_list_fingerprint(db: AsyncSession) -> str:
-    """Changes whenever the node list would change; decrypts nothing."""
+    """Changes whenever the node list would change.
+
+    Vault passwords are not decrypted: saving a profile changes ``updated_at``.
+    A RADIUS user changes on its own (#303), so its current state is hashed in.
+    """
     rows = (await db.execute(eligible_nodes())).all()
     digest = hashlib.sha256()
+    radius_profiles = {p.id: p for _, _, p in rows if p.source == SOURCE_RADIUS}
+    for pid, profile in sorted(radius_profiles.items()):
+        try:
+            state = f"ok|{(await resolve_credentials(db, profile)).password}"
+        except CredentialsUnavailable as exc:
+            state = f"unavailable|{exc}"
+        digest.update(f"{pid}|{state}\n".encode())
     for nas, mgmt, profile in rows:
         digest.update(
             f"{nas.id}|{nas.nasname}|{mgmt.updated_at}|{profile.id}|{profile.updated_at}\n".encode()

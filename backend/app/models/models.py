@@ -784,6 +784,11 @@ class CredentialProfile(Base):
     username_enc: Mapped[str] = mapped_column(Text, nullable=False)
     password_enc: Mapped[str] = mapped_column(Text, nullable=False)
     enable_secret_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # vault | radius (#303). With radius the password is read from radcheck on
+    # every use and password_enc holds an encrypted empty string.
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="vault", server_default=text("'vault'")
+    )
     # UTC.
     updated_at: Mapped[datetime.datetime] = mapped_column(
         MySQLDATETIME(fsp=6),

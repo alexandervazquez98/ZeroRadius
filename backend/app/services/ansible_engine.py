@@ -28,9 +28,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import AutomationRun, CredentialProfile, Nas, NasManagement
 from app.services.audit import log_audit
-from app.services.device_access import effective_mgmt_ip, effective_port
+from app.services.device_access import (
+    CredentialsUnavailable,
+    effective_mgmt_ip,
+    effective_port,
+    resolve_credentials,
+)
 from app.services.update_orders import naive_utc
-from app.services.vault import get_vault
 
 logger = logging.getLogger(__name__)
 
@@ -304,8 +308,8 @@ async def _execute(
     extra_secrets: tuple[str, ...] = (),
 ) -> None:
     # Inventory: a host the engine cannot drive is recorded, not sent.
-    vault = get_vault()
     results: dict[int, dict] = {}
+    unavailable: Optional[str] = None  # why a RADIUS user could not be used (#303)
     hosts: list[dict] = []
     secrets: list[str] = [x for x in extra_secrets if x]
     for nas_id in run.target_nas_ids:
@@ -324,15 +328,20 @@ async def _execute(
         elif platform_of(mgmt.model) is None:
             entry.update(status="skipped", msg="unsupported platform")
         else:
-            password = vault.decrypt(profile.password_enc)
-            enable = vault.decrypt(profile.enable_secret_enc) if profile.enable_secret_enc else None
+            try:
+                creds = await resolve_credentials(db, profile)
+            except CredentialsUnavailable as exc:
+                unavailable = unavailable or str(exc)
+                entry.update(status="skipped", msg=str(exc))
+                continue
+            password, enable = creds.password, creds.enable_secret
             secrets += [password] + ([enable] if enable else [])
             host = {
                 "name": host_name(nas_id),
                 "host": ip,
                 "port": effective_port(mgmt),
                 "platform": platform_of(mgmt.model),
-                "username": vault.decrypt(profile.username_enc),
+                "username": creds.username,
                 "password": password,
                 "enable_secret": enable,
             }
@@ -366,7 +375,7 @@ async def _execute(
         }
 
     if not hosts:
-        await _finish(db, run, "failed", error="No target supports the automation engine",
+        await _finish(db, run, "failed", error=unavailable or "No target supports the automation engine",
                       **_record())
         return
 

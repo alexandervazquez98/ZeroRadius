@@ -104,14 +104,51 @@ assigned to many NAS. **Device Access → Credential profiles**:
   empty to keep it; *Clear enable secret* removes the enable secret.
 - A profile assigned to NAS cannot be deleted; assign them another profile first.
 
+### Password from a RADIUS user
+
+When the account that logs in to the devices is a RADIUS user, set **Password
+source** to *RADIUS user*. The profile then stores only the username and reads
+the user's current password each time it is used, so a password changed on the
+**Users** page needs no change in the profile.
+
+1. **Users → Edit** the RADIUS user → **Allow as service account** (admin or
+   superadmin). This adds it to the RADIUS group `zr-service-accounts`.
+2. **Device Access → Credential profiles** → *RADIUS user* and its username
+   (superadmin only).
+
+- The user must be in that group and have exactly one password, stored as
+  `Cleartext-Password`. This is checked when the profile is saved and on every
+  use; otherwise the page or the run shows the reason.
+- Deleting or renaming the RADIUS user takes the old name out of the group, so a
+  new user with that name does not inherit it. After renaming, allow the new name
+  and update the profile.
+- If the user becomes unusable in the middle of a RADIUS secret rotation, the
+  rotation keeps its state and secrets. Fix the user and rotate that NAS again to
+  finish it.
+- If the user stops meeting this, no login is tried: automation runs and
+  rotations skip the device and show the reason, and its config backup is
+  reported as failed. Oxidized removes the file of a device it no longer
+  receives from the current tree; the Git history keeps it and the next backup
+  brings it back.
+- Automation reads the password when each run starts. Config backup picks up a
+  change within a minute.
+- An enable secret, if needed, is still stored encrypted in the profile.
+- Add only accounts made for automation to the group, never a person's user: a
+  superadmin could then log in to devices with it.
+- The group has no RADIUS attributes. The panel adds it with priority 1000, after
+  the user's other groups, so it does not change what they get on login.
+- **Before going back to a version without this feature,** change these profiles
+  to *Stored in this profile*. The older version ignores the source and would try
+  an empty password on the devices, and some lock out after failed logins.
+
 ## 4. Audit
 
 Every change is in the admin audit log, without any secret:
 
 | Action | When |
 |---|---|
-| `credential_profile_create` / `_update` / `_delete` | a superadmin changes a profile (`new_value` lists the fields changed) |
-| `credential_read` | a service (backups, rotation) decrypts a NAS's credentials; records the service, the NAS, the profile and the purpose |
+| `credential_profile_create` / `_update` / `_delete` | a superadmin changes a profile (`new_value` lists the fields changed and the password source) |
+| `credential_read` | a service (backups, rotation) reads a NAS's credentials, from the vault or a RADIUS user; records the service, the NAS, the profile and the purpose |
 | `nas_management_update` / `_delete` | management data of one NAS, with old and new values |
 | `nas_management_bulk_category` / `_bulk_csv` | bulk assignments with counts |
 

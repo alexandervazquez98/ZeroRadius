@@ -23,6 +23,7 @@ from app.schemas.schemas import (
     SetupLinkStatus,
 )
 from app.services import password_setup
+from app.services.device_access import SERVICE_ACCOUNT_GROUP, drop_orphan_service_account
 from app.services.audit import log_audit
 from app.core.radius_passwords import hash_password_value
 from app.core.security import get_current_active_user
@@ -45,6 +46,11 @@ def _audit_safe(data: dict, attribute: str) -> dict:
 # readonly and auditor are read-only roles. Editing or deleting a password row
 # stays limited to admin/superadmin (see update/delete below).
 _RADIUS_USER_WRITERS = require_roles(Role.SUPERADMIN, Role.ADMIN, Role.HELPDESK)
+
+
+async def _audit_dropped_service_account(db: AsyncSession, admin: str, username: str) -> None:
+    await log_audit(db, admin, "DELETE", "radusergroup", username,
+                    old_value={"group": SERVICE_ACCOUNT_GROUP})
 
 
 @router.get("", response_model=list[RadCheckOut])
@@ -174,8 +180,11 @@ async def update_user_check(
     for key, value in update_data.items():
         setattr(user, key, value)
 
+    dropped = await drop_orphan_service_account(db, old_data["username"])
     await db.commit()
     await db.refresh(user)
+    if dropped:
+        await _audit_dropped_service_account(db, current_user.username, old_data["username"])
 
     await log_audit(
         db,
@@ -323,7 +332,10 @@ async def delete_user_check(
     }
     await db.delete(user)
     await password_setup.delete_links(db, id)
+    dropped = await drop_orphan_service_account(db, old_data["username"])
     await db.commit()
+    if dropped:
+        await _audit_dropped_service_account(db, current_user.username, old_data["username"])
 
     await log_audit(
         db,

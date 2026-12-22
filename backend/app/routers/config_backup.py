@@ -36,12 +36,14 @@ from app.services import config_history, oxidized
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
+    Credentials,
+    CredentialsUnavailable,
     effective_mgmt_ip,
     redact_credentials,
+    resolve_credentials,
 )
 from app.services.modules import require_module
 from app.services.update_orders import naive_utc
-from app.services.vault import get_vault
 
 logger = logging.getLogger(__name__)
 
@@ -70,24 +72,39 @@ internal = APIRouter(
 
 @internal.get("/nodes")
 async def oxidized_nodes(response: Response, db: AsyncSession = Depends(get_db)):
-    """Oxidized ``http`` source: one entry per NAS to back up, with credentials."""
-    vault = get_vault()
+    """Oxidized ``http`` source: one entry per NAS to back up, with credentials.
+
+    A NAS whose RADIUS user cannot be used (#303) is left out, so Oxidized
+    never tries a wrong password, and its backup is recorded as failed.
+    """
     nodes = []
+    resolved: dict[int, Credentials | CredentialsUnavailable] = {}
     for nas, mgmt, profile in (await db.execute(oxidized.eligible_nodes())).all():
         ip = effective_mgmt_ip(nas, mgmt)
         if ip is None:
+            continue
+        if profile.id not in resolved:
+            try:
+                resolved[profile.id] = await resolve_credentials(db, profile)
+            except CredentialsUnavailable as exc:
+                resolved[profile.id] = exc
+        creds = resolved[profile.id]
+        if isinstance(creds, CredentialsUnavailable):
+            status = await db.get(NasBackupStatus, nas.id)
+            if status is None or status.failing_since is None or status.last_error != str(creds):
+                await _record_failure(db, nas, await _status_row(db, nas.id), str(creds))
             continue
         node = {
             "name": oxidized.node_name(nas.id),
             "ip": ip,
             "model": mgmt.model,
             "input": mgmt.protocol,
-            "username": vault.decrypt(profile.username_enc),
-            "password": vault.decrypt(profile.password_enc),
+            "username": creds.username,
+            "password": creds.password,
             f"{mgmt.protocol}_port": mgmt.port or DEFAULT_PORTS[mgmt.protocol],
         }
-        if profile.enable_secret_enc:
-            node["enable"] = vault.decrypt(profile.enable_secret_enc)
+        if creds.enable_secret:
+            node["enable"] = creds.enable_secret
         nodes.append(node)
     await log_audit(
         db,
@@ -120,6 +137,17 @@ async def _status_row(db: AsyncSession, nas_id: int) -> NasBackupStatus:
     ).scalar_one()
 
 
+async def _record_failure(db: AsyncSession, nas: Nas, row: NasBackupStatus, error: str) -> None:
+    now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    row.last_status = "failed"
+    row.last_attempt_at = now
+    row.last_error = error[:255]
+    if row.failing_since is None:
+        # First failure of a streak: the only one notified (#269).
+        row.failing_since = now
+        await config_history.notify_failed(db, nas, row)
+
+
 @internal.post("/events", status_code=204)
 async def oxidized_event(
     node: str = Form(...),
@@ -146,14 +174,8 @@ async def oxidized_event(
         row.last_error = None
         row.failing_since = None
     elif event == "node_fail":
-        row.last_status = "failed"
-        row.last_attempt_at = now
         text = ": ".join(p for p in (err_type, err_reason) if p) or "Backup failed"
-        row.last_error = (await redact_credentials(db, nas_id, text))[:255]
-        if row.failing_since is None:
-            # First failure of a streak: the only one notified (#269).
-            row.failing_since = now
-            await config_history.notify_failed(db, nas, row)
+        await _record_failure(db, nas, row, await redact_credentials(db, nas_id, text))
     else:  # post_store: the config changed and was committed
         if commitref:
             row.last_commit = commitref[:64]

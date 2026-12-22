@@ -371,3 +371,56 @@ describe('UsersPage — actions follow the API role rules', () => {
     expect(screen.getByText('Create New User')).toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #303: RADIUS users that credential profiles may use
+// ---------------------------------------------------------------------------
+
+describe('UsersPage — service accounts (#303)', () => {
+  const setup = (groups) => {
+    const calls = []
+    server.use(
+      http.get('/api/groups/user/:username', () => HttpResponse.json(groups)),
+      http.post('/api/groups/assign', async ({ request }) => {
+        const body = await request.json()
+        calls.push(body)
+        groups.push(body)
+        return HttpResponse.json(body)
+      }),
+      http.delete('/api/groups/user/:username/:group', ({ params }) => {
+        calls.push({ removed: params.group, username: params.username })
+        groups.length = 0
+        return HttpResponse.json({ ok: true })
+      }))
+    return calls
+  }
+
+  it('adds a Cleartext-Password user to the group, after its other groups, and removes it', async () => {
+    const calls = setup([])
+    renderUsers('admin')
+    await openEdit('jperez')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow as service account' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from service accounts' }))
+    await screen.findByRole('button', { name: 'Allow as service account' })
+
+    expect(calls).toEqual([
+      { username: 'jperez', groupname: 'zr-service-accounts', priority: 1000 },
+      { removed: 'zr-service-accounts', username: 'jperez' },
+    ])
+  })
+
+  it('does not offer it for a hashed password, but can still remove it', async () => {
+    setup([])
+    const { unmount } = renderUsers('admin')
+    await openEdit('MD5-Password')
+    await waitFor(() => expect(screen.queryByText(/Checking/)).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Allow as service account' })).toBeNull()
+    unmount()
+
+    setup([{ username: 'mgarcia', groupname: 'zr-service-accounts', priority: 1000 }])
+    renderUsers('admin')
+    await openEdit('MD5-Password')
+    expect(await screen.findByRole('button', { name: 'Remove from service accounts' })).toBeInTheDocument()
+  })
+})

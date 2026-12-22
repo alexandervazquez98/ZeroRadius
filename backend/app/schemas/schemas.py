@@ -1045,7 +1045,9 @@ class CredentialProfileCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     description: Optional[str] = Field(None, max_length=255)
     username: str
-    password: str
+    # radius (#303): ``username`` is a RADIUS user and no password is stored.
+    source: Literal["vault", "radius"] = "vault"
+    password: Optional[str] = None
     enable_secret: Optional[str] = None
 
 
@@ -1053,6 +1055,7 @@ class CredentialProfileUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=64)
     description: Optional[str] = Field(None, max_length=255)
     username: Optional[str] = None
+    source: Literal["vault", "radius"] = "vault"  # omitted keeps it
     password: Optional[str] = None
     # "" clears the enable secret; omitted keeps it.
     enable_secret: Optional[str] = None
@@ -1063,6 +1066,7 @@ class CredentialProfileOut(BaseModel):
     name: str
     description: Optional[str] = None
     username: str
+    source: Literal["vault", "radius"] = "vault"
     has_password: bool
     has_enable_secret: bool
     nas_count: int
