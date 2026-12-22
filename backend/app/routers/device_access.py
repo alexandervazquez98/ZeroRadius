@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.limiter import limiter
 from app.core.rbac import Role, require_roles
 from app.db.session import get_db
-from app.models.models import AdminUser, CredentialProfile, Nas, NasCategory, NasManagement
+from app.models.models import AccessPolicyAssignment, AdminUser, CredentialProfile, Nas, NasCategory, NasManagement
 from app.routers.nas import (
     BULK_MAX_BYTES,
     BULK_MAX_ROWS,
@@ -187,7 +187,16 @@ async def list_service_accounts(
     current_user: AdminUser = require_roles(Role.SUPERADMIN),
 ):
     """RADIUS users to choose from in a profile. Never returns a password."""
-    return [ServiceAccountOut(username=u, problem=p) for u, p in await service_accounts(db)]
+    accounts = await service_accounts(db)
+    active = select(AccessPolicyAssignment.username).where(AccessPolicyAssignment.is_active == 1)
+    out = []
+    for username, problem in accounts:
+        # Compared by the database, as RADIUS does.
+        found = await db.execute(active.where(AccessPolicyAssignment.username == username).limit(1))
+        out.append(
+            ServiceAccountOut(username=username, problem=problem, has_policy=found.first() is not None)
+        )
+    return out
 
 
 @router.post("/credential-profiles", response_model=CredentialProfileOut, status_code=201)

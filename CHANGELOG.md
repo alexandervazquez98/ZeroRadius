@@ -11,6 +11,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Deleting a RADIUS user asks first** ([#326](https://github.com/alexandervazquez98/ZeroRadius/issues/326)) and says how many access policies it has. A failed edit or delete now shows the reason.
+- **The service account list warns** about an account without an active access policy ([#326](https://github.com/alexandervazquez98/ZeroRadius/issues/326)), whose logins RADIUS always rejects.
+
+### Fixed
+
+- **Access policies follow their RADIUS user** ([#326](https://github.com/alexandervazquez98/ZeroRadius/issues/326)). Renaming a user left its policies under the old name, so RADIUS rejected it everywhere; now they move with it. Deleting a user deletes its policies, so a new user with that name does not inherit them. Policies already left behind by earlier renames or deletes are not touched: remove them in Access Policies.
+
 ---
 
 ## [v1.18.0] - 2026-12-22

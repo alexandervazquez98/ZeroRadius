@@ -9,6 +9,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.models import (
+    AccessPolicyAssignment,
     AppAuditLog,
     AutomationRun,
     CredentialProfile,
@@ -497,12 +498,12 @@ async def test_service_accounts_lists_the_group_with_what_stops_each_one(async_c
             await db.commit()
         resp = await async_client.get(ACCOUNTS, headers=auth(superadmin_token))
         assert resp.status_code == 200
-        assert resp.json() == [{"username": USER, "problem": None}]  # not the user outside the group
+        assert resp.json() == [{"username": USER, "problem": None, "has_policy": False}]  # not the user outside the group
         assert not any(s in resp.text for s in SECRETS)
 
         await set_password(maker, attribute="MD5-Password")
         resp = await async_client.get(ACCOUNTS, headers=auth(superadmin_token))
-        assert resp.json() == [{"username": USER, "problem": HASHED}]
+        assert resp.json() == [{"username": USER, "problem": HASHED, "has_policy": False}]
     finally:
         async with maker() as db:
             await db.execute(delete(RadCheck).where(RadCheck.username == other))
@@ -518,3 +519,24 @@ async def test_service_accounts_is_empty_without_members(async_client, superadmi
 async def test_service_accounts_only_for_who_edits_profiles(async_client, request, maker, on, token):
     resp = await async_client.get(ACCOUNTS, headers=auth(request.getfixturevalue(token)))
     assert resp.status_code == 403
+
+
+async def test_service_accounts_say_whether_the_user_has_an_active_policy(async_client, superadmin_token, maker, on):
+    await radius_user(maker)
+
+    async def has_policy():
+        return (await async_client.get(ACCOUNTS, headers=auth(superadmin_token))).json()[0]["has_policy"]
+
+    try:
+        async with maker() as db:
+            row = AccessPolicyAssignment(username=USER, nas_ip="192.0.2.50", radius_group="g", is_active=0)
+            db.add(row)
+            await db.commit()
+            assert await has_policy() is False
+            row.is_active = 1
+            await db.commit()
+            assert await has_policy() is True
+    finally:
+        async with maker() as db:
+            await db.execute(delete(AccessPolicyAssignment).where(AccessPolicyAssignment.username == USER))
+            await db.commit()

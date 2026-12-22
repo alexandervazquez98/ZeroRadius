@@ -126,7 +126,9 @@ the user's current password each time it is used, so a password changed on the
   use; otherwise the page or the run shows the reason.
 - Deleting or renaming the RADIUS user takes the old name out of the group, so a
   new user with that name does not inherit it. After renaming, allow the new name
-  and update the profile.
+  and update the profile. Its access policies move to the new name.
+- The user also needs an active access policy for the devices; without one RADIUS
+  rejects every login. The form warns about it.
 - If the user becomes unusable in the middle of a RADIUS secret rotation, the
   rotation keeps its state and secrets. Fix the user and rotate that NAS again to
   finish it.

@@ -10,7 +10,7 @@
 
 import React from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import UsersPage from '../pages/Users'
@@ -422,5 +422,67 @@ describe('UsersPage — service accounts (#303)', () => {
     renderUsers('admin')
     await openEdit('MD5-Password')
     expect(await screen.findByRole('button', { name: 'Remove from service accounts' })).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Access policies follow the user (#326)
+// ---------------------------------------------------------------------------
+
+describe('UsersPage — access policies of a renamed or deleted user', () => {
+  let deleted
+  beforeEach(() => {
+    deleted = []
+    server.use(
+      http.get('/api/access-policies/assignments', ({ request }) => {
+        const username = new URL(request.url).searchParams.get('username')
+        return HttpResponse.json(username === 'jperez' ? [{ id: 1, username }, { id: 2, username }] : [])
+      }),
+      http.delete('/api/users/check/:id', ({ params }) => {
+        deleted.push(params.id)
+        return HttpResponse.json({ ok: true, deleted_policies: 2 })
+      }),
+    )
+  })
+
+  const askDelete = async (name) => {
+    renderUsers('superadmin')
+    fireEvent.click(within((await screen.findByText(name)).closest('tr')).getByTitle('Delete'))
+    return within(await screen.findByRole('dialog', { name: 'Delete user' }))
+  }
+
+  it('asks before deleting and says how many policies go with the user', async () => {
+    const dialog = await askDelete('jperez')
+    expect(await dialog.findByText(/2 access policies/)).toBeInTheDocument()
+    expect(deleted).toEqual([])
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/2 access policies deleted/)).toBeInTheDocument()
+    expect(deleted).toHaveLength(1)
+    expect(screen.queryByRole('dialog', { name: 'Delete user' })).toBeNull()
+  })
+
+  it('deletes nothing when cancelled', async () => {
+    const dialog = await askDelete('jperez')
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Delete user' })).toBeNull()
+    expect(deleted).toEqual([])
+  })
+
+  it('shows why a rename was refused and keeps the form open', async () => {
+    server.use(http.put('/api/users/check/:id', () =>
+      HttpResponse.json({ detail: "'x' already has access policies" }, { status: 409 })))
+    renderUsers('superadmin')
+    await openEdit('jperez')
+    fireEvent.click(screen.getByRole('button', { name: /save|update/i }))
+    expect(await screen.findByText(/already has access policies/)).toBeInTheDocument()
+    expect(screen.getByText('Edit User Attribute')).toBeInTheDocument()
+  })
+
+  it('says how many policies moved with the new name', async () => {
+    server.use(http.put('/api/users/check/:id', () => HttpResponse.json({ id: 1, moved_policies: 1 })))
+    renderUsers('superadmin')
+    await openEdit('jperez')
+    fireEvent.click(screen.getByRole('button', { name: /save|update/i }))
+    expect(await screen.findByText(/1 access policy moved/)).toBeInTheDocument()
   })
 })

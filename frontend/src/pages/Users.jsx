@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext';
 import PasswordResetModal from '../components/PasswordResetModal';
 import ServiceAccountControl from '../components/ServiceAccountControl';
 import { useAuth } from '../context/AuthContext';
+import { errorDetail } from '../services/deviceAccess';
 
 // Same rules as the API (backend/app/routers/users.py).
 const CREATE_ROLES = ['superadmin', 'admin', 'helpdesk'];
@@ -20,6 +21,38 @@ const buildUpdatePayload = (editing) => {
         payload.value = editing.value;
     }
     return payload;
+};
+
+const policyCount = (n) => `${n} access ${n === 1 ? 'policy' : 'policies'}`;
+
+/** Asks before deleting a row: the policies of the user go with its last one (#326). */
+const DeleteUserModal = ({ user, isPending, onConfirm, onClose }) => {
+    const { data: policies, isError } = useQuery({
+        queryKey: ['user-policies', user.username],
+        queryFn: () => api.get('/access-policies/assignments', { params: { username: user.username } }).then(r => r.data),
+        staleTime: 0,
+    });
+    return (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+            <div role="dialog" aria-label="Delete user" className="bg-white rounded-lg shadow-lg w-full max-w-md p-4 space-y-3">
+                <h3 className="text-lg font-bold">Delete user</h3>
+                <p className="text-sm text-gray-700">
+                    Delete <span className="font-mono">{user.attribute}</span> of <strong>{user.username}</strong>? This cannot be undone.
+                </p>
+                {isError && <p className="text-sm text-amber-700">Its access policies could not be checked. They are deleted with its last attribute.</p>}
+                {policies?.length > 0 && (
+                    <p className="text-sm text-amber-700">
+                        This user has {policyCount(policies.length)}. Deleting its last attribute deletes them too.
+                    </p>
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={onClose} className="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200">Cancel</button>
+                    <button type="button" onClick={onConfirm} disabled={isPending || (!policies && !isError)}
+                        className="px-4 py-2 text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50">Delete</button>
+                </div>
+            </div>
+        </div>
+    );
 };
 
 // Status of the latest self-service setup link (#101 C).
@@ -58,6 +91,7 @@ const UsersPage = () => {
 
     const [editingUser, setEditingUser] = useState(null);
     const [resettingUser, setResettingUser] = useState(null);
+    const [deletingUser, setDeletingUser] = useState(null);
     const [jitUser, setJitUser] = useState(null);
     const [jitData, setJitData] = useState({ hours: 1, reason: '' });
 
@@ -77,15 +111,22 @@ const UsersPage = () => {
 
     const updateMutation = useMutation({
         mutationFn: (user) => api.put(`/users/check/${user.id}`, buildUpdatePayload(user)),
-        onSuccess: () => {
+        onSuccess: ({ data }) => {
             queryClient.invalidateQueries(['users']);
             setEditingUser(null);
-        }
+            if (data?.moved_policies) showToast(`${policyCount(data.moved_policies)} moved to the new name`, 'success');
+        },
+        onError: (err) => showToast(errorDetail(err, 'Could not save the user'), 'error')
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id) => api.delete(`/users/check/${id}`),
-        onSuccess: () => queryClient.invalidateQueries(['users'])
+        onSuccess: ({ data }) => {
+            queryClient.invalidateQueries(['users']);
+            setDeletingUser(null);
+            if (data?.deleted_policies) showToast(`${policyCount(data.deleted_policies)} deleted with the user`, 'success');
+        },
+        onError: (err) => showToast(errorDetail(err, 'Could not delete the user'), 'error')
     });
 
     const jitMutation = useMutation({
@@ -182,7 +223,7 @@ const UsersPage = () => {
                                         <Edit size={18} />
                                     </button>
                                     <button
-                                        onClick={() => deleteMutation.mutate(user.id)}
+                                        onClick={() => setDeletingUser(user)}
                                         className="text-red-600 hover:text-red-900"
                                         title="Delete"
                                     >
@@ -255,6 +296,11 @@ const UsersPage = () => {
                         </form>
                     </div>
                 </div>
+            )}
+
+            {deletingUser && (
+                <DeleteUserModal user={deletingUser} isPending={deleteMutation.isPending}
+                    onConfirm={() => deleteMutation.mutate(deletingUser.id)} onClose={() => setDeletingUser(null)} />
             )}
 
             {/* Password Reset Modal */}
