@@ -56,7 +56,7 @@ Admins, superadmins and helpdesk can **Reveal** the current username and passwor
 | `GET` | `/credential-rotation/jobs`, `/credential-rotation/jobs/{id}` | admin, superadmin, helpdesk, auditor | `kind` (`dry_run`, `rotate`, `auto`), `state`, `results` per NAS. |
 | `GET` | `/credential-rotation/radius-secrets` | admin, superadmin, helpdesk, auditor | Per NAS: `eligible`, `reason`, `state` (`none`, `rotating`, `verifying`, `done`, `reverted`, `failed`, `manual`), `last_rotated_at`, `last_error`. Never secrets. |
 | `POST` | `/credential-rotation/radius-secrets/{nas_id}/reveal` | superadmin | NAS in `manual` only: `{nas_id, current, new, previous}`, `no-store`, audited. `409` otherwise. |
-| `POST` | `/credential-rotation/radius-secrets/{nas_id}/resolve` | superadmin | Closes a manual review and deletes the stored copies. `409` when not in `manual`. |
+| `POST` | `/credential-rotation/radius-secrets/{nas_id}/resolve` | superadmin | Closes a manual review and deletes the stored copies. Body `{"outcome": "new" \| "previous"}` (the secret the device ended with): `new` sets the state to `done` and **Last rotated** to now, `previous` sets it to `reverted`. `422` without a valid outcome; `409` when not in `manual`. |
 | `POST` | `/credential-rotation/jobs/{id}/confirm` | superadmin | Rotation job with the NAS that passed. `409` `Only a finished dry run can be confirmed` / `This dry run was already confirmed`; `422` `No NAS passed the dry run`. |
 
 ## 2. RADIUS shared secret rotation
@@ -77,7 +77,7 @@ ZeroRadius owns both sides of the shared secret of a NAS: the device configurati
 ### Order
 
 1. The new secret (32 letters and digits) and the current one are stored in the vault before the device is contacted.
-2. The device: the key of every RADIUS entry that points to `RADIUS_SERVER_ADDRESSES` changes, the entries are confirmed in the configuration, and the configuration is saved (Moxa included).
+2. The device: the key of every RADIUS entry that points to `RADIUS_SERVER_ADDRESSES` changes, the entries are confirmed in the configuration, and the configuration is saved (Moxa included). On Moxa the change, the save and the confirmation run in **one SSH session**: the switch authenticates each login through RADIUS, so no new login works between this step and the next one.
 3. ZeroRadius: `nas.secret` takes the new value (it replicates to the replica).
 4. Wait `RADIUS_CLIENT_LIFETIME` + 30 s (90 s by default) for FreeRADIUS to drop the cached client secret.
 5. Verification: a new login with the credential profile, which is a real RADIUS authentication with the new secret on both sides. A login that does not answer is retried once after 15 s.
@@ -114,10 +114,12 @@ RADIUS shared secrets (#271):
 |---|---|
 | Verification fails | `nas.secret` goes back to the previous secret and is checked again: `reverted` when the device still uses it. |
 | The previous secret does not work either, the change was applied to only some entries, or the device cannot be checked | `manual`: the NAS is not rotated again until a superadmin resolves it. |
+| Every entry took the new secret, but it was not confirmed in the configuration (any platform), or saving or re-reading it failed (Moxa) | The rotation continues with the new secret. When the login works it ends `done` with a warning in **Last error**: check that the device saved its configuration, or a reboot brings the previous secret back. |
+| Moxa: the session broke after a key was sent and before the answer | `manual`, keeping both secrets: the device may hold either one. |
 | The device refused the change | `nas.secret` is not touched: `failed` when the device still logs in, `manual` otherwise. |
 | Backend restart during a rotation | The next run reads the device and decides with the same rules. |
 
-**Manual review:** a superadmin uses **Show secrets** (current, new and previous; audited as `radius_secret_reveal`) to find the one the device holds, logs in with the device's local account ([section 1](#1-device-local-account-rotation)) if needed, sets the device and the NAS (NAS page) to the same secret, then **Mark resolved** (`radius_secret_resolve`), which deletes the stored copies.
+**Manual review:** a superadmin uses **Show secrets** (current, new and previous; audited as `radius_secret_reveal`) to find the one the device holds, logs in with the device's local account ([section 1](#1-device-local-account-rotation)) if needed, sets the device and the NAS (NAS page) to the same secret, then **Mark resolved**, choosing whether the device ended with the **new** or the **previous** secret. This records the outcome (`done` with its date, or `reverted`; audited as `radius_secret_resolve`) and deletes the stored copies.
 
 ## 4. Audit
 

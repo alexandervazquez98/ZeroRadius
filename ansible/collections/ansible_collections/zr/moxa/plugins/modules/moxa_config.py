@@ -10,6 +10,8 @@ short_description: Apply configuration lines on a Moxa EDS switch
 description:
   - Enters configuration mode (C(configure)), sends the lines, leaves with C(end) and
     optionally runs C(save config).
+  - "O(show_after) reads the switch in the same session: needed when the change makes the next
+    login fail (RADIUS shared key)."
   - "No idempotence check is made: when lines are sent the result is C(changed)."
   - In check mode nothing is sent to the switch (not even a connection is opened).
 options:
@@ -38,6 +40,11 @@ options:
     description: Run C(save config) after the lines were applied.
     type: bool
     default: false
+  show_after:
+    description: C(show) commands to run in the same session after the lines (and the save).
+    type: list
+    elements: str
+    default: []
   timeout:
     description: Seconds to wait for connection and for each command.
     type: int
@@ -61,6 +68,19 @@ commands:
   returned: always
   type: list
   elements: str
+applied:
+  description: How many lines (in order) the switch accepted, also when the task fails later.
+  returned: when not in check mode
+  type: int
+unanswered:
+  description: The session broke after a line was sent and before its answer, so the switch may have applied it.
+  returned: when not in check mode
+  type: bool
+after:
+  description: Output of each O(show_after) command.
+  returned: when not in check mode
+  type: list
+  elements: str
 stdout:
   description: Output of the configuration session.
   returned: when not in check mode
@@ -79,6 +99,7 @@ def build_module():
             password=dict(type="str", required=True, no_log=True),
             lines=dict(type="list", elements="str", required=True),
             save=dict(type="bool", default=False),
+            show_after=dict(type="list", elements="str", default=[]),
             timeout=dict(type="int", default=30),
         ),
         supports_check_mode=True,
@@ -93,23 +114,38 @@ def plan_commands(lines, save):
     return seq
 
 
-def apply_lines(conn, lines, save, timeout, run_cli, has_error):
-    """Send the plan; stop at the first rejected line but always leave config mode."""
+def apply_lines(conn, lines, save, timeout, run_cli, has_error, show_after=(), state=None):
+    """Send the plan; stop at the first rejected line but always leave config mode.
+
+    ``state`` (a dict) receives ``applied``, ``after`` and ``unanswered`` as they happen, so the caller
+    still has them when the session breaks half way.
+    """
     out, error = [], None
+    state = {} if state is None else state
+    state.update(applied=0, after=[], unanswered=False)
     run_cli(conn, "configure", timeout)
     try:
         for line in lines:
             if not line.strip():
                 continue
+            state["unanswered"] = True
             text = run_cli(conn, line, timeout)
+            state["unanswered"] = False
             out.append(text)
             if has_error(text):
                 error = "switch rejected a configuration line"
                 break
+            state["applied"] += 1
     finally:
         run_cli(conn, "end", timeout)
     if error is None and save:
-        out.append(run_cli(conn, "save config", timeout))
+        text = run_cli(conn, "save config", timeout)
+        out.append(text)
+        if has_error(text):
+            error = "switch rejected save config"
+    if error is None:
+        for command in show_after:
+            state["after"].append(run_cli(conn, command, timeout))
     return "\n".join(o for o in out if o), error
 
 
@@ -117,6 +153,8 @@ def main():
     module = build_module()
     p = module.params
     commands = plan_commands(p["lines"], p["save"])
+    if [c for c in p["show_after"] if not c.strip().lower().startswith("show")]:
+        module.fail_json(msg="show_after only accepts show commands", applied=0)
     if not [l for l in p["lines"] if l.strip()]:
         module.exit_json(changed=False, commands=[])
     if module.check_mode:
@@ -125,13 +163,15 @@ def main():
     from ansible_collections.zr.moxa.plugins.module_utils import moxa_netmiko
 
     conn = None
+    state = {"applied": 0, "after": [], "unanswered": False}
     try:
         conn = moxa_netmiko.connect(p["host"], p["port"], p["username"], p["password"], p["timeout"])
         stdout, error = apply_lines(
-            conn, p["lines"], p["save"], p["timeout"], moxa_netmiko.run_cli, moxa_netmiko.has_error
+            conn, p["lines"], p["save"], p["timeout"], moxa_netmiko.run_cli, moxa_netmiko.has_error,
+            show_after=p["show_after"], state=state
         )
     except Exception as exc:
-        module.fail_json(msg="Moxa session failed: %s" % type(exc).__name__, commands=commands)
+        module.fail_json(msg="Moxa session failed: %s" % type(exc).__name__, commands=commands, **state)
     finally:
         if conn is not None:
             try:
@@ -139,8 +179,8 @@ def main():
             except Exception:
                 pass
     if error:
-        module.fail_json(msg=error, commands=commands, stdout=stdout)
-    module.exit_json(changed=True, commands=commands, stdout=stdout)
+        module.fail_json(msg=error, commands=commands, stdout=stdout, **state)
+    module.exit_json(changed=True, commands=commands, stdout=stdout, **state)
 
 
 if __name__ == "__main__":

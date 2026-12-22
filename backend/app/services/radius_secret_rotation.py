@@ -16,7 +16,10 @@ The secret is changed on the device (playbook ``zr_radius_secret``) and in the
    again and runs ``check``: ok -> ``reverted`` (the device kept the old
    secret), otherwise ``manual`` (needs the local account of #270).
 5. If ``set`` itself fails, ``nas.secret`` is untouched; ``check`` ok ->
-   ``failed``, otherwise ``manual``.
+   ``failed``, otherwise ``manual``. Exception: when every entry took the new
+   secret and only a later step failed (``all_changed``), the old secret is
+   already useless, so the rotation goes on with step 2 and keeps the problem
+   in ``last_error`` (#306).
 
 A NAS left ``rotating`` or ``verifying`` by a restart is decided with the same
 ``check``. Secrets never reach a run record, a job result, a log or the audit.
@@ -267,10 +270,11 @@ async def _verify_new(
     if not ok:
         return await _revert(db, row, nas, name, why, new=new, previous=previous,
                              actor=actor, runner=runner, sleep=sleep)
-    _touch(row, state="done", pending_secret_enc=None, previous_secret_enc=None,
-           last_rotated_at=_now(), last_error=None)
+    # last_error was cleared when the rotation started: what it holds now is a warning of ``set``.
+    warning = row.last_error
+    _touch(row, state="done", pending_secret_enc=None, previous_secret_enc=None, last_rotated_at=_now())
     await db.commit()
-    return _result(nas.id, name, "rotated", "rotated and verified")
+    return _result(nas.id, name, "rotated", f"rotated and verified. {warning}" if warning else "rotated and verified")
 
 
 async def _set_failed(
@@ -332,19 +336,29 @@ async def rotate_nas(
 
     entry, summary = await _run(db, nas_id, "set", actor=actor, runner=runner, new=new,
                                 known=(new, previous))
-    if summary is not None and not summary.get("ok") and summary.get("servers_changed"):
+    ok = summary is not None and bool(summary.get("ok"))
+    all_changed = summary is not None and summary.get("all_changed") is True
+    if summary is not None and summary.get("unknown") is True:
+        # A key was sent and never answered. A login proves nothing (the device may fail
+        # over to another server), so both secrets are kept for the manual review.
+        note = f"The change could not be confirmed: {_problem(entry, summary, 'no answer')}"
+        _touch(row, state="manual", last_error=note[:255])
+        await db.commit()
+        return _result(nas_id, name, "manual", note)
+    if summary is not None and not ok and not all_changed and summary.get("servers_changed"):
         # Some entries took the new secret and others did not: no single value fits.
         note = f"Partly applied on the device ({_problem(entry, summary, 'command rejected')}); fix it by hand"
         _touch(row, state="manual", last_error=note[:255])
         await db.commit()
         return _result(nas_id, name, "manual", note)
-    if summary is None or not summary.get("ok"):
+    if not ok and not all_changed:
         return await _set_failed(db, row, nas, name, _problem(entry, summary, "device not changed"),
                                  new=new, previous=previous, actor=actor, runner=runner)
 
     nas.secret = new
     await _audit(db, actor, nas, name, "secret changed")
-    _touch(row, state="verifying")
+    warning = None if ok else f"Check that the device saved its configuration: {_problem(entry, summary, 'not confirmed')}"
+    _touch(row, state="verifying", last_error=warning and warning[:255])
     await db.commit()
     return await _verify_new(db, row, nas, name, new=new, previous=previous,
                              actor=actor, runner=runner, sleep=sleep)

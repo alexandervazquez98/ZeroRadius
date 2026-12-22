@@ -10,7 +10,7 @@ const CredentialRotationService = {
   confirm: async (id) => (await api.post(`/credential-rotation/jobs/${id}/confirm`)).data,
   reveal: async (nasId) => (await api.post(`/credential-rotation/nas/${nasId}/reveal`)).data,
   revealRadiusSecrets: async (nasId) => (await api.post(`/credential-rotation/radius-secrets/${nasId}/reveal`)).data,
-  resolveRadiusSecret: async (nasId) => (await api.post(`/credential-rotation/radius-secrets/${nasId}/resolve`)).data,
+  resolveRadiusSecret: async (nasId, outcome) => (await api.post(`/credential-rotation/radius-secrets/${nasId}/resolve`, { outcome })).data,
 };
 
 export const errorDetail = (err, fallback) => {

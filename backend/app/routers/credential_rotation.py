@@ -417,19 +417,30 @@ async def reveal_radius_secrets(
     return out
 
 
+class RadiusSecretResolveIn(BaseModel):
+    outcome: Literal["new", "previous"] = Field(description="Secret the device ended with")
+
+
 @router.post("/radius-secrets/{nas_id}/resolve")
 async def resolve_radius_secret(
     nas_id: int,
+    body: RadiusSecretResolveIn,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.SUPERADMIN),
 ):
     """Close a manual review once the device and the NAS secret agree again."""
     nas, rotation = await _manual_rotation(db, nas_id)
-    rotation.state = "none"
+    now = _now()
+    if body.outcome == "new":
+        rotation.state = "done"
+        rotation.last_rotated_at = now
+    else:
+        rotation.state = "reverted"
+    rotation.updated_at = now
     rotation.pending_secret_enc = None
     rotation.previous_secret_enc = None
     rotation.last_error = None
     await log_audit(db, admin_user=current_user.username, action="radius_secret_resolve",
                     table_affected="nas_secret_rotations", target_user=nas.shortname or nas.nasname,
-                    new_value={"nas_id": nas.id})
-    return {"nas_id": nas.id, "state": "none"}
+                    new_value={"nas_id": nas.id, "outcome": body.outcome})
+    return {"nas_id": nas.id, "state": rotation.state}

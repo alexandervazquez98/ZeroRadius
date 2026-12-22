@@ -31,6 +31,9 @@ import json, os
 def main():
     m = AnsibleModule(argument_spec=dict(host=dict(), port=dict(type="int"), username=dict(),
                       password=dict(no_log=True), commands=dict(type="list", elements="str")))
+    # Each task is its own SSH session: once the device key changed, RADIUS rejects the login.
+    if "shared-key" in open(os.environ["ZR_STUB_LOG"]).read():
+        m.fail_json(msg="Moxa session failed: NetmikoAuthenticationException", applied=0)
     assert all(c.startswith("show") for c in m.params["commands"])
     slots = json.load(open(os.environ["ZR_STUB_STATE"]))
     out = "hostname X\\n"
@@ -52,18 +55,28 @@ import json, os
 def main():
     m = AnsibleModule(argument_spec=dict(host=dict(), port=dict(type="int"), username=dict(),
                       password=dict(no_log=True), lines=dict(type="list", elements="str"),
-                      save=dict(type="bool", default=False), timeout=dict(type="int", default=30)))
+                      save=dict(type="bool", default=False), timeout=dict(type="int", default=30),
+                      show_after=dict(type="list", elements="str", default=[])))
+    # Each task is its own SSH session: once the device key changed, RADIUS rejects the login.
+    if "shared-key" in open(os.environ["ZR_STUB_LOG"]).read():
+        m.fail_json(msg="Moxa session failed: NetmikoAuthenticationException", applied=0)
     reject = os.environ.get("ZR_STUB_REJECT")
+    applied = 0
     with open(os.environ["ZR_STUB_LOG"], "a") as log:
         for line in m.params["lines"]:
-            log.write(line + "\\n")
             if reject and reject in line:
-                m.fail_json(msg="rejected %s" % line)
+                m.fail_json(msg="rejected %s" % line, applied=applied)
+            log.write(line + "\\n")
+            if os.environ.get("ZR_STUB_NO_ANSWER"):
+                m.fail_json(msg="Moxa session failed: ReadTimeout", applied=applied, unanswered=True)
+            applied += 1
+        if os.environ.get("ZR_STUB_SAVE_FAILS"):
+            m.fail_json(msg="Moxa session failed: ReadTimeout", applied=applied)
         if m.params["save"]:
             log.write("save config\\n")
-    if os.environ.get("ZR_STUB_DROP_AFTER"):
-        json.dump({}, open(os.environ["ZR_STUB_STATE"], "w"))
-    m.exit_json(changed=True)
+    slots = {} if os.environ.get("ZR_STUB_DROP_AFTER") else json.load(open(os.environ["ZR_STUB_STATE"]))
+    out = "".join("authentication radius login %s server-ip %s\\n" % i for i in slots.items())
+    m.exit_json(changed=True, applied=applied, after=[out for _ in m.params["show_after"]])
 
 
 main()
@@ -124,9 +137,11 @@ def test_check_without_a_matching_entry_is_not_ok(stub):
 def test_set_changes_every_matching_slot_saves_and_masks(stub):
     cfg, _, log = stub
     resp, msg = run(cfg, "set", ["10.0.0.2", "10.0.0.1", "10.9.9.9"])
-    assert msg == {"action": "set", "ok": True, "servers_changed": ["10.0.0.2", "10.0.0.1"], "reason": None}
+    assert msg == {"action": "set", "ok": True, "servers_changed": ["10.0.0.2", "10.0.0.1"],
+                   "all_changed": True, "reason": None}
+    # One session (#306): both slots, then a single save.
     assert open(log).read().splitlines() == [
-        "authentication radius login 1stserver shared-key " + SECRET, "save config",
+        "authentication radius login 1stserver shared-key " + SECRET,
         "authentication radius login 2ndserver shared-key " + SECRET, "save config"]
     assert resp["status"] == "successful"
     assert SECRET not in resp["output"]
@@ -142,16 +157,19 @@ def test_set_only_changes_the_slot_of_the_requested_server(stub):
 def test_set_without_a_matching_entry_changes_nothing(stub):
     cfg, _, log = stub
     _, msg = run(cfg, "set", ["10.9.9.9"])
-    assert msg == {"action": "set", "ok": False, "servers_changed": [],
+    assert msg == {"action": "set", "ok": False, "servers_changed": [], "all_changed": False,
                    "reason": "no RADIUS entry for the ZeroRadius servers"}
     assert open(log).read() == ""
 
 
-def test_set_with_a_rejected_line_reports_it(stub, monkeypatch):
+@pytest.mark.parametrize("rejected,changed", [("1stserver", []), ("2ndserver", ["10.0.0.1"])])
+def test_set_with_a_rejected_line_stops_there_and_reports_it(stub, monkeypatch, rejected, changed):
     cfg, _, log = stub
-    monkeypatch.setenv("ZR_STUB_REJECT", "1stserver")
+    monkeypatch.setenv("ZR_STUB_REJECT", rejected)
     resp, msg = run(cfg, "set")
-    assert msg == {"action": "set", "ok": False, "servers_changed": ["10.0.0.2"], "reason": "command rejected"}
+    assert msg == {"action": "set", "ok": False, "servers_changed": changed, "all_changed": False,
+                   "reason": "command rejected"}
+    assert "save config" not in open(log).read()
     assert resp["hosts"]["nas-1"]["status"] != "failed"  # logic outcome, not a host failure
 
 
@@ -160,6 +178,23 @@ def test_set_whose_entries_vanish_is_not_confirmed(stub, monkeypatch):
     monkeypatch.setenv("ZR_STUB_DROP_AFTER", "1")
     _, msg = run(cfg, "set")
     assert msg["ok"] is False and msg["reason"] == "RADIUS entry not confirmed in running-config"
+    assert msg["all_changed"] is True
+
+
+def test_set_whose_line_was_never_answered_says_the_key_is_unknown(stub, monkeypatch):
+    cfg, _, _ = stub
+    monkeypatch.setenv("ZR_STUB_NO_ANSWER", "1")
+    _, msg = run(cfg, "set")
+    assert msg == {"action": "set", "ok": False, "servers_changed": [], "all_changed": False, "unknown": True,
+                   "reason": "no answer to the key change, the device may hold either secret"}
+
+
+def test_set_that_fails_after_every_key_changed_says_so(stub, monkeypatch):
+    cfg, _, _ = stub
+    monkeypatch.setenv("ZR_STUB_SAVE_FAILS", "1")
+    _, msg = run(cfg, "set")
+    assert msg == {"action": "set", "ok": False, "servers_changed": SERVERS, "all_changed": True,
+                   "reason": "key changed, but saving or reading the configuration failed"}
 
 
 # ---- offline parsing and CLI lines per platform (real Ansible templating) -------------

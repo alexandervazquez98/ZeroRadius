@@ -283,9 +283,9 @@ describe('CredentialRotation RADIUS secrets tab (#271)', () => {
         calls.push('reveal')
         return HttpResponse.json({ nas_id: 3, current: 'C'.repeat(32), new: 'N'.repeat(32), previous: 'P'.repeat(32) })
       }),
-      http.post('/api/credential-rotation/radius-secrets/3/resolve', () => {
-        calls.push('resolve')
-        return HttpResponse.json({ nas_id: 3, state: 'none' })
+      http.post('/api/credential-rotation/radius-secrets/3/resolve', async ({ request }) => {
+        calls.push(await request.json())
+        return HttpResponse.json({ nas_id: 3, state: 'done' })
       }),
     )
     await openTab()
@@ -299,7 +299,31 @@ describe('CredentialRotation RADIUS secrets tab (#271)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
 
     fireEvent.click(within(row).getByRole('button', { name: 'Mark broken-box resolved' }))
-    await waitFor(() => expect(calls).toEqual(['reveal', 'resolve']))
+    const resolveDialog = await screen.findByRole('dialog', { name: 'Mark the review resolved' })
+    expect(calls).toEqual(['reveal'])
+    expect(within(resolveDialog).getByRole('button', { name: 'Mark resolved' })).toBeDisabled()
+    fireEvent.click(within(resolveDialog).getByLabelText('The new secret'))
+    fireEvent.click(within(resolveDialog).getByRole('button', { name: 'Mark resolved' }))
+    await waitFor(() => expect(calls).toEqual(['reveal', { outcome: 'new' }]))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('sends the previous outcome, and nothing when the dialog is cancelled', async () => {
+    const calls = []
+    server.use(http.post('/api/credential-rotation/radius-secrets/3/resolve', async ({ request }) => {
+      calls.push(await request.json())
+      return HttpResponse.json({ nas_id: 3, state: 'reverted' })
+    }))
+    await openTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark broken-box resolved' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Mark broken-box resolved' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByLabelText('The previous secret'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark resolved' }))
+    await waitFor(() => expect(calls).toEqual([{ outcome: 'previous' }]))
   })
 
   it('hides the manual review actions from an admin', async () => {
