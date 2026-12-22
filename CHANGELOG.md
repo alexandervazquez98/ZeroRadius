@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **Deploy result with a disabled module** ([#313](https://github.com/alexandervazquez98/ZeroRadius/issues/313)). With the `netdevops` profile active, `scripts/deploy/deploy.sh` could report a failure, or roll back a good deploy, because the backend stops the container of a disabled module while the script waits for it. Module containers are now started without waiting for them.
+- **Automation runner left on another release** ([#315](https://github.com/alexandervazquez98/ZeroRadius/issues/315)). `scripts/deploy/deploy.sh` did not update `radius-ansible` when `COMPOSE_PROFILES` does not include `netdevops`, and a rollback never restored its image. When the container exists, its image is now built, updated and rolled back with the release. Servers without the container are not affected.
 
 ---
 

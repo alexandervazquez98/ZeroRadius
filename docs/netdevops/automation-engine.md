@@ -49,6 +49,7 @@ Requirements: the **Device access** module with credential profiles ([credential
 3. On **Modules**, enable **Credential rotation**. It is refused with
    `ANSIBLE_API_TOKEN is not set` or `The automation engine is not installed: start the stack with the netdevops profile`
    until steps 1–2 are done.
+   Later releases update the runner with the rest of the stack: `scripts/deploy/deploy.sh` builds and rolls back its image whenever the `radius-ansible` container exists.
 4. Within a minute `radius-ansible` is running and healthy. Open **Automation** and run the test playbook on one NAS.
 
 ## 2. Collections and custom modules
