@@ -325,17 +325,23 @@ async def config_diff(
     nas_id: int,
     from_oid: str = Query(..., alias="from"),
     to_oid: str = Query(..., alias="to"),
+    full: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(*READERS),
 ):
-    """Side-by-side diff of two stored configurations of one NAS."""
+    """Side-by-side diff of two stored configurations of one NAS. ``full``
+    keeps the unchanged lines, so it is audited like a view."""
     _check_oid(from_oid)
     _check_oid(to_oid)
-    await _backed_up_nas(db, nas_id)
+    nas, _ = await _backed_up_nas(db, nas_id)
     node = oxidized.node_name(nas_id)
     old = await _git(config_history.repo.show, node, from_oid)
     new = await _git(config_history.repo.show, node, to_oid)
-    rows, added, removed = config_history.diff_rows(old, new)
+    if full:
+        await _audit_read(db, current_user, nas, "config_view", {"from": from_oid, "to": to_oid})
+    context = None if full else config_history.DIFF_CONTEXT
+    # In a thread: a configuration of thousands of lines takes seconds.
+    rows, added, removed = await asyncio.to_thread(config_history.diff_rows, old, new, context)
     return {
         "from": {"oid": from_oid, "date": await _version_date(node, from_oid)},
         "to": {"oid": to_oid, "date": await _version_date(node, to_oid)},
@@ -343,6 +349,33 @@ async def config_diff(
         "removed": removed,
         "rows": rows,
     }
+
+
+async def _audit_read(db: AsyncSession, user: AdminUser, nas: Nas, action: str, value: dict) -> None:
+    await log_audit(
+        db,
+        admin_user=user.username,
+        action=action,
+        table_affected="nas_backup_status",
+        target_user=nas.nasname,
+        new_value=value,
+    )
+
+
+@panel.get("/nas/{nas_id}/versions/{oid}")
+async def config_version(
+    nas_id: int,
+    oid: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*READERS),
+):
+    """One stored configuration, to show it in the panel (#318)."""
+    _check_oid(oid)
+    nas, _ = await _backed_up_nas(db, nas_id)
+    node = oxidized.node_name(nas_id)
+    content = await _git(config_history.repo.show, node, oid)
+    await _audit_read(db, current_user, nas, "config_view", {"commit": oid})
+    return {"oid": oid, "date": await _version_date(node, oid), "content": content}
 
 
 @panel.get("/nas/{nas_id}/versions/{oid}/download")
@@ -361,14 +394,7 @@ async def config_download(
     when = await _version_date(node, oid)
     stamp = f"{when:%Y%m%d-%H%M%S}" if when else "unknown"
     label = re.sub(r"[^A-Za-z0-9._-]", "_", nas.shortname or node)
-    await log_audit(
-        db,
-        admin_user=current_user.username,
-        action="config_download",
-        table_affected="nas_backup_status",
-        target_user=nas.nasname,
-        new_value={"commit": oid},
-    )
+    await _audit_read(db, current_user, nas, "config_download", {"commit": oid})
     return Response(
         content=content,
         media_type="text/plain",

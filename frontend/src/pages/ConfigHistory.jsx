@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Download, GitCompare } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Download, Eye, GitCompare } from 'lucide-react';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import ConfigBackupService, { errorDetail } from '../services/configBackup';
+import ConfigView from '../components/config-backup/ConfigView';
 import DiffView from '../components/config-backup/DiffView';
 import { utcTime } from '../utils/backupFormat';
 
@@ -11,8 +12,11 @@ dayjs.extend(utc);
 
 const localTime = (value) => dayjs.utc(value).local().format('YYYY-MM-DD HH:mm:ss');
 
+const actionCls = 'flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs whitespace-nowrap';
+
 /**
- * Per-NAS configuration history (#269): versions, who changed what, side-by-side diff, download.
+ * Per-NAS configuration history (#269): versions, who changed what, side-by-side diff, download,
+ * and the full text of a version in the page (#318).
  * Mounted behind ModuleGuard module="config_backup".
  */
 function ConfigHistory() {
@@ -20,7 +24,12 @@ function ConfigHistory() {
     const [data, setData] = useState(null);
     const [from, setFrom] = useState(null);
     const [to, setTo] = useState(null);
-    const [diff, setDiff] = useState(null);
+    // What is open below the list: { type: 'view', version } or { type: 'diff', diff, older, newer, full }.
+    const [panel, setPanel] = useState(null);
+    const panelRef = useRef(null);
+    const request = useRef(0);
+    const [searchParams] = useSearchParams();
+    const openCurrent = searchParams.get('view') === 'current';
     const [error, setError] = useState(null);
 
     const load = useCallback(async () => {
@@ -37,16 +46,47 @@ function ConfigHistory() {
 
     useEffect(() => { load(); }, [load]);
 
-    const compare = async () => {
+    // Loads what to open; only the last request counts, so a slow answer never replaces a newer one.
+    const open = useCallback(async (fetchPanel, fallback) => {
+        const id = ++request.current;
+        try {
+            const next = await fetchPanel();
+            if (id !== request.current) return;
+            setPanel(next);
+            setError(null);
+        } catch (err) {
+            if (id !== request.current) return;
+            setPanel(null);
+            setError(errorDetail(err, fallback));
+        }
+    }, []);
+
+    const openVersion = useCallback((oid) => open(
+        async () => ({ type: 'view', version: await ConfigBackupService.getVersion(nasId, oid) }),
+        'Could not load the configuration',
+    ), [open, nasId]);
+
+    const openDiff = (older, newer, full = false) => open(
+        async () => ({ type: 'diff', older, newer, full, diff: await ConfigBackupService.getDiff(nasId, older, newer, full) }),
+        'Could not compare the versions',
+    );
+
+    const currentOid = data?.versions[0]?.oid;
+    useEffect(() => {
+        if (openCurrent && currentOid) openVersion(currentOid);
+    }, [openCurrent, currentOid, openVersion]);
+
+    // The panel opens below a list that can be long.
+    const panelKey = panel && (panel.type === 'view' ? panel.version.oid : `${panel.older}-${panel.newer}`);
+    useEffect(() => {
+        if (panelKey) panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }, [panelKey]);
+
+    const compare = () => {
         // Older version on the left, whatever order the two radios were picked in.
         const dates = Object.fromEntries(data.versions.map((v) => [v.oid, v.date]));
         const [older, newer] = dates[from] <= dates[to] ? [from, to] : [to, from];
-        try {
-            setDiff(await ConfigBackupService.getDiff(nasId, older, newer));
-            setError(null);
-        } catch (err) {
-            setError(errorDetail(err, 'Could not compare the versions'));
-        }
+        openDiff(older, newer);
     };
 
     const download = async (oid) => {
@@ -94,7 +134,7 @@ function ConfigHistory() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {data.versions.map((v) => (
+                                {data.versions.map((v, i) => (
                                     <tr key={v.oid} data-testid="version-row" className="border-t border-slate-100 align-top">
                                         <td className="px-4 py-3">
                                             <input type="radio" name="from" aria-label={`From ${v.oid.slice(0, 8)}`}
@@ -111,8 +151,8 @@ function ConfigHistory() {
                                                 <span className="text-slate-400">No change message in syslog</span>
                                             ) : (
                                                 <ul className="space-y-1">
-                                                    {v.changes.map((c, i) => (
-                                                        <li key={i}>
+                                                    {v.changes.map((c, n) => (
+                                                        <li key={n}>
                                                             <span className="text-xs text-slate-400 mr-2" title={utcTime(c.received_at)}>{localTime(c.received_at)}</span>
                                                             {c.message}
                                                         </li>
@@ -121,10 +161,19 @@ function ConfigHistory() {
                                             )}
                                         </td>
                                         <td className="px-4 py-3">
-                                            <button type="button" onClick={() => download(v.oid)}
-                                                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs">
-                                                <Download size={12} /> Download
-                                            </button>
+                                            <div className="flex flex-wrap gap-2">
+                                                <button type="button" onClick={() => openVersion(v.oid)} className={actionCls}>
+                                                    <Eye size={12} /> View
+                                                </button>
+                                                {data.versions[i + 1] && (
+                                                    <button type="button" onClick={() => openDiff(data.versions[i + 1].oid, v.oid)} className={actionCls}>
+                                                        <GitCompare size={12} /> View changes
+                                                    </button>
+                                                )}
+                                                <button type="button" onClick={() => download(v.oid)} className={actionCls}>
+                                                    <Download size={12} /> Download
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}
@@ -140,7 +189,36 @@ function ConfigHistory() {
                         <GitCompare size={14} /> Compare
                     </button>
 
-                    {diff && <DiffView diff={diff} />}
+                    {panel?.type === 'view' && (
+                        <section ref={panelRef} aria-label="Configuration" className="space-y-2">
+                            <h2 className="text-lg font-semibold text-slate-800">
+                                {panel.version.oid === currentOid ? 'Current configuration' : 'Configuration'}
+                                <span className="ml-2 text-sm font-normal text-slate-500" title={panel.version.date ? utcTime(panel.version.date) : undefined}>
+                                    {panel.version.date && `backup of ${localTime(panel.version.date)}, `}commit {panel.version.oid.slice(0, 8)}
+                                </span>
+                            </h2>
+                            <ConfigView key={panel.version.oid} content={panel.version.content} />
+                        </section>
+                    )}
+
+                    {panel?.type === 'diff' && (
+                        <section ref={panelRef} aria-label="Comparison" className="space-y-2">
+                            <h2 className="text-lg font-semibold text-slate-800">
+                                Changes
+                                <span className="ml-2 text-sm font-normal text-slate-500">{panel.older.slice(0, 8)} → {panel.newer.slice(0, 8)}</span>
+                            </h2>
+                            <div className="flex gap-2">
+                                {[['Changes only', false], ['Full configuration', true]].map(([label, full]) => (
+                                    <button key={label} type="button" aria-pressed={panel.full === full}
+                                        onClick={() => panel.full !== full && openDiff(panel.older, panel.newer, full)}
+                                        className={`px-3 py-1 rounded-lg text-sm ${panel.full === full ? 'bg-blue-600 text-white' : 'bg-slate-100 hover:bg-slate-200'}`}>
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                            <DiffView diff={panel.diff} />
+                        </section>
+                    )}
                 </>
             )}
         </div>

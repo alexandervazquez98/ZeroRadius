@@ -5,8 +5,11 @@ const ConfigBackupService = {
   listCategories: async () => (await api.get('/nas-categories')).data,
   getVersions: async (nasId, limit = 50) =>
     (await api.get(`/config-backup/nas/${nasId}/versions`, { params: { limit } })).data,
-  getDiff: async (nasId, from, to) =>
-    (await api.get(`/config-backup/nas/${nasId}/diff`, { params: { from, to } })).data,
+  getVersion: async (nasId, oid) =>
+    (await api.get(`/config-backup/nas/${nasId}/versions/${oid}`)).data,
+  // full: also the unchanged lines.
+  getDiff: async (nasId, from, to, full = false) =>
+    (await api.get(`/config-backup/nas/${nasId}/diff`, { params: full ? { from, to, full } : { from, to } })).data,
   // Returns { blob, filename }; filename comes from Content-Disposition when present.
   downloadVersion: async (nasId, oid) => {
     const res = await api.get(`/config-backup/nas/${nasId}/versions/${oid}/download`, { responseType: 'blob' });

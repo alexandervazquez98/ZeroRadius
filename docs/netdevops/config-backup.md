@@ -195,6 +195,8 @@ primary.
 | Date | When Oxidized stored the version (local time; UTC on hover) |
 | Commit | First 8 characters of the Git commit |
 | Changes | The configuration-change syslog messages of that NAS (section 4) received after the previous version and up to this one, for example `Configured from console by alex on vty0`: the user and the line come from the device |
+| View | The full version in the page, with line numbers, search and copy |
+| View changes | The version next to the one listed before it (not on the last row) |
 | Download | The version as a `.cfg` text file |
 
 - The history is read from the Oxidized container, so it needs the module
@@ -205,7 +207,12 @@ primary.
   its syslog does not reach ZeroRadius.
 - **Compare** shows two versions side by side: the older one on the left,
   removed lines in red, added lines in green, changed lines highlighted on both
-  sides, and unchanged runs folded to three lines of context.
+  sides, and unchanged runs folded to three lines of context. **Full
+  configuration** shows every line; **Changes only** folds them again.
+- **View current** on the Config Backup page opens the newest version. It is the
+  last stored backup, with its date, not a live reading of the device.
+- **View** and **Full configuration** are written to the audit log
+  (`config_view`, with the commits).
 - **Download** is written to the audit log (`config_download`, with the
   commit). Secrets were removed when the version was stored, so a downloaded
   file never holds them: see [config-restore.md](config-restore.md).

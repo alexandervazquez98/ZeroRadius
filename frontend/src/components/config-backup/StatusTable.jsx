@@ -51,7 +51,10 @@ function StatusTable({ items }) {
                                     {r.last_error ? <span title={r.last_error}>{truncate(r.last_error)}</span> : '—'}
                                 </td>
                                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.last_commit ? r.last_commit.slice(0, 8) : '—'}</td>
-                                <td className="px-4 py-3">
+                                <td className="px-4 py-3 whitespace-nowrap space-x-3">
+                                    {r.last_success_at && (
+                                        <Link to={`/config-backup/nas/${r.nas_id}?view=current`} className="text-blue-600 hover:underline">View current</Link>
+                                    )}
                                     <Link to={`/config-backup/nas/${r.nas_id}`} className="text-blue-600 hover:underline">History</Link>
                                 </td>
                             </tr>
