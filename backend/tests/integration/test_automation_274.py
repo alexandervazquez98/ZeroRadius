@@ -453,3 +453,53 @@ async def test_a_platform_saved_in_uppercase_is_supported_everywhere(async_clien
     assert fake.payloads[0]["hosts"][0]["platform"] == "moxa"
     rows = (await async_client.get("/credential-rotation/accounts", headers=auth(superadmin_token))).json()
     assert [r["supported"] for r in rows if r["nas_id"] == nas_id] == [True]
+
+
+# ── devices of each run and search ────────────────────────────────────────────
+
+
+async def test_runs_name_their_devices_and_can_be_searched(async_client, superadmin_token, auditor_token, maker, on):
+    a, b = await seed(maker, nasname="192.0.2.31"), await seed(maker, nasname="192.0.2.32")
+    first = (await request_run(async_client, superadmin_token, [a], purpose="check north")).json()
+    both = (await request_run(async_client, superadmin_token, [b, a], purpose="audit")).json()
+    assert both["target_names"] == ["sw-32", "sw-31"]
+    async with maker() as db:
+        run = await db.get(AutomationRun, first["id"])
+        run.state = "successful"
+        await db.commit()
+
+    async def search(q, **params):
+        resp = await async_client.get("/automation/runs", params={"q": q, **params}, headers=auth(auditor_token))
+        assert resp.status_code == 200
+        body = resp.json()
+        return body["total"], [r["id"] for r in body["items"]]
+
+    listed = (await async_client.get("/automation/runs", headers=auth(auditor_token))).json()["items"]
+    assert [r["target_names"] for r in listed] == [["sw-32", "sw-31"], ["sw-31"]]
+    detail = await async_client.get(f"/automation/runs/{first['id']}", headers=auth(auditor_token))
+    assert detail.json()["target_names"] == ["sw-31"]
+
+    assert await search("SW-31") == (2, [both["id"], first["id"]])
+    assert await search("192.0.2.32") == (1, [both["id"]])
+    assert await search("north") == (1, [first["id"]])
+    assert await search("success") == (1, [first["id"]])
+    assert await search("zr_show") == (2, [both["id"], first["id"]])
+    assert await search(f"#{first['id']}") == (1, [first["id"]])
+    assert await search("%") == (0, [])
+    assert await search("  ") == (2, [both["id"], first["id"]])
+    assert await search("sw-31", skip=1, limit=1) == (2, [first["id"]])
+
+
+async def test_a_run_keeps_the_name_of_a_deleted_device(async_client, superadmin_token, maker, on):
+    a, b = await seed(maker, nasname="192.0.2.33"), await seed(maker, nasname="192.0.2.34")
+    run_id = (await request_run(async_client, superadmin_token, [a, b])).json()["id"]
+    async with maker() as db:
+        run = await db.get(AutomationRun, run_id)
+        run.host_results = [{"nas_id": a, "name": "old-name", "status": "ok", "msg": ""}]
+        await db.execute(delete(NasManagement).where(NasManagement.nas_id.in_([a, b])))
+        await db.execute(delete(Nas).where(Nas.id.in_([a, b])))
+        await db.commit()
+
+    detail = await async_client.get(f"/automation/runs/{run_id}", headers=auth(superadmin_token))
+
+    assert detail.json()["target_names"] == ["old-name", f"NAS {b} (deleted)"]

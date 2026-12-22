@@ -17,6 +17,43 @@ function matches(profile, search) {
         || [profile.source === 'radius' || profile.has_password, profile.has_enable_secret].some((flag) => yesNo(flag).toLowerCase() === text);
 }
 
+/** Chooses among the RADIUS users allowed as service accounts. */
+function ServiceAccountSelect({ value, onChange }) {
+    const [accounts, setAccounts] = useState(null); // null while loading
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => {
+        let open = true;
+        DeviceAccessService.listServiceAccounts()
+            .then((list) => { if (open) setAccounts(list); })
+            .catch(() => { if (open) setFailed(true); });
+        return () => { open = false; };
+    }, []);
+
+    // Without the list the name can still be typed; the server checks it.
+    if (failed) {
+        return <input id="cp-user" required className={inputCls} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} />;
+    }
+    const missing = accounts && value && !accounts.some((a) => a.username === value);
+    return (
+        <>
+            <select id="cp-user" required className={inputCls} value={value} onChange={(e) => onChange(e.target.value)}>
+                <option value="">{accounts ? 'Choose a service account…' : 'Loading…'}</option>
+                {!accounts && value && <option value={value}>{value}</option>}
+                {missing && <option value={value}>{`${value} — not a service account`}</option>}
+                {(accounts || []).map((a) => (
+                    <option key={a.username} value={a.username} disabled={Boolean(a.problem)}>
+                        {a.problem ? `${a.username} — ${a.problem}` : a.username}
+                    </option>
+                ))}
+            </select>
+            {accounts?.length === 0 && (
+                <p className="mt-1 text-sm text-amber-700">No service accounts yet. Allow a RADIUS user first, as explained here.</p>
+            )}
+        </>
+    );
+}
+
 /**
  * Credential profiles. Secrets are write-only: the form never receives them,
  * starts empty and is wiped as soon as it is submitted or closed.
@@ -80,7 +117,7 @@ function CredentialProfilesTab({ onError }) {
     };
 
     const openEdit = (p) => setForm({ ...EMPTY, id: p.id, name: p.name, description: p.description || '', username: p.username,
-        source: p.source || 'vault', savedSource: p.source || 'vault' });
+        source: p.source || 'vault', savedSource: p.source || 'vault', savedUsername: p.username });
 
     const shown = profiles.filter((p) => matches(p, search));
 
@@ -111,14 +148,20 @@ function CredentialProfilesTab({ onError }) {
                     <div>
                         <label htmlFor="cp-source" className="block text-sm font-medium text-slate-700 mb-1">Password source</label>
                         <select id="cp-source" className={inputCls} value={form.source}
-                            onChange={(e) => setForm((f) => ({ ...f, source: e.target.value, password: '' }))}>
+                            onChange={(e) => setForm((f) => ({ ...f, source: e.target.value, password: '',
+                                // A name typed for a stored password is not a choice from the list.
+                                username: e.target.value === 'radius' ? (f.savedSource === 'radius' ? f.savedUsername : '') : f.username }))}>
                             <option value="vault">Stored in this profile</option>
                             <option value="radius">RADIUS user</option>
                         </select>
                     </div>
                     <div>
                         <label htmlFor="cp-user" className="block text-sm font-medium text-slate-700 mb-1">{form.source === 'radius' ? 'RADIUS username' : 'Username'}</label>
-                        <input id="cp-user" required className={inputCls} autoComplete="off" value={form.username} onChange={(e) => set('username', e.target.value)} />
+                        {form.source === 'radius' ? (
+                            <ServiceAccountSelect value={form.username} onChange={(v) => set('username', v)} />
+                        ) : (
+                            <input id="cp-user" required className={inputCls} autoComplete="off" value={form.username} onChange={(e) => set('username', e.target.value)} />
+                        )}
                     </div>
                     {form.source === 'radius' ? (
                         <p className="text-sm text-slate-600 self-center">

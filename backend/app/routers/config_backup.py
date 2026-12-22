@@ -31,6 +31,7 @@ from app.models.models import (
     NasCategory,
     NasManagement,
 )
+from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
 from app.schemas.schemas import BackupStatusList, BackupStatusOut
 from app.services import config_history, oxidized
 from app.services.audit import log_audit
@@ -198,12 +199,16 @@ panel = APIRouter(
 async def backup_status(
     category_id: Optional[int] = None,
     stale: Optional[bool] = None,
+    q: Optional[str] = Query(None, max_length=128),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(*READERS),
 ):
-    """Last backup of every NAS with backups enabled; ``stale`` after 24 h."""
+    """Last backup of every NAS with backups enabled; ``stale`` after 24 h.
+
+    ``q`` searches what the page shows and, for admins, the management data.
+    """
     cutoff = naive_utc(
         datetime.datetime.now(datetime.timezone.utc)
         - datetime.timedelta(hours=STALE_AFTER_HOURS)
@@ -214,8 +219,19 @@ async def backup_status(
         .join(NasManagement, NasManagement.nas_id == Nas.id)
         .outerjoin(NasBackupStatus, NasBackupStatus.nas_id == Nas.id)
         .outerjoin(NasCategory, NasCategory.id == Nas.category_id)
+        .outerjoin(CredentialProfile, CredentialProfile.id == NasManagement.credential_profile_id)
         .where(NasManagement.backup_enabled.is_(True))
     )
+    if q and q.strip():
+        text = q.strip()
+        columns = NAS_COLUMNS + (NasBackupStatus.last_status, NasBackupStatus.last_error)
+        if current_user.role in {role.value for role in ADMINS}:
+            columns += MANAGEMENT_COLUMNS
+        matches = contains(text, columns)
+        # Only the start of a commit: any few digits appear somewhere in 40 hex characters.
+        if re.fullmatch(r"[0-9a-fA-F]{4,40}", text):
+            matches.append(NasBackupStatus.last_commit.like(f"{text.lower()}%"))
+        base = base.where(or_(*matches))
     if category_id is not None:
         base = base.where(Nas.category_id == category_id)
     stale_count = (

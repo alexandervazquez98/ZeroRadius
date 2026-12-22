@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, RefreshCw } from 'lucide-react';
 import ConfigBackupService, { errorDetail } from '../services/configBackup';
+import useDebouncedSearch from '../hooks/useDebouncedSearch';
 import SummaryCards from '../components/config-backup/SummaryCards';
 import StatusTable from '../components/config-backup/StatusTable';
 
@@ -17,19 +18,26 @@ function ConfigBackup() {
     const [categoryId, setCategoryId] = useState('');
     const [onlyStale, setOnlyStale] = useState(false);
     const [page, setPage] = useState(0);
+    const { search, setSearch, query } = useDebouncedSearch(setPage);
+    const lastRequest = useRef(0);
     const [error, setError] = useState(null);
 
     const load = useCallback(async () => {
+        const request = ++lastRequest.current; // only the newest answer is shown
         const params = { skip: page * PAGE_SIZE, limit: PAGE_SIZE };
         if (categoryId) params.category_id = categoryId;
         if (onlyStale) params.stale = true;
+        if (query) params.q = query;
         try {
-            setData(await ConfigBackupService.status(params));
+            const fresh = await ConfigBackupService.status(params);
+            if (request !== lastRequest.current) return;
+            setData(fresh);
             setError(null);
         } catch (err) {
+            if (request !== lastRequest.current) return;
             setError(errorDetail(err, 'Could not load the backup status'));
         }
-    }, [page, categoryId, onlyStale]);
+    }, [page, categoryId, onlyStale, query]);
 
     useEffect(() => { load(); }, [load]);
     useEffect(() => {
@@ -53,6 +61,8 @@ function ConfigBackup() {
             {data && <SummaryCards data={data} />}
 
             <div className="flex flex-wrap items-end gap-4">
+                <input type="search" aria-label="Search NAS" maxLength={128} value={search} onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name, IP, category, model, error…" className={`${inputCls} flex-1 max-w-md`} />
                 <label className="text-sm text-slate-600">
                     <span className="block mb-1">Category</span>
                     <select className={inputCls} value={categoryId} onChange={(e) => { setPage(0); setCategoryId(e.target.value); }}>
@@ -69,7 +79,7 @@ function ConfigBackup() {
                 </button>
             </div>
 
-            {data && <StatusTable items={data.items} />}
+            {data && <StatusTable items={data.items} emptyText={query ? 'No matches.' : undefined} />}
 
             {data && (
                 <div className="flex items-center gap-3 text-sm text-slate-600">

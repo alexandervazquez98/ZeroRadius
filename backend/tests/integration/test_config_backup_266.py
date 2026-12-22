@@ -363,3 +363,60 @@ async def test_simultaneous_events_for_a_new_nas_both_apply(async_client, maker,
         row = await db.get(NasBackupStatus, nas_id)
     assert row.last_commit == "c0ffee"
     assert row.last_status == "ok"
+
+
+# ── search ────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+async def searchable(maker, on):
+    async with maker() as db:
+        cat = NasCategory(name="OX_TOWERS")
+        prof = CredentialProfile(name="ox-login", username_enc="u", password_enc="p", updated_by="t")
+        db.add_all([cat, prof])
+        await db.flush()
+        a = Nas(nasname="192.0.2.21", shortname="SW_north", secret="hidden-radius-key", type="cisco", category_id=cat.id)
+        b = Nas(nasname="192.0.2.22", shortname="SWxsouth", secret="s2", type="moxa")
+        off = Nas(nasname="192.0.2.23", shortname="SW_off", secret="s3", type="cisco")
+        db.add_all([a, b, off])
+        await db.flush()
+        db.add_all([
+            NasManagement(nas_id=a.id, vendor="cisco", model="ios", protocol="ssh", mgmt_ip="198.51.100.9",
+                          backup_enabled=True, credential_profile_id=prof.id, updated_by="t"),
+            NasManagement(nas_id=b.id, vendor="moxa", model="moxa", protocol="telnet",
+                          backup_enabled=True, updated_by="t"),
+            NasManagement(nas_id=off.id, vendor="cisco", model="ios", protocol="ssh",
+                          backup_enabled=False, updated_by="t"),
+            NasBackupStatus(nas_id=a.id, last_status="ok", last_commit="abc1234" + "0" * 33,
+                            last_success_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)),
+            NasBackupStatus(nas_id=b.id, last_status="failed", last_error="Connection refused"),
+        ])
+        await db.commit()
+
+
+async def found(client, token, q, **params):
+    resp = await client.get("/config-backup/status", params={"q": q, **params}, headers=auth(token))
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["total"] == len(body["items"])
+    return {i["shortname"] for i in body["items"]}
+
+
+async def test_status_search_matches_any_field(async_client, admin_token, searchable):
+    for q in ("NORTH", "2.21", "ox_tow", "cisco", "ios", "198.51", "ssh", "ox-login", "abc1234", "ok"):
+        assert await found(async_client, admin_token, q) == {"SW_north"}, q
+    for q in ("south", "moxa", "telnet", "23", "refused", "failed"):
+        assert await found(async_client, admin_token, q) == {"SWxsouth"}, q
+    assert await found(async_client, admin_token, "SW_") == {"SW_north"}  # _ is not a wildcard; backup off stays out
+    assert await found(async_client, admin_token, "hidden-radius-key") == set()
+    for q in ("c12", "bc1234"):  # a commit matches by its start, from 4 characters
+        assert await found(async_client, admin_token, q) == set(), q
+    assert await found(async_client, admin_token, "  ") == {"SW_north", "SWxsouth"}
+    assert await found(async_client, admin_token, "SW", stale=True) == {"SWxsouth"}
+
+
+async def test_status_search_of_an_auditor_only_uses_what_the_page_shows(async_client, auditor_token, searchable):
+    for q in ("north", "2.21", "ox_tow", "abc1234"):
+        assert await found(async_client, auditor_token, q) == {"SW_north"}, q
+    for q in ("198.51", "ox-login", "telnet"):  # management data is not for auditors
+        assert await found(async_client, auditor_token, q) == set(), q

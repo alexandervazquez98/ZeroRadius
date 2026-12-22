@@ -1,44 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Download } from 'lucide-react';
+import useDebouncedSearch from '../../hooks/useDebouncedSearch';
 import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
+import { Field, inputCls } from './Field';
+import VendorModelFields, { unsupportedText } from './VendorModelFields';
 
 const PAGE = 25;
-const SEARCH_DEBOUNCE_MS = 300;
-const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm';
-
-function Field({ id, label, children }) {
-    return (
-        <div>
-            <label htmlFor={id} className="block text-sm font-medium text-slate-700 mb-1">{label}</label>
-            {children}
-        </div>
-    );
-}
-
-// Oxidized models offered after the automation platforms; any other can still be typed.
-const OXIDIZED_MODELS = [
-    'aosw', 'arubainstant', 'asa', 'cambiumepmp', 'comware', 'edgeos', 'edgeswitch', 'eos', 'fortios',
-    'iosxe', 'iosxr', 'junos', 'panos', 'procurve', 'vyos',
-];
-const unsupportedText = (platforms) =>
-    `Not supported by Automation and Credential rotation (supported: ${platforms.join(', ')})`;
-
-/** Free text with suggestions; warns when the automation engine cannot drive the model. */
-function ModelInput({ id, value, onChange, platforms, required }) {
-    const model = value.trim().toLowerCase();
-    const warn = model !== '' && platforms.length > 0 && !platforms.includes(model);
-    return (
-        <>
-            <input id={id} required={required} className={inputCls} list={`${id}-options`} autoComplete="off" value={value}
-                aria-describedby={warn ? `${id}-warning` : undefined} onChange={(e) => onChange(e.target.value)} />
-            <datalist id={`${id}-options`}>
-                {[...platforms, ...OXIDIZED_MODELS].map((m) => <option key={m} value={m} />)}
-            </datalist>
-            {warn && <p id={`${id}-warning`} className="mt-1 text-xs text-amber-700">{unsupportedText(platforms)}</p>}
-        </>
-    );
-}
-
 function AutomationBadge({ row, platforms }) {
     if (!row.managed) return null;
     if (!row.automation_supported) {
@@ -92,8 +59,7 @@ function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
                 className="bg-white rounded-xl p-6 w-full max-w-lg space-y-4">
                 <h2 className="text-lg font-semibold text-slate-800">Management data: {row.nasname}</h2>
                 <div className="grid grid-cols-2 gap-4">
-                    <Field id="na-vendor" label="Vendor"><input id="na-vendor" required className={inputCls} value={f.vendor} onChange={(e) => set('vendor', e.target.value)} /></Field>
-                    <Field id="na-model" label="Model"><ModelInput id="na-model" required platforms={platforms} value={f.model} onChange={(v) => set('model', v)} /></Field>
+                    <VendorModelFields idPrefix="na" vendor={f.vendor} model={f.model} platforms={platforms} onChange={(v) => setF((s) => ({ ...s, ...v }))} />
                     <Field id="na-ip" label="Management IP"><input id="na-ip" className={inputCls} placeholder={row.nasname} value={f.mgmt_ip} onChange={(e) => set('mgmt_ip', e.target.value)} /></Field>
                     <Field id="na-proto" label="Protocol">
                         <select id="na-proto" className={inputCls} value={f.protocol} onChange={(e) => set('protocol', e.target.value)}>
@@ -129,14 +95,16 @@ function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
     );
 }
 
-function BulkPanel({ categories, platforms, profiles, onDone, onError }) {
+/** Assigns to the `selected` NAS ids, or to a category when there are none. */
+function BulkPanel({ selected = [], categories, platforms, profiles, onDone, onError }) {
+    const bySelection = selected.length > 0;
     const [b, setB] = useState({ category_id: '', vendor: '', model: '', protocol: '', port: '', credential_profile_id: '', backup_enabled: '' });
     const [result, setResult] = useState(null);
     const set = (k, v) => setB((s) => ({ ...s, [k]: v }));
 
     const apply = async (e) => {
         e.preventDefault();
-        const body = { category_id: Number(b.category_id) };
+        const body = bySelection ? { nas_ids: selected } : { category_id: Number(b.category_id) };
         if (b.vendor) body.vendor = b.vendor;
         if (b.model) body.model = b.model;
         if (b.protocol) body.protocol = b.protocol;
@@ -144,7 +112,7 @@ function BulkPanel({ categories, platforms, profiles, onDone, onError }) {
         if (b.credential_profile_id !== '') body.credential_profile_id = Number(b.credential_profile_id);
         if (b.backup_enabled !== '') body.backup_enabled = b.backup_enabled === 'true';
         try {
-            setResult(await DeviceAccessService.bulkByCategory(body));
+            setResult(await DeviceAccessService.bulkAssign(body));
             onError(null);
             onDone();
         } catch (err) {
@@ -155,16 +123,15 @@ function BulkPanel({ categories, platforms, profiles, onDone, onError }) {
 
     return (
         <form onSubmit={apply} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-            <h3 className="font-semibold text-slate-800">Bulk assign by category</h3>
+            <h3 className="font-semibold text-slate-800">{bySelection ? 'Assign to the selected NAS' : 'Bulk assign by category'}</h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <Field id="bk-cat" label="Bulk category">
+                {!bySelection && <Field id="bk-cat" label="Bulk category">
                     <select id="bk-cat" required className={inputCls} value={b.category_id} onChange={(e) => set('category_id', e.target.value)}>
                         <option value="">Select…</option>
                         {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
-                </Field>
-                <Field id="bk-vendor" label="Bulk vendor"><input id="bk-vendor" className={inputCls} value={b.vendor} onChange={(e) => set('vendor', e.target.value)} /></Field>
-                <Field id="bk-model" label="Bulk model"><ModelInput id="bk-model" platforms={platforms} value={b.model} onChange={(v) => set('model', v)} /></Field>
+                </Field>}
+                <VendorModelFields idPrefix="bk" bulk vendor={b.vendor} model={b.model} platforms={platforms} onChange={(v) => setB((s) => ({ ...s, ...v }))} />
                 <Field id="bk-proto" label="Bulk protocol">
                     <select id="bk-proto" className={inputCls} value={b.protocol} onChange={(e) => set('protocol', e.target.value)}>
                         <option value="">Unchanged</option><option value="ssh">SSH</option><option value="telnet">Telnet</option>
@@ -183,7 +150,7 @@ function BulkPanel({ categories, platforms, profiles, onDone, onError }) {
                     </select>
                 </Field>
             </div>
-            <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700">Apply to category</button>
+            <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700">{bySelection ? `Apply to ${selected.length} selected NAS` : 'Apply to category'}</button>
             {result && <p className="text-sm text-emerald-700">Updated: {result.updated} · Created: {result.created}</p>}
             {result?.warnings?.map((w) => <p key={w} className="text-sm text-amber-700">{w}</p>)}
         </form>
@@ -298,8 +265,8 @@ function NasManagementTab({ onError }) {
     const [profiles, setProfiles] = useState([]);
     const [categoryId, setCategoryId] = useState('');
     const [page, setPage] = useState(0);
-    const [search, setSearch] = useState(''); // what the box shows
-    const [query, setQuery] = useState(''); // what the server was asked
+    const { search, setSearch, query } = useDebouncedSearch(setPage);
+    const [selected, setSelected] = useState([]); // NAS ids, kept while filtering and paging
     const lastRequest = useRef(0);
     const [editing, setEditing] = useState(null);
 
@@ -321,18 +288,35 @@ function NasManagementTab({ onError }) {
 
     useEffect(() => { load(); }, [load]);
     useEffect(() => {
-        const text = search.trim();
-        if (text === query) return undefined;
-        const timer = setTimeout(() => { setQuery(text); setPage(0); }, SEARCH_DEBOUNCE_MS);
-        return () => clearTimeout(timer);
-    }, [search, query]);
-    useEffect(() => {
         DeviceAccessService.listCategories().then(setCategories).catch(() => setCategories([]));
         DeviceAccessService.listProfiles().then(setProfiles).catch(() => setProfiles([]));
     }, []);
 
     const platforms = data.automation_platforms || [];
     const pages = Math.max(1, Math.ceil(data.total / PAGE));
+    const pageIds = data.items.map((r) => r.nas_id);
+    const pageSelected = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+
+    const add = (ids) => setSelected((cur) => [...new Set([...cur, ...ids])]);
+    const remove = (ids) => setSelected((cur) => cur.filter((id) => !ids.includes(id)));
+
+    // Every NAS of the current filters, not only the page.
+    const selectAll = async () => {
+        const params = {};
+        if (categoryId) params.category_id = categoryId;
+        if (query) params.q = query;
+        try {
+            add((await DeviceAccessService.listAllNas(params)).map((r) => r.nas_id));
+            onError(null);
+        } catch (err) {
+            onError(errorDetail(err, 'Could not select the NAS'));
+        }
+    };
+
+    const bulk = (
+        <BulkPanel key={selected.length > 0 ? 'selection' : 'category'} selected={selected} categories={categories}
+            platforms={platforms} profiles={profiles} onDone={load} onError={onError} />
+    );
 
     return (
         <div className="space-y-4">
@@ -348,10 +332,23 @@ function NasManagementTab({ onError }) {
                     className="flex-1 max-w-md border border-slate-300 rounded-lg px-3 py-2 text-sm" />
             </div>
 
+            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
+                <span>{selected.length} selected</span>
+                <button type="button" onClick={selectAll} disabled={data.total === 0} className="px-3 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-50">Select all {data.total}</button>
+                {selected.length > 0 && <button type="button" onClick={() => setSelected([])} className="px-3 py-1 rounded bg-slate-100 hover:bg-slate-200">Clear selection</button>}
+                {selected.length === 0 && <span className="text-slate-500">Select NAS to assign vendor, model, credential profile or backup to all of them at once.</span>}
+            </div>
+
+            {selected.length > 0 && bulk}
+
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-sm">
                     <thead className="bg-slate-50 text-slate-600 text-left">
                         <tr>
+                            <th className="pl-4 py-3">
+                                <input type="checkbox" aria-label="Select this page" checked={pageSelected}
+                                    onChange={() => (pageSelected ? remove(pageIds) : add(pageIds))} />
+                            </th>
                             {['NAS', 'Category', 'Managed', 'Vendor', 'Model', 'Automation', 'Mgmt IP', 'Protocol', 'Port', 'Credential profile', 'Backup', ''].map((h, i) => (
                                 <th key={i} className="px-4 py-3">{h}</th>
                             ))}
@@ -359,7 +356,11 @@ function NasManagementTab({ onError }) {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {data.items.map((r) => (
-                            <tr key={r.nas_id}>
+                            <tr key={r.nas_id} className={selected.includes(r.nas_id) ? 'bg-blue-50' : ''}>
+                                <td className="pl-4 py-3">
+                                    <input type="checkbox" aria-label={`Select ${r.nasname}`} checked={selected.includes(r.nas_id)}
+                                        onChange={() => (selected.includes(r.nas_id) ? remove([r.nas_id]) : add([r.nas_id]))} />
+                                </td>
                                 <td className="px-4 py-3"><div className="font-medium text-slate-800">{r.shortname}</div><div className="text-xs text-slate-500">{r.nasname}</div></td>
                                 <td className="px-4 py-3">{r.category_name}</td>
                                 <td className="px-4 py-3">{r.managed ? 'Managed' : 'Not managed'}</td>
@@ -376,7 +377,7 @@ function NasManagementTab({ onError }) {
                                 </td>
                             </tr>
                         ))}
-                        {data.items.length === 0 && <tr><td colSpan={12} className="px-4 py-3 text-slate-500">{query ? 'No matches.' : 'No NAS found.'}</td></tr>}
+                        {data.items.length === 0 && <tr><td colSpan={13} className="px-4 py-3 text-slate-500">{query ? 'No matches.' : 'No NAS found.'}</td></tr>}
                     </tbody>
                 </table>
             </div>
@@ -387,7 +388,7 @@ function NasManagementTab({ onError }) {
                 <button type="button" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)} className="px-3 py-1 rounded bg-slate-100 disabled:opacity-50">Next</button>
             </div>
 
-            <BulkPanel categories={categories} platforms={platforms} profiles={profiles} onDone={load} onError={onError} />
+            {selected.length === 0 && bulk}
             <CsvPanel onDone={load} onError={onError} />
 
             {editing && (

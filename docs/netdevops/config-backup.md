@@ -89,6 +89,11 @@ Requirements: the **Device access** module enabled with credential profiles
    **Config Backup**: each NAS shows its last successful backup. A NAS with no
    successful backup in 24 hours is flagged **Stale**.
 
+The search box matches part of any field, in upper or lower case, over every
+page: NAS name and address, category, status, last error and commit (its first 4 or more characters). For admins
+and superadmins it also matches the management data: vendor, model, management
+IP, protocol, port and credential profile.
+
 ### Pushing the repository to a remote
 
 Optional. Set `OXIDIZED_GIT_REMOTE` (for example

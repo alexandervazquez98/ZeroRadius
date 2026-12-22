@@ -86,6 +86,8 @@ Only the built-in playbooks can run. In this release:
 | `zr_show_version` | Read only: `show version` (`/system resource print` on RouterOS) on each target; the first lines become the host result. |
 
 - **Start:** a superadmin opens **Automation**, selects NAS and runs the playbook (`POST /automation/runs` with `playbook`, `nas_ids`, `purpose`). The request is audited as `automation_run_request`.
+- **Choosing devices:** filter by category or text and use **Select all shown**. The selection is kept when the filters change; the form says how many selected devices the filters hide. A run takes at most 100 devices.
+- **Finding a run:** the list names the devices of each run. The search box matches device name or address, playbook, purpose, requester and state; `#7` opens the list on run 7.
 - **States:** `pending` → `running` → `successful`, `failed`, `timeout` or `error`. A run left `running` by a backend restart ends as `error` (*Interrupted by a restart of the backend*).
 - **One at a time:** the worker takes the oldest pending run; the runner refuses a second concurrent run.
 - **Timeout:** 600 s per run.

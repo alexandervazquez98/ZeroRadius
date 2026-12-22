@@ -18,8 +18,8 @@ listed; a NAS without data shows *Not managed*.
 
 | Field | Meaning | Default |
 |---|---|---|
-| Vendor | `cisco`, `aruba`, `mikrotik`, `cambium`, `moxa`, ... | required |
-| Model | Oxidized model, chosen from the suggestions or typed; saved in lowercase. Automation and credential rotation only support `ios`, `nxos`, `aoscx`, `routeros` and `moxa` | required |
+| Vendor | Chosen from the list: Cisco, Aruba, MikroTik, Moxa or Cambium; *Other…* lets you type another | required |
+| Model | Oxidized model, chosen from the ones of the vendor; *Other…* lets you type another; saved in lowercase. Automation and credential rotation only support `ios`, `nxos`, `aoscx`, `routeros` and `moxa` | required |
 | Management IP | Address used to log in | the NAS address (`nasname`); required when `nasname` is a subnet |
 | Protocol | `ssh` or `telnet` | `ssh` |
 | Port | TCP port | 22 for SSH, 23 for Telnet |
@@ -51,7 +51,11 @@ secrets.
 
 ### Bulk assignment
 
-- **By category:** applies the fields you fill in to every NAS of a NAS
+- **Selected NAS:** tick NAS in the table, or **Select all** for every NAS that
+  matches the search and the category, on all pages. The selection is kept while
+  you change filters or pages. The form above the table applies the fields you
+  fill in to the selected NAS; NAS without data need vendor and model.
+- **By category** (the form below the table, with nothing selected): applies the fields you fill in to every NAS of a NAS
   category; empty fields keep each NAS's value. NAS without data need vendor
   and model.
 - **By CSV:** one row per NAS, matched by `nasname`. Columns: `nasname`,
@@ -113,8 +117,9 @@ the user's current password each time it is used, so a password changed on the
 
 1. **Users → Edit** the RADIUS user → **Allow as service account** (admin or
    superadmin). This adds it to the RADIUS group `zr-service-accounts`.
-2. **Device Access → Credential profiles** → *RADIUS user* and its username
-   (superadmin only).
+2. **Device Access → Credential profiles** → *RADIUS user* and choose it
+   from the list (superadmin only). The list shows the allowed users; one that
+   cannot be used is disabled with the reason.
 
 - The user must be in that group and have exactly one password, stored as
   `Cleartext-Password`. This is checked when the profile is saved and on every
@@ -150,7 +155,7 @@ Every change is in the admin audit log, without any secret:
 | `credential_profile_create` / `_update` / `_delete` | a superadmin changes a profile (`new_value` lists the fields changed and the password source) |
 | `credential_read` | a service (backups, rotation) reads a NAS's credentials, from the vault or a RADIUS user; records the service, the NAS, the profile and the purpose |
 | `nas_management_update` / `_delete` | management data of one NAS, with old and new values |
-| `nas_management_bulk_category` / `_bulk_csv` | bulk assignments with counts |
+| `nas_management_bulk_category` / `_bulk_selection` / `_bulk_csv` | bulk assignments with counts; the selection also lists the NAS ids |
 
 ## 5. High availability
 

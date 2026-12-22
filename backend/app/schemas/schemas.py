@@ -1061,6 +1061,13 @@ class CredentialProfileUpdate(BaseModel):
     enable_secret: Optional[str] = None
 
 
+class ServiceAccountOut(BaseModel):
+    """A RADIUS user of the service account group; ``problem`` says why it cannot be used."""
+
+    username: str
+    problem: Optional[str] = None
+
+
 class CredentialProfileOut(BaseModel):
     id: int
     name: str
@@ -1131,7 +1138,10 @@ class NasManagementList(BaseModel):
 
 
 class NasManagementBulk(BaseModel):
-    category_id: int
+    """Targets: every NAS of ``category_id``, or the chosen ``nas_ids``."""
+
+    category_id: Optional[int] = None
+    nas_ids: Optional[list[int]] = Field(None, min_length=1, max_length=5000)
     vendor: Optional[str] = Field(None, min_length=1, max_length=32)
     model: Optional[str] = Field(None, min_length=1, max_length=32)
     protocol: Optional[Literal["ssh", "telnet"]] = None
@@ -1140,6 +1150,12 @@ class NasManagementBulk(BaseModel):
     backup_enabled: Optional[bool] = None
 
     _model = field_validator("model", mode="before")(_normalize_model)
+
+    @model_validator(mode="after")
+    def _one_target(self):
+        if (self.category_id is None) == (self.nas_ids is None):
+            raise ValueError("Give either category_id or nas_ids")
+        return self
 
 
 class NasManagementBulkResult(BaseModel):
