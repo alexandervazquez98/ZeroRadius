@@ -7,7 +7,17 @@ from enum import Enum
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.models import AppAuditLog
+from app.schemas.schemas import is_password_attribute
 import json
+
+REDACTED = "***"
+
+
+def hide_password(data: Optional[dict]) -> Optional[dict]:
+    """The same payload without the value of a password attribute (#101, #343)."""
+    if data and "value" in data and is_password_attribute(data.get("attribute")):
+        return {**data, "value": REDACTED}
+    return data
 
 
 class EventCode(str, Enum):
@@ -59,6 +69,8 @@ async def log_audit(
     '[EVENT_CODE] action' so existing queries still work while the event
     code is also retrievable.
     """
+    old_value, new_value = hide_password(old_value), hide_password(new_value)
+
     # Compose the stored action value
     if event_code:
         stored_action = f"[{event_code.value}] {action}"

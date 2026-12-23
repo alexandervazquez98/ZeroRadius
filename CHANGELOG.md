@@ -18,6 +18,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **New configurations stand out in Config Backup** ([#342](https://github.com/alexandervazquez98/ZeroRadius/issues/342)): a NAS whose configuration changed has a green glow around its row and a **New** label with the time. It stays until someone selects **ACK** or reads that version, and then turns off for everyone.
 - **Service account logins in their own tab** ([#344](https://github.com/alexandervazquez98/ZeroRadius/issues/344)): in **System Audit**, the RADIUS logins of service accounts are listed in **Service accounts** and no longer push the logins of people off the first pages. Every login is still recorded as before.
+- **System Audit search by any field** ([#343](https://github.com/alexandervazquez98/ZeroRadius/issues/343)): the search box finds part of any field in the three tabs, including the previous and new values of an admin action, and combines with a date range. The NAS IP filter accepts part of the address, also in the API (`nas_ip` was an exact match).
+
+### Security
+
+- **Password attributes of macros and reply attributes are hidden in the audit log** ([#343](https://github.com/alexandervazquez98/ZeroRadius/issues/343)): their value is now stored as `***`, as it already was for users. Entries recorded before are not changed.
 
 ---
 

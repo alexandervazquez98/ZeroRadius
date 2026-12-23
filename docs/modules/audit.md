@@ -31,8 +31,8 @@ Base path: `/audit`
 
 | Method | Path | Roles | Notes |
 |---|---|---|---|
-| `GET` | `/admin` | `auditor` / `admin` / `superadmin` | List `app_audit_log` rows (search + pagination) |
-| `GET` | `/access` | any active user | List `radpostauth` rows (search + NAS filter) |
+| `GET` | `/admin` | `auditor` / `admin` / `superadmin` | List `app_audit_log` rows (search + dates + pagination) |
+| `GET` | `/access` | any active user | List `radpostauth` rows (search + dates + NAS filter) |
 | `GET` | `/export` | `auditor` / `admin` / `superadmin` | SIEM export, JSON or CSV |
 
 ### 2.1 `GET /audit/admin`
@@ -41,12 +41,14 @@ Base path: `/audit`
 |---|---|---|
 | `skip` | 0 | offset |
 | `limit` | 50 (max 100) | page size |
-| `search` | None | Partial match across `admin_user`, `action`, `table_affected`, `target_user` |
+| `search` | None | Part of any field: `admin_user`, `action`, `table_affected`, `target_user`, and the content of `old_value` / `new_value`. `%` and `_` are plain characters |
+| `start_date`, `end_date` | None | ISO 8601, both inclusive; UTC unless an offset is given. `422` if the end is before the start |
 
-`radcheck` entries for password attributes (`Cleartext-Password`,
+Entries for password attributes, of a user or a macro (`Cleartext-Password`,
 `MD5-Password`, …) store `"value": "***"` in `old_value` / `new_value`;
 the password or its hash is never written to the audit log (issue #101).
-Entries created before this change may still contain the original value.
+Entries created before this change may still contain the original value: `search` does
+not look inside those.
 
 ### 2.2 `GET /audit/access`
 
@@ -54,8 +56,9 @@ Entries created before this change may still contain the original value.
 |---|---|---|
 | `skip` | 0 | offset |
 | `limit` | 50 (max 100) | page size |
-| `search` | None | Partial match across `username`, `reply` |
-| `nas_ip` | None | Exact match |
+| `search` | None | Part of any field: `username`, `reply`, `nas_ip_address`, `nas_identifier`, `calling_station_id`, `called_station_id`, `reply_message`, `event_source`, `node_name`. `%` and `_` are plain characters |
+| `start_date`, `end_date` | None | As in `/audit/admin` |
+| `nas_ip` | None | Part of the address |
 | `accounts` | None | `service`: only the logins of service accounts (current members of the RADIUS group `zr-service-accounts`). `people`: every other login, unknown users included. Without it, both. `422` for any other value |
 
 ### 2.3 `GET /audit/export`

@@ -3,7 +3,7 @@
  * authentication (HA epic, node identity).
  */
 import React from 'react'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -90,7 +90,7 @@ describe('AuditPage service accounts', () => {
   it('searches, filters by NAS and shows the details in the service tab', async () => {
     const queries = renderTabs()
     await userEvent.click(await screen.findByRole('button', { name: /service accounts/i }))
-    await userEvent.type(screen.getByPlaceholderText('Filter identities...'), 'zr')
+    await userEvent.type(screen.getByPlaceholderText('Search any field...'), 'zr')
     await userEvent.type(screen.getByPlaceholderText('Filter NAS IP...'), '203.0.113.51')
     await waitFor(() => expect(queries.at(-1).get('nas_ip')).toBe('203.0.113.51'))
     expect(queries.at(-1).get('search')).toBe('zr')
@@ -98,5 +98,65 @@ describe('AuditPage service accounts', () => {
     const row = (await screen.findByText('zr-backup')).closest('tr')
     await userEvent.click(within(row).getByRole('button'))
     expect(screen.getByText('RADIUS Node')).toBeInTheDocument()
+  })
+})
+
+describe('AuditPage search', () => {
+  function track(path, rows) {
+    const queries = []
+    server.use(http.get(path, ({ request }) => {
+      queries.push(new URL(request.url).searchParams)
+      return HttpResponse.json(rows)
+    }))
+    return queries
+  }
+
+  it('sends the whole text of an admin search and goes back to the first page', async () => {
+    renderPage([])
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      id: i + 1, admin_user: `op-${i}`, action: 'UPDATE', table_affected: 'nas', timestamp: '2026-11-30T06:53:13',
+    }))
+    const queries = track('/api/audit/admin', rows)
+    await userEvent.click(screen.getByRole('button', { name: /admin actions/i }))
+    await screen.findByText('op-0')
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    await waitFor(() => expect(queries.at(-1).get('skip')).toBe('25'))
+    const before = queries.length
+    await userEvent.type(screen.getByPlaceholderText('Search any field...'), 'a&b#c%')
+    await waitFor(() => expect(queries.at(-1).get('search')).toBe('a&b#c%'))
+    expect(queries.at(-1).get('skip')).toBe('0')
+    // One request once typing stops, not one per key.
+    expect(queries.length).toBe(before + 1)
+  })
+
+  it('filters by date in UTC in every tab, and Clear dates removes the range', async () => {
+    renderPage([])
+    const access = track('/api/audit/access', [ACCESS_LOG])
+    const admin = track('/api/audit/admin', [])
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01T08:00' } })
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-02T08:00' } })
+    const utc = (local) => new Date(local).toISOString().slice(0, 19)
+    await waitFor(() => expect(access.at(-1)?.get('end_date')).toBe(utc('2026-11-02T08:00')))
+    expect(access.at(-1).get('start_date')).toBe(utc('2026-11-01T08:00'))
+    await userEvent.click(screen.getByRole('button', { name: /admin actions/i }))
+    await waitFor(() => expect(admin.at(-1)?.get('start_date')).toBe(utc('2026-11-01T08:00')))
+    await userEvent.click(screen.getByRole('button', { name: 'Clear dates' }))
+    await waitFor(() => expect(admin.at(-1).get('start_date')).toBeNull())
+  })
+
+  it('asks nothing while the dates are in the wrong order', async () => {
+    renderPage([])
+    const access = track('/api/audit/access', [])
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-03T08:00' } })
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-02T08:00' } })
+    expect(await screen.findByText('"To" must be after "From".')).toBeInTheDocument()
+    expect(access.some((q) => q.get('end_date'))).toBe(false)
+  })
+
+  it('says when the records could not be loaded', async () => {
+    renderPage([])
+    server.use(http.get('/api/audit/access', () => new HttpResponse(null, { status: 500 })))
+    await userEvent.click(screen.getByRole('button', { name: /service accounts/i }))
+    expect(await screen.findByText('The records could not be loaded.')).toBeInTheDocument()
   })
 })

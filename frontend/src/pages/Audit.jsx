@@ -4,7 +4,8 @@ import api from '../api';
 import { Bot, ShieldAlert, ShieldCheck, History, UserCog, Activity, Search, ChevronLeft, ChevronRight, Eye, X, Info, ArrowRight, Database, Hash, Type, Plus, Trash2, Edit2, Server, Download } from 'lucide-react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { parseServerTime } from '../utils/serverTime';
+import useDebouncedSearch from '../hooks/useDebouncedSearch';
+import { parseServerTime, toServerTime } from '../utils/serverTime';
 import { useAuth } from '../context/AuthContext';
 
 dayjs.extend(relativeTime);
@@ -12,9 +13,12 @@ dayjs.extend(relativeTime);
 const AuditPage = () => {
     const [tab, setTab] = useState('access'); // 'access' (people), 'service' (service accounts) or 'admin'
     const isAccess = tab !== 'admin';
-    const [search, setSearch] = useState('');
-    const [nasIpFilter, setNasIpFilter] = useState('');
     const [page, setPage] = useState(0);
+    const { search, setSearch, query } = useDebouncedSearch(setPage);
+    const { search: nasIpFilter, setSearch: setNasIpFilter, query: nasIp } = useDebouncedSearch(setPage);
+    const [from, setFrom] = useState('');
+    const [to, setTo] = useState('');
+    const datesReversed = Boolean(from && to && to < from);
     const [selectedLog, setSelectedLog] = useState(null);
     const limit = 25;
     const { hasRole } = useAuth();
@@ -22,35 +26,25 @@ const AuditPage = () => {
 
     useEffect(() => {
         setPage(0);
-    }, [tab, search, nasIpFilter]);
+    }, [tab, from, to]);
 
-    const buildAccessQueryParams = () => {
-        const params = new URLSearchParams();
-        params.append('skip', page * limit);
-        params.append('limit', limit);
-        params.append('accounts', tab === 'service' ? 'service' : 'people');
-        if (search) params.append('search', search);
-        if (nasIpFilter) params.append('nas_ip', nasIpFilter);
-        return params.toString();
+    const queryParams = () => {
+        const params = { skip: page * limit, limit };
+        if (isAccess) params.accounts = tab === 'service' ? 'service' : 'people';
+        if (isAccess && nasIp) params.nas_ip = nasIp;
+        if (query) params.search = query;
+        if (from) params.start_date = toServerTime(from);
+        if (to) params.end_date = toServerTime(to);
+        return params;
     };
 
-    const { data: accessLogs, isLoading: isLoadingAccess } = useQuery({
-        queryKey: ['audit', tab, page, search, nasIpFilter],
-        queryFn: () => api.get(`/audit/access?${buildAccessQueryParams()}`).then(r => r.data),
-        enabled: isAccess,
+    const { data: logs, isLoading, isError } = useQuery({
+        queryKey: ['audit', tab, page, query, isAccess ? nasIp : '', from, to],
+        queryFn: () => api.get(isAccess ? '/audit/access' : '/audit/admin', { params: queryParams() }).then(r => r.data),
+        enabled: !datesReversed,
         // Keep the previous page while the next one loads, never the rows of the other tab.
         placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === tab ? previousData : undefined)
     });
-
-    const { data: adminLogs, isLoading: isLoadingAdmin } = useQuery({
-        queryKey: ['audit', 'admin', page, search],
-        queryFn: () => api.get(`/audit/admin?skip=${page * limit}&limit=${limit}&search=${search}`).then(r => r.data),
-        enabled: tab === 'admin',
-        placeholderData: (previousData) => previousData
-    });
-
-    const isLoading = isAccess ? isLoadingAccess : isLoadingAdmin;
-    const logs = isAccess ? accessLogs : adminLogs;
 
     const formatTime = (dateStr) => {
         const d = parseServerTime(dateStr);
@@ -204,7 +198,9 @@ const AuditPage = () => {
                     <div className="relative w-full sm:w-64">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                         <input
-                            placeholder={`Filter ${isAccess ? 'identities' : 'actions'}...`}
+                            placeholder="Search any field..."
+                            aria-label="Search any field"
+                            maxLength={100}
                             className="pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 w-full transition-all shadow-sm focus:shadow-md"
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
@@ -217,11 +213,29 @@ const AuditPage = () => {
                             <Server className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                             <input
                                 placeholder="Filter NAS IP..."
+                                maxLength={45}
                                 className="pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 w-full transition-all shadow-sm focus:shadow-md text-sm"
                                 value={nasIpFilter}
                                 onChange={(e) => setNasIpFilter(e.target.value)}
                             />
                         </div>
+                    )}
+
+                    {[['From', from, setFrom], ['To', to, setTo]].map(([label, value, setValue]) => (
+                        <label key={label} className="flex items-center gap-2 w-full sm:w-auto text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                            {label}
+                            <input
+                                type="datetime-local"
+                                className="flex-1 px-3 py-2.5 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium text-slate-700 shadow-sm"
+                                value={value}
+                                onChange={(e) => setValue(e.target.value)}
+                            />
+                        </label>
+                    ))}
+                    {(from || to) && (
+                        <button onClick={() => { setFrom(''); setTo(''); }} className="text-xs font-bold text-indigo-600 hover:underline">
+                            Clear dates
+                        </button>
                     )}
 
                     {/* SIEM Export button — auditor/admin/superadmin only */}
@@ -275,7 +289,9 @@ const AuditPage = () => {
                             )}
                         </thead>
                         <tbody className="divide-y divide-slate-100 bg-white">
-                            {isLoading && !logs ? (
+                            {datesReversed || isError ? (
+                                <tr><td colSpan="7" className="px-6 py-24 text-center text-lg font-bold text-rose-600">{datesReversed ? '"To" must be after "From".' : 'The records could not be loaded.'}</td></tr>
+                            ) : isLoading && !logs ? (
                                 <tr><td colSpan="7" className="px-6 py-24 text-center"><div className="flex flex-col items-center gap-4"><div className="w-12 h-12 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div><span className="font-bold text-slate-500 text-lg">Retrieving Audit Data...</span></div></td></tr>
                             ) : logs?.length === 0 ? (
                                 <tr><td colSpan="7" className="px-6 py-24 text-center"><div className="flex flex-col items-center gap-4 opacity-40"><div className="p-5 bg-slate-100 rounded-3xl"><History size={64} /></div><span className="text-xl font-bold">No Audit Footprint</span></div></td></tr>
@@ -372,9 +388,9 @@ const AuditPage = () => {
                         Sync Status: OK • Records: {logs?.length || 0}
                     </div>
                     <div className="flex items-center gap-3">
-                        <button disabled={page === 0} onClick={() => setPage(p => Math.max(0, p - 1))} className="p-3 border-2 border-slate-200 rounded-2xl bg-white hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-20 transition-all text-slate-600"><ChevronLeft size={20} /></button>
+                        <button aria-label="Previous page" disabled={page === 0} onClick={() => setPage(p => Math.max(0, p - 1))} className="p-3 border-2 border-slate-200 rounded-2xl bg-white hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-20 transition-all text-slate-600"><ChevronLeft size={20} /></button>
                         <div className="px-6 py-2.5 font-black text-slate-700 text-xs bg-white border-2 border-slate-100 rounded-2xl shadow-inner">PAGE {page + 1}</div>
-                        <button disabled={!logs || logs.length < limit} onClick={() => setPage(p => p + 1)} className="p-3 border-2 border-slate-200 rounded-2xl bg-white hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-20 transition-all text-slate-600"><ChevronRight size={20} /></button>
+                        <button aria-label="Next page" disabled={!logs || logs.length < limit} onClick={() => setPage(p => p + 1)} className="p-3 border-2 border-slate-200 rounded-2xl bg-white hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-20 transition-all text-slate-600"><ChevronRight size={20} /></button>
                     </div>
                 </div>
             </div>

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import StreamingResponse, JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_, and_
+from sqlalchemy import select, or_, and_, not_
 from starlette.requests import Request
 from app.db.session import get_db
 from app.models.models import AppAuditLog, AdminUser, RadPostAuth, RadUserGroup
@@ -9,15 +9,53 @@ from app.schemas.schemas import AuditLogOut, RadPostAuthOut, SIEMEvent
 from app.core.rbac import require_roles, Role
 from app.core.security import get_current_active_user
 from app.core.limiter import limiter
-from app.services.audit import log_audit, EventCode
+from app.routers.device_access import contains
+from app.services.audit import REDACTED, log_audit, EventCode
 from app.services.device_access import SERVICE_ACCOUNT_GROUP
 from typing import Literal, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import csv
 import io
 
 router = APIRouter(prefix="/audit", tags=["audit"])
+
+# Every field the page shows. Never RadPostAuth.pass_: it can hold what the user typed.
+ACCESS_COLUMNS = (
+    RadPostAuth.username,
+    RadPostAuth.reply,
+    RadPostAuth.nas_ip_address,
+    RadPostAuth.nas_identifier,
+    RadPostAuth.calling_station_id,
+    RadPostAuth.called_station_id,
+    RadPostAuth.reply_message,
+    RadPostAuth.event_source,
+    RadPostAuth.node_name,
+)
+ADMIN_COLUMNS = (
+    AppAuditLog.admin_user,
+    AppAuditLog.action,
+    AppAuditLog.table_affected,
+    AppAuditLog.target_user,
+)
+
+
+def _value_contains(q: str, column):
+    """Search inside a stored JSON value, where accents and quotes are escaped."""
+    # Entries older than #101 can hold a password: it must not be found by guessing.
+    hidden = and_(column.ilike('%-Password%"value"%'), not_(column.contains(f'"value": "{REDACTED}"')))
+    texts = {q, json.dumps(q)[1:-1]}
+    return and_(or_(*(match for text in texts for match in contains(text, (column,)))), not_(hidden))
+
+
+def _between(column, start: Optional[datetime], end: Optional[datetime]) -> list:
+    """Date conditions. Records are stored in UTC without an offset."""
+    start, end = (
+        d.astimezone(timezone.utc).replace(tzinfo=None) if d and d.tzinfo else d for d in (start, end)
+    )
+    if start and end and end < start:
+        raise HTTPException(status_code=422, detail="end_date must be after start_date.")
+    return [*([column >= start] if start else []), *([column <= end] if end else [])]
 
 
 @router.get("/admin", response_model=list[AuditLogOut])
@@ -27,6 +65,8 @@ async def get_admin_audit_logs(
     skip: int = 0,
     limit: int = 50,
     search: Optional[str] = Query(default=None, max_length=100),
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.AUDITOR, Role.ADMIN, Role.SUPERADMIN),
 ):
@@ -34,16 +74,14 @@ async def get_admin_audit_logs(
     limit = min(limit, 100)
     stmt = select(AppAuditLog).order_by(AppAuditLog.timestamp.desc())
 
-    if search:
-        search_filter = f"%{search}%"
-        stmt = stmt.where(
-            or_(
-                AppAuditLog.admin_user.ilike(search_filter),
-                AppAuditLog.action.ilike(search_filter),
-                AppAuditLog.table_affected.ilike(search_filter),
-                AppAuditLog.target_user.ilike(search_filter),
-            )
-        )
+    filters = _between(AppAuditLog.timestamp, start_date, end_date)
+    if search and (text := search.strip()):
+        filters.append(or_(
+            *contains(text, ADMIN_COLUMNS),
+            _value_contains(text, AppAuditLog.old_value),
+            _value_contains(text, AppAuditLog.new_value),
+        ))
+    stmt = stmt.where(*filters)
 
     result = await db.execute(stmt.offset(skip).limit(limit))
     return result.scalars().all()
@@ -56,6 +94,8 @@ async def get_access_logs(
     skip: int = 0,
     limit: int = 50,
     search: Optional[str] = Query(default=None, max_length=100),
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
     nas_ip: Optional[str] = None,
     accounts: Optional[Literal["people", "service"]] = None,
     db: AsyncSession = Depends(get_db),
@@ -68,17 +108,11 @@ async def get_access_logs(
     limit = min(limit, 100)
     stmt = select(RadPostAuth).order_by(RadPostAuth.authdate.desc())
 
-    filters = []
-    if search:
-        search_filter = f"%{search}%"
-        filters.append(
-            or_(
-                RadPostAuth.username.ilike(search_filter),
-                RadPostAuth.reply.ilike(search_filter),
-            )
-        )
-    if nas_ip:
-        filters.append(RadPostAuth.nas_ip_address == nas_ip)
+    filters = _between(RadPostAuth.authdate, start_date, end_date)
+    if search and (text := search.strip()):
+        filters.append(or_(*contains(text, ACCESS_COLUMNS)))
+    if nas_ip and (text := nas_ip.strip()):
+        filters.extend(contains(text, (RadPostAuth.nas_ip_address,)))
     if accounts:
         # Compared by the database, as RADIUS does when it reads the groups of a user.
         is_service = RadPostAuth.username.in_(
@@ -86,8 +120,7 @@ async def get_access_logs(
         )
         filters.append(is_service if accounts == "service" else ~is_service)
 
-    if filters:
-        stmt = stmt.where(and_(*filters))
+    stmt = stmt.where(*filters)
 
     result = await db.execute(stmt.offset(skip).limit(limit))
     return result.scalars().all()

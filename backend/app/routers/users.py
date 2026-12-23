@@ -24,7 +24,7 @@ from app.schemas.schemas import (
 )
 from app.services import password_setup
 from app.services.device_access import SERVICE_ACCOUNT_GROUP, drop_orphan_service_account
-from app.services.audit import log_audit
+from app.services.audit import REDACTED, log_audit
 from app.services.user_policies import NameTaken, delete_policies_without_user, move_policies
 from app.core.radius_passwords import hash_password_value
 from app.core.security import get_current_active_user
@@ -32,8 +32,6 @@ from app.core.rbac import require_roles, Role
 from app.core.limiter import limiter
 
 router = APIRouter(prefix="/users", tags=["users"])
-
-REDACTED = "***"
 
 
 def _audit_safe(data: dict, attribute: str) -> dict:
