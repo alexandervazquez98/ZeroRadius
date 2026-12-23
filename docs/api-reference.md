@@ -91,7 +91,7 @@ For each domain, deep documentation lives under `docs/modules/<name>.md`.
 | Domain | Module doc | Router paths |
 |---|---|---|
 | NAS / RADIUS clients | [`docs/01-nas-provisioning.md`](01-nas-provisioning.md) | `/nas` (CRUD), `/nas/bulk/csv`, `/nas/bulk/template` ; `/nas-categories` (CRUD) — see [`docs/modules/nas-categories.md`](modules/nas-categories.md) |
-| Groups (RADIUS groups) | (no doc — see `routers/groups.py`) | `/groups` ; `/groups/{id}` |
+| Groups (RADIUS groups) | [`docs/modules/access-policies.md`](modules/access-policies.md) §5 | `/groups/reply`, `/groups/check`, `/groups/policy`, `/groups/rename`, `/groups/usage` |
 | Sessions | (no doc — see `routers/sessions.py`) | `/sessions` |
 | Audit | [`docs/modules/audit.md`](modules/audit.md) | `/audit/admin`, `/audit/access`, `/audit/export` |
 | Dictionaries | [`docs/modules/dictionaries.md`](modules/dictionaries.md) | `/dictionary/files`, `/upload`, `/rename`, `/content/{fn}`, `/builtin`, `/attributes`, `/values/{attr}`, `/radius-logs` |

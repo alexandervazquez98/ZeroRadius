@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Deleting a RADIUS macro in use asks first** ([#330](https://github.com/alexandervazquez98/ZeroRadius/issues/330)), lists the users who lose access, and deletes their access policies with it. Only a superadmin can do it, as with any access policy; an admin reassigns them first. `DELETE /groups/policy` answers 409 for a macro in use unless `confirm` carries the token of the new `GET /groups/usage`. The macro page also says how many users a change affects and that it applies from their next login.
+- **The last attribute of a macro in use cannot be deleted** ([#330](https://github.com/alexandervazquez98/ZeroRadius/issues/330)): the macro would disappear and its users would log in without attributes.
+- **Access Policies marks the policies whose macro no longer exists** ([#330](https://github.com/alexandervazquez98/ZeroRadius/issues/330)). Creating a macro with that name is refused until they are reassigned or deleted.
+
+### Fixed
+
+- **Access policies follow their RADIUS macro** ([#330](https://github.com/alexandervazquez98/ZeroRadius/issues/330)). Deleting a macro left its policies active, so its users logged in without its attributes, and a new macro with the same name was inherited without assigning it. Renaming had the same effect; now the policies move with it, and a name already in use is refused instead of mixing both macros.
+- **Editing the operator of a macro attribute is saved** ([#330](https://github.com/alexandervazquez98/ZeroRadius/issues/330)); it was ignored without an error. Editing an attribute can no longer change its type or its macro.
+
 ---
 
 ## [v1.18.1] - 2026-12-22

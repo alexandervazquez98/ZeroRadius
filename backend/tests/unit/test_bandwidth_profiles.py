@@ -71,13 +71,17 @@ async def test_upsert_profile_adds_attributes():
 
 
 @pytest.mark.asyncio
-async def test_delete_profile_returns_true_if_exists():
+async def test_delete_profile_returns_true_if_exists(monkeypatch):
+    # The guard for a macro in use (#330) is covered by the integration tests.
+    guard = AsyncMock()
+    monkeypatch.setattr(bandwidth_profiles, "refuse_emptying", guard)
     db = AsyncMock()
     rows = [RadGroupReply(groupname="MyProfile")]
     db.execute.return_value = _ScalarResult(rows)
 
     deleted = await bandwidth_profiles.delete_profile(db, "MyProfile")
     assert deleted is True
+    guard.assert_awaited_once_with(db, "MyProfile", removed=1)
     db.commit.assert_awaited_once()
 
 

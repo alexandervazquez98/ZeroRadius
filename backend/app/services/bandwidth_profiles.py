@@ -9,6 +9,7 @@ from sqlalchemy import and_, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.macro_policies import refuse_emptying
 from app.models.models import AccessPolicyAssignment, RadGroupReply
 from app.schemas.access_policies import (
     AccessPolicyPreviewResponse,
@@ -145,9 +146,12 @@ async def delete_profile(db: AsyncSession, profile_name: str) -> bool:
             )
         )
     )
-    if not result.scalars().first():
+    rows = result.scalars().all()
+    if not rows:
         return False
-        
+    # The macro disappears with its last attribute (#330).
+    await refuse_emptying(db, groupname, removed=len(rows))
+
     # Delete the bandwidth VSAs
     await db.execute(
         delete(RadGroupReply).where(

@@ -43,9 +43,19 @@ const GroupsService = {
 
     // Rename a group
     renameGroup: async (oldGroupname, newGroupname) => {
-        const response = await api.put(`/groups/rename?old_groupname=${oldGroupname}&new_groupname=${newGroupname}`);
+        const response = await api.put('/groups/rename', null, {
+            params: { old_groupname: oldGroupname, new_groupname: newGroupname },
+        });
         return response.data;
     },
+
+    // Users and access policies that depend on a group; `token` confirms its delete (#330)
+    getUsage: async (groupname) =>
+        (await api.get('/groups/usage', { params: { groupname } })).data,
+
+    // Delete a group and the access policies that use it
+    deleteGroup: async (groupname, confirm) =>
+        (await api.delete('/groups/policy', { params: { groupname, ...(confirm && { confirm }) } })).data,
 
     // Update group reply attribute
     updateGroupReply: async (id, data) => {

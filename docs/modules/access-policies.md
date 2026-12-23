@@ -121,6 +121,21 @@ this deterministic order:
   several such rows is allowed (#97).
 - **Bulk edit `radius_group`**: must exist in `radgroupreply` or
   `radgroupcheck` (a missing group would break bandwidth resolution).
+- **The macro and its policies stay together** (#330). `radius_group` holds the
+  macro's name, and a macro exists only while it has an attribute:
+  - **Delete** (`DELETE /groups/policy?groupname=`): a macro in use answers 409.
+    `GET /groups/usage?groupname=` lists the affected users and returns a
+    `token`; sending it as `confirm` deletes the macro, its members and its
+    access policies. If the list changed meanwhile, it answers 409 again.
+    Only a superadmin deletes access policies: an admin gets 403 and has to
+    reassign them first.
+  - **Rename** (`PUT /groups/rename`): moves the access policies; 409 if the
+    name is taken by a macro, by members or by access policies.
+  - **Last attribute**: it cannot be deleted while the macro is in use.
+  - **New macro**: 409 if leftover access policies already use the name, since
+    they would inherit it.
+  - **Edits** reach a user at the next login; an open session keeps the
+    attributes it received.
 - **Audit**: every CREATE / UPDATE / DELETE is logged to `app_audit_log` with
   `EventCode.ADMIN_002`, capturing old_value + new_value.
 
@@ -199,6 +214,7 @@ with three tabs (each a separate component under
 | `409 User already has an active assignment in this category` | Look for another active row with same `username` + `nas_category_id` | §5 |
 | `400 cidr must be a valid IP network CIDR` | Run from `/access-policies/preview` first to confirm exact target | [`docs/modules/network-segments.md`](network-segments.md) |
 | `RADIUS rejects unexpectedly` | Check `radius_reply_audit`; run `/circuits/resolve` to confirm CIR path | [`docs/modules/circuits.md`](circuits.md) |
+| "Macro does not exist" under a policy, or `409 … already use the name` when creating a macro | The policy points to a macro deleted before #330. RADIUS accepts its user without attributes: choose another macro or delete the policy | §5 |
 | `preview returns resolution_path: "none"` | No matching assignment — verify target type (ip / range / segment / category) | §4 |
 
 ## 9. Cross-references
