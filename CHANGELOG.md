@@ -19,6 +19,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Change control requires Config backup** ([#272](https://github.com/alexandervazquez98/ZeroRadius/issues/272)): the module can be enabled only while Config backup is on.
 
+### Fixed
+
+- **Session renewal no longer misses activity in the millisecond the page opens** ([#349](https://github.com/alexandervazquez98/ZeroRadius/issues/349)): it made the session tests fail at random in CI. The effect in the panel was negligible.
+
 ---
 
 ## [v1.22.0] - 2026-12-23

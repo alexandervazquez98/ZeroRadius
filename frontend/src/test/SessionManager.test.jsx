@@ -88,6 +88,18 @@ describe('SessionManager', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('counts activity in the same millisecond the page opened', async () => {
+    // Regression: that activity was ignored, so the token was never refreshed.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+    try {
+      renderWithSession(tokenExpiringIn(240))
+      fireEvent.keyDown(window, { key: 'a' })
+      await waitFor(() => expect(refreshCalls).toBe(1))
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('does not refresh an idle session and warns two minutes before expiry', async () => {
     renderWithSession(tokenExpiringIn(100))
     expect(await screen.findByText(/your session expires in 1:/i)).toBeInTheDocument()

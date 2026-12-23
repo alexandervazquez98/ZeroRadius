@@ -134,7 +134,8 @@ const SessionManager = ({ tickMs = 1000, refreshLeadMs = 5 * 60 * 1000, warnMs =
                 openReauth();
                 return;
             }
-            const active = lastActivity.current > lastRefresh.current;
+            // Activity in the same millisecond as the last refresh counts too.
+            const active = lastActivity.current >= lastRefresh.current;
             const canRefresh = !capped.current && current >= retryAfter.current;
             if (remaining <= refreshLead(refreshLeadMs) && active && canRefresh) {
                 refresh();
