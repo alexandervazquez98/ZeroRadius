@@ -304,11 +304,14 @@ async def evaluate(maker, now: Optional[datetime.datetime] = None) -> int:
     now = now or naive_utc()
     async with maker() as db:
         devices = await load_devices(db, now)
-        # Results of NAS that no rule applies to any more.
-        known = [d.nas.id for d in devices]
-        for model in (ComplianceViolation, ComplianceResult):
-            await db.execute(delete(model).where(model.nas_id.not_in(known)))
-        await db.commit()
+        # Results of NAS that no rule applies to any more. Read first: a DELETE
+        # on every pass would lock the tables that the API writes.
+        known = {d.nas.id for d in devices}
+        gone = [n for n in (await db.execute(select(ComplianceResult.nas_id))).scalars() if n not in known]
+        if gone:
+            for model in (ComplianceViolation, ComplianceResult):
+                await db.execute(delete(model).where(model.nas_id.in_(gone)))
+            await db.commit()
     checked = failed = 0
     for device in devices:
         if device.commit is None or device.current:
