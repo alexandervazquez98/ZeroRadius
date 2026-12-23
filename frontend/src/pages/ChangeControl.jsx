@@ -72,7 +72,9 @@ function ChangeControl() {
     const shown = data?.tab === tab ? data : null;
     const pages = shown ? Math.max(1, Math.ceil(shown.total / PAGE_SIZE)) : 1;
 
+    // The dialogs stay outside the spaced column, or its margin moves their backdrop.
     return (
+        <>
         <div className="p-6 space-y-6">
             <div className="flex items-center gap-3">
                 <ClipboardCheck className="text-blue-600" />
@@ -119,11 +121,11 @@ function ChangeControl() {
             )}
 
             {report && <WeeklyReport report={report} />}
-
-            {creating && <ChangeForm onClose={() => setCreating(false)} onCreated={() => { setCreating(false); load(); }} />}
-            {linking && <LinkModal commit={linking} onClose={() => setLinking(null)} onLinked={() => { setLinking(null); load(); }} />}
-            {confirmDialog}
         </div>
+        {creating && <ChangeForm onClose={() => setCreating(false)} onCreated={() => { setCreating(false); load(); }} />}
+        {linking && <LinkModal commit={linking} onClose={() => setLinking(null)} onLinked={() => { setLinking(null); load(); }} />}
+        {confirmDialog}
+        </>
     );
 }
 

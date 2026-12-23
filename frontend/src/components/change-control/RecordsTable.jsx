@@ -51,7 +51,7 @@ export default function RecordsTable({ items, canWrite, onCancel, emptyText = 'N
                                     {r.reason}
                                     {r.ticket && <span className="block text-xs text-slate-500">{r.ticket}</span>}
                                 </td>
-                                <td className="px-4 py-3"><Devices devices={r.devices} /></td>
+                                <td className="px-4 py-3 min-w-32"><Devices devices={r.devices} /></td>
                                 <td className="px-4 py-3"><LocalTime value={r.window_start} /> → <LocalTime value={r.window_end} /></td>
                                 <td className="px-4 py-3">{r.created_by}</td>
                                 <td className="px-4 py-3">{r.commit_count}</td>

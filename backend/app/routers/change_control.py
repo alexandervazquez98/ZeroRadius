@@ -159,6 +159,7 @@ async def cancel_change(
 ):
     """Cancel a record. Its commits go to another record that covers them, or
     become unregistered."""
+    await change_control.lock_links(db)
     record = await db.get(ChangeRecord, change_id, with_for_update=True)
     if record is None:
         raise HTTPException(status_code=404, detail="Change record not found")
@@ -229,7 +230,7 @@ async def link_commit(
     current_user: AdminUser = require_roles(*ADMINS),
 ):
     """Link a commit by hand to a record of the same NAS, whatever its window."""
-    # The record is locked first, as when cancelling, so it cannot be cancelled meanwhile.
+    await change_control.lock_links(db)
     record = await db.get(ChangeRecord, body.change_id, with_for_update=True)
     commit = await db.get(ConfigCommit, commit_id, with_for_update=True)
     if commit is None:

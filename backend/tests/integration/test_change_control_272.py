@@ -20,6 +20,7 @@ from app.models.models import (
     Notification,
     SyslogEvent,
 )
+from app.services import change_control
 
 TOKEN = "ox-token-0123456789abcdef0123456789"
 HDR = {"X-ZR-Oxidized-Token": TOKEN}
@@ -432,3 +433,23 @@ async def test_weekly_report(async_client, auditor_token, maker, on):
         {"week_start": (monday - week).date().isoformat(), "total": 3, "registered": 2, "percent": 66.7},
         {"week_start": (monday - 2 * week).date().isoformat(), "total": 0, "registered": 0, "percent": None},
     ]
+
+
+async def test_record_cancelled_while_waiting_to_reconcile_is_not_used(async_client, maker, on, monkeypatch):
+    """A cancellation that held the lock first is seen by the reconciliation."""
+    nas_id = await add_nas(maker)
+    old = await add_record(maker, [nas_id], now() - 26 * MIN, now() + HOUR)
+    new = await add_record(maker, [nas_id], now() - 25 * MIN, now() + HOUR)
+    lock_links = change_control.lock_links
+    waited = []
+
+    async def cancelled_meanwhile(db):
+        await lock_links(db)
+        await db.execute(text(f"UPDATE change_records SET cancelled_at = window_start WHERE id = {new}"))
+        waited.append(True)
+
+    monkeypatch.setattr(change_control, "lock_links", cancelled_meanwhile)
+    await store(async_client, nas_id)
+    assert waited
+    [c] = await commits(maker)
+    assert c.change_id == old

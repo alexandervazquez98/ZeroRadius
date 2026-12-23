@@ -18,13 +18,14 @@ from __future__ import annotations
 import datetime
 from typing import Iterable, Optional
 
-from sqlalchemy import and_, exists, or_, select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
     ChangeRecord,
     ChangeRecordNas,
     ConfigCommit,
+    Module,
     Nas,
     NasBackupStatus,
     NasManagement,
@@ -94,7 +95,19 @@ def _covers():
     )
 
 
+async def lock_links(db: AsyncSession) -> None:
+    """Hold the links between commits and records until the transaction ends.
+
+    Reconciling, cancelling and linking by hand run one at a time: each locks
+    rows of both tables and ranges of their index, in different orders, which
+    is a deadlock on MariaDB. The lock is the module's own row.
+    """
+    await db.execute(select(Module.key).where(Module.key == "change_control").with_for_update())
+
+
 async def _reconcile(db: AsyncSession, *where) -> None:
+    # First statement of the transaction: what is read next is up to date.
+    await lock_links(db)
     rows = await db.execute(
         select(ConfigCommit.id, ChangeRecord.id)
         .join(ChangeRecordNas, ChangeRecordNas.nas_id == ConfigCommit.nas_id)
@@ -109,12 +122,7 @@ async def _reconcile(db: AsyncSession, *where) -> None:
     for commit_id, change_id in best.items():
         await db.execute(
             update(ConfigCommit)
-            .where(
-                ConfigCommit.id == commit_id,
-                ConfigCommit.change_id.is_(None),
-                # Checked again: the record may have been cancelled meanwhile.
-                exists().where(ChangeRecord.id == change_id, ChangeRecord.cancelled_at.is_(None)),
-            )
+            .where(ConfigCommit.id == commit_id)
             .values(change_id=change_id)
             .execution_options(synchronize_session=False)
         )
