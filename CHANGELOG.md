@@ -15,6 +15,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.21.0] - 2026-12-23
 
+The primary keeps an encrypted copy of its settings, certificates and
+configuration history in the database, so a lost primary can be replaced.
+
+> **Upgrade note:** migration `y0123f0` adds three tables. Recreates the backup
+> container. After the update, create the **recovery key** in **Nodes** as
+> superadmin and store it outside the servers: until then nothing is copied and
+> the panel warns. Primary: `scripts/deploy/deploy.sh v1.21.0`. Rollback:
+> automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade x0123e9`.
+
 ### Added
 
 - **Encrypted copy of the server files** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)): the primary keeps in the database an encrypted copy of what a database backup does not hold: `.env` (with the key of the stored device credentials), certificates, local overrides and the configuration history. Replication and the backups of every node carry it. A superadmin creates the recovery key in **Nodes**; it is shown once and is the only way to open the copy. `scripts/backup/restore-files.sh` recovers the files on a promoted replica or on a new server.
