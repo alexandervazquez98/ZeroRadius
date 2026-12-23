@@ -11,6 +11,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.20.0] - 2026-12-23
+
+A replica can keep its own backups, so losing the primary no longer means losing them too.
+
+> **Upgrade note:** migration `x0123e9` adds one nullable column. Rebuilds backend,
+> frontend and radius, and recreates the backup container. Update the primary first
+> (`scripts/deploy/deploy.sh v1.20.0`), then the replicas. Rollback: automatic by the
+> script, or the `rollback-v<previous>` images. To turn on backups on a replica, check its
+> free disk space and follow "Backups on a replica" in `docs/backup-runbook.md`.
+
 ### Added
 
 - **A replica can take its own backups** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)), from its local database to its own disk, so losing the primary does not lose them too. Off by default: `COMPOSE_PROFILES=replica-backup` in the replica's `.env`. The Nodes page shows the last backup, binlog copy and free space of every node, with a notification when a node's backup fails, is late, holds old data or runs out of space. New nullable column `node_heartbeats.backup_report`.
