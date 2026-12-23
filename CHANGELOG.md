@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Each binlog copy read every archived binlog** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)) to check that they belong to the same sequence, which took minutes on a large archive. It now reads the newest one.
+
 ---
 
 ## [v1.20.0] - 2026-12-23

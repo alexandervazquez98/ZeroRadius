@@ -253,7 +253,7 @@ binlog_id() { head -c 13 "$1" | od -An -tx1; }
 
 binlog_names() { # binlog_names DIR: oldest first; a replica's relay logs are not binlogs
     find "$1" -maxdepth 1 -type f -name '*-bin.[0-9]*' ! -name '*.partial' ! -name '*relay*' \
-        -exec basename {} \; 2>/dev/null | awk -F. '{ print $NF "\t" $0 }' | sort -n | cut -f2
+        2>/dev/null | sed 's#.*/##' | awk -F. '{ print $NF "\t" $0 }' | sort -n | cut -f2
 }
 
 # True when the backups belong to an earlier binlog sequence of the server, or
@@ -265,12 +265,15 @@ new_sequence() {
     if [[ -n "$recorded" && -f "$DATADIR/$recorded" ]]; then
         [[ "$(binlog_id "$DATADIR/$recorded")" == "$recorded_id" ]] || return 0
     fi
+    # The newest archived binlog that the server still has is enough: an archive
+    # can hold thousands, and this runs every BACKUP_BINLOG_INTERVAL.
     while IFS= read -r name; do
         [[ -n "$name" && -f "$DATADIR/$name" ]] || continue
         # Too short to compare: a damaged copy, not another sequence.
         (( $(wc -c <"$BINLOG_DIR/$name") >= 13 )) || continue
         [[ "$(binlog_id "$BINLOG_DIR/$name")" == "$(binlog_id "$DATADIR/$name")" ]] || return 0
-    done < <(binlog_names "$BINLOG_DIR")
+        break
+    done < <(binlog_names "$BINLOG_DIR" | sort -r)
     server="$(binlog_names "$DATADIR" | tail -n 1)"
     [[ -n "$server" ]] || return 1
     archived="$(binlog_names "$BINLOG_DIR" | tail -n 1)"

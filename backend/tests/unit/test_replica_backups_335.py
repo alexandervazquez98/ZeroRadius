@@ -40,7 +40,7 @@ def test_an_update_recreates_the_backup_container():
     # Its script is a mounted file: without a configuration change the old one
     # keeps running after an update.
     env = _services(COMPOSE)["backup"]["environment"]
-    assert env["BACKUP_SCRIPT_REVISION"] == "335"
+    assert env["BACKUP_SCRIPT_REVISION"] == "335.1"
     assert env["NODE_NAME"] == "${NODE_NAME:-node-1}"
 
 
@@ -177,6 +177,18 @@ def test_the_same_sequence_is_never_moved(node: Node):
     (node.data / "relay-bin.000009").write_bytes(b"relay")
     assert node.run("binlogs", now=NOON + 1200).returncode == 0
     assert _aside(node) == []
+
+
+def test_the_sequence_check_does_not_read_every_archived_binlog(node: Node):
+    # An archive holds thousands: comparing them all took minutes per run.
+    names = [f"mysql-bin.0000{n:02d}" for n in range(1, 21)]
+    node.set_binlogs(names, position=400)
+    assert node.run("binlogs").returncode == 0
+    od = node.bin / "od"
+    od.write_text('#!/bin/sh\necho x >> "$FAKE_DIR/od_calls"\nexec /usr/bin/od "$@"\n')
+    od.chmod(0o755)
+    assert node.run("binlogs", now=NOON + 300).returncode == 0
+    assert len((node.fake / "od_calls").read_text().splitlines()) <= 4
 
 
 def test_a_damaged_archived_binlog_is_copied_again_not_taken_for_a_reseed(node: Node):
