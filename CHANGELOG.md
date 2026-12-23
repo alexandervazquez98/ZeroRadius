@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.23.0] - 2026-12-23
+
 > **Upgrade note:** migration `a0123f2` adds the tables of change control and one
 > nullable column to `nas_backup_status`. The FreeRADIUS image changes;
 > `radius-server` is recreated on every node.
