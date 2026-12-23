@@ -15,6 +15,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.19.0] - 2026-12-23
 
+RADIUS macros and their access policies stay in step, and the panel asks before every delete.
+
+> **Upgrade note:** no database migration and no new setting. Rebuilds backend and
+> frontend; radius only changes its version. Primary: `scripts/deploy/deploy.sh v1.19.0`
+> from the checkout. Rollback: automatic by the script, or the
+> `rollback-v<previous>` images. API clients that delete a macro in use must now send
+> `confirm` with the token of `GET /groups/usage`. Review in Access Policies the
+> entries marked *Macro does not exist*: RADIUS accepts those users without attributes.
+
 ### Changed
 
 - **Deleting a RADIUS macro in use asks first** ([#330](https://github.com/alexandervazquez98/ZeroRadius/issues/330)), lists the users who lose access, and deletes their access policies with it. Only a superadmin can do it, as with any access policy; an admin reassigns them first. `DELETE /groups/policy` answers 409 for a macro in use unless `confirm` carries the token of the new `GET /groups/usage`. The macro page also says how many users a change affects and that it applies from their next login.
