@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.19.0] - 2026-12-23
+
 ### Changed
 
 - **Deleting a RADIUS macro in use asks first** ([#330](https://github.com/alexandervazquez98/ZeroRadius/issues/330)), lists the users who lose access, and deletes their access policies with it. Only a superadmin can do it, as with any access policy; an admin reassigns them first. `DELETE /groups/policy` answers 409 for a macro in use unless `confirm` carries the token of the new `GET /groups/usage`. The macro page also says how many users a change affects and that it applies from their next login.
