@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.20.1] - 2026-12-23
+
+The backup service no longer spends minutes checking a large binlog archive.
+
+> **Upgrade note:** no database migration and no new setting. Recreates the backup
+> container; the other services only change their version. Primary:
+> `scripts/deploy/deploy.sh v1.20.1`. Rollback: automatic by the script, or the
+> `rollback-v<previous>` images.
+
 ### Fixed
 
 - **Each binlog copy read every archived binlog** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)) to check that they belong to the same sequence, which took minutes on a large archive. It now reads the newest one.
