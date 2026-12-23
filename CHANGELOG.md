@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.20.0] - 2026-12-23
+
 ### Added
 
 - **A replica can take its own backups** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)), from its local database to its own disk, so losing the primary does not lose them too. Off by default: `COMPOSE_PROFILES=replica-backup` in the replica's `.env`. The Nodes page shows the last backup, binlog copy and free space of every node, with a notification when a node's backup fails, is late, holds old data or runs out of space. New nullable column `node_heartbeats.backup_report`.
