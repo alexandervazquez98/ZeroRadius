@@ -17,7 +17,7 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request, Response
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,7 +32,7 @@ from app.models.models import (
     NasManagement,
 )
 from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
-from app.schemas.schemas import BackupStatusList, BackupStatusOut
+from app.schemas.schemas import BackupStatusList, BackupStatusOut, ConfigAckRequest
 from app.services import config_history, oxidized
 from app.services.audit import log_audit
 from app.services.device_access import (
@@ -179,7 +179,9 @@ async def oxidized_event(
         await _record_failure(db, nas, row, await redact_credentials(db, nas_id, text))
     else:  # post_store: the config changed and was committed
         if commitref:
-            row.last_commit = commitref[:64]
+            if row.last_commit != commitref[:64]:
+                row.last_commit = commitref[:64]
+                row.last_commit_at = now
             await config_history.notify_changed(db, nas, commitref)
     await db.commit()
     return Response(status_code=204)
@@ -259,6 +261,10 @@ async def backup_status(
                 last_status=st.last_status if st else None,
                 last_error=st.last_error if st else None,
                 last_commit=st.last_commit if st else None,
+                last_commit_at=st.last_commit_at if st else None,
+                is_new=st is not None
+                and st.last_commit_at is not None
+                and st.last_commit != st.acked_commit,
                 stale=last_success is None or last_success < cutoff,
             )
         )
@@ -301,6 +307,50 @@ async def _git(fn, *args):
         raise HTTPException(status_code=503, detail="Oxidized is not running")
     except config_history.VersionNotFound:
         raise HTTPException(status_code=404, detail="Version not found")
+
+
+async def _acknowledge(db: AsyncSession, user: AdminUser, nas_id: int, *commits: str) -> bool:
+    """Stop showing the last configuration as new, for everyone (#342).
+
+    Only while it is one of ``commits``: a newer one stays new. The first
+    acknowledgement is kept. True when this call made it. Does not commit."""
+    result = await db.execute(
+        update(NasBackupStatus)
+        .where(
+            NasBackupStatus.nas_id == nas_id,
+            NasBackupStatus.last_commit.in_(commits),
+            NasBackupStatus.last_commit_at.is_not(None),
+            or_(
+                NasBackupStatus.acked_commit.is_(None),
+                NasBackupStatus.acked_commit != NasBackupStatus.last_commit,
+            ),
+        )
+        .values(
+            acked_commit=NasBackupStatus.last_commit,
+            acked_by=user.username,
+            acked_at=naive_utc(datetime.datetime.now(datetime.timezone.utc)),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return bool(result.rowcount)
+
+
+@panel.post("/nas/{nas_id}/ack", status_code=204)
+async def acknowledge_config(
+    nas_id: int,
+    body: ConfigAckRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*READERS),
+):
+    """Acknowledge the new configuration of one NAS without opening it."""
+    nas, _ = await _backed_up_nas(db, nas_id)
+    if await _acknowledge(db, current_user, nas_id, body.commit):
+        await _audit_read(db, current_user, nas, "config_ack", {"commit": body.commit})
+        return Response(status_code=204)
+    last = await db.scalar(select(NasBackupStatus.last_commit).where(NasBackupStatus.nas_id == nas_id))
+    if last != body.commit:
+        raise HTTPException(status_code=409, detail="A newer configuration was stored")
+    return Response(status_code=204)
 
 
 @panel.get("/nas/{nas_id}/versions")
@@ -358,9 +408,12 @@ async def config_diff(
     context = None if full else config_history.DIFF_CONTEXT
     # In a thread: a configuration of thousands of lines takes seconds.
     rows, added, removed = await asyncio.to_thread(config_history.diff_rows, old, new, context)
+    from_date, to_date = await _version_date(node, from_oid), await _version_date(node, to_oid)
+    await _acknowledge(db, current_user, nas_id, from_oid, to_oid)
+    await db.commit()
     return {
-        "from": {"oid": from_oid, "date": await _version_date(node, from_oid)},
-        "to": {"oid": to_oid, "date": await _version_date(node, to_oid)},
+        "from": {"oid": from_oid, "date": from_date},
+        "to": {"oid": to_oid, "date": to_date},
         "added": added,
         "removed": removed,
         "rows": rows,
@@ -390,8 +443,10 @@ async def config_version(
     nas, _ = await _backed_up_nas(db, nas_id)
     node = oxidized.node_name(nas_id)
     content = await _git(config_history.repo.show, node, oid)
+    when = await _version_date(node, oid)
+    await _acknowledge(db, current_user, nas_id, oid)
     await _audit_read(db, current_user, nas, "config_view", {"commit": oid})
-    return {"oid": oid, "date": await _version_date(node, oid), "content": content}
+    return {"oid": oid, "date": when, "content": content}
 
 
 @panel.get("/nas/{nas_id}/versions/{oid}/download")
@@ -410,6 +465,7 @@ async def config_download(
     when = await _version_date(node, oid)
     stamp = f"{when:%Y%m%d-%H%M%S}" if when else "unknown"
     label = re.sub(r"[^A-Za-z0-9._-]", "_", nas.shortname or node)
+    await _acknowledge(db, current_user, nas_id, oid)
     await _audit_read(db, current_user, nas, "config_download", {"commit": oid})
     return Response(
         content=content,

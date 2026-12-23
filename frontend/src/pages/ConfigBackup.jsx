@@ -44,6 +44,17 @@ function ConfigBackup() {
         ConfigBackupService.listCategories().then(setCategories).catch(() => setCategories([]));
     }, []);
 
+    const acknowledge = async (row) => {
+        let failure = null;
+        try {
+            await ConfigBackupService.acknowledge(row.nas_id, row.last_commit);
+        } catch (err) {
+            failure = errorDetail(err, 'Could not acknowledge the configuration');
+        }
+        await load(); // clears the error, so it is set after
+        if (failure) setError(failure);
+    };
+
     const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
     return (
@@ -79,7 +90,7 @@ function ConfigBackup() {
                 </button>
             </div>
 
-            {data && <StatusTable items={data.items} emptyText={query ? 'No matches.' : undefined} />}
+            {data && <StatusTable items={data.items} onAcknowledge={acknowledge} emptyText={query ? 'No matches.' : undefined} />}
 
             {data && (
                 <div className="flex items-center gap-3 text-sm text-slate-600">

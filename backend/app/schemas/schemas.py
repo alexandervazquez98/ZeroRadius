@@ -1250,7 +1250,14 @@ class BackupStatusOut(BaseModel):
     last_status: Optional[str] = None
     last_error: Optional[str] = None
     last_commit: Optional[str] = None
+    last_commit_at: Optional[datetime] = None
+    # Nobody has acknowledged or read the last commit yet (#342).
+    is_new: bool
     stale: bool
+
+
+class ConfigAckRequest(BaseModel):
+    commit: str = Field(min_length=1, max_length=64)
 
 
 class BackupStatusList(BaseModel):
