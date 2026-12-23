@@ -59,12 +59,18 @@ describe('ServerFilesCard', () => {
         return HttpResponse.json({ recovery_key: KEY, fingerprint: 'abcd1234' }, { status: 201 })
       }),
     )
+    let payload = NONE
     renderCard(NONE)
+    server.use(http.get('/api/system/server-files', () => HttpResponse.json(payload)))
     fireEvent.click(await screen.findByRole('button', { name: 'Create recovery key' }))
+    payload = GOOD
     fireEvent.change(screen.getByLabelText('Your password'), { target: { value: 'pw' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
     expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
     expect(sent).toEqual({ password: 'pw' })
+    // The page already has the key, but this window created the first one.
+    await screen.findByRole('button', { name: 'Replace recovery key' })
+    expect(screen.getByRole('dialog', { name: 'Create recovery key' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled()
     fireEvent.click(screen.getByLabelText('I stored the recovery key'))
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))

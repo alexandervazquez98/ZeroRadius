@@ -11,7 +11,8 @@ const RecoveryKeyModal = ({ replacing, onClose }) => {
     const [password, setPassword] = useState('');
     const [stored, setStored] = useState(false);
     const [created, setCreated] = useState(null);
-    const title = replacing ? 'Replace recovery key' : 'Create recovery key';
+    // As it was on opening: once created, the page already knows of a key.
+    const [title] = useState(replacing ? 'Replace recovery key' : 'Create recovery key');
 
     const mutation = useMutation({
         mutationFn: (body) => api.post('/system/server-files/recovery-key', body).then((r) => r.data),
