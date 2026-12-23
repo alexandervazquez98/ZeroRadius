@@ -1254,10 +1254,16 @@ class BackupStatusOut(BaseModel):
     # Nobody has acknowledged or read the last commit yet (#342).
     is_new: bool
     stale: bool
+    # Asked for from the panel and still without a result (#357).
+    backup_requested_at: Optional[datetime] = None
 
 
 class ConfigAckRequest(BaseModel):
     commit: str = Field(min_length=1, max_length=64)
+
+
+class BackupRequestOut(BaseModel):
+    requested_at: datetime
 
 
 class BackupStatusList(BaseModel):

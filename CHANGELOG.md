@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Back up a NAS on demand** ([#357](https://github.com/alexandervazquez98/ZeroRadius/issues/357)): admins and superadmins can select **Back up now** on the Config Backup page. The row shows the request until its result arrives. Each request is audited.
+
 ---
 
 ## [v1.23.0] - 2026-12-23

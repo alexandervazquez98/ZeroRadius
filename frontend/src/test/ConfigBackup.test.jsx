@@ -10,11 +10,12 @@ import { server } from './mocks/server'
 import ConfigBackup from '../pages/ConfigBackup'
 import { filterNavItems } from '../components/Layout'
 
+const auth = vi.hoisted(() => ({ role: 'superadmin' }))
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
     user: { username: 'root' },
-    role: 'superadmin',
-    hasRole: (roles) => roles.includes('superadmin'),
+    role: auth.role,
+    hasRole: (roles) => roles.includes(auth.role),
   }),
 }))
 
@@ -41,6 +42,7 @@ const respond = (over = {}) => ({
 })
 
 beforeEach(() => {
+  auth.role = 'superadmin'
   queries = []
   server.use(
     http.get('/api/nas-categories', () => HttpResponse.json([{ id: 5, name: 'AP_CAMBIUM' }])),
@@ -178,6 +180,47 @@ describe('ConfigBackup', () => {
     expect(await screen.findByText('12345678')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('A newer configuration was stored')
     expect(rowOf('sw-core')).toHaveAttribute('data-new', 'true')
+  })
+
+  it('Back up now shows the request until its result arrives', async () => {
+    let item = row({})
+    let down = false
+    server.use(
+      http.get('/api/config-backup/status', () => (down
+        ? new HttpResponse(null, { status: 502 }) : HttpResponse.json(respond({ items: [item] })))),
+      http.post('/api/config-backup/nas/1/backup', () => {
+        item = row({ backup_requested_at: '2026-12-20T11:00:00' })
+        return HttpResponse.json({ requested_at: '2026-12-20T11:00:00' }, { status: 202 })
+      }),
+    )
+    render(<MemoryRouter><ConfigBackup pollMs={20} /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Back up sw-core now' }))
+    expect(await screen.findByText(/^Requested/)).toBeInTheDocument()
+    down = true
+    expect(await screen.findByText('Could not load the backup status')).toBeInTheDocument()
+    down = false
+    item = row({ last_status: 'failed', last_error: 'no answer' })
+    expect(await screen.findByText('no answer')).toBeInTheDocument()
+    expect(screen.queryByText(/^Requested/)).toBeNull()
+  })
+
+  it('shows why a backup request was refused', async () => {
+    server.use(http.post('/api/config-backup/nas/1/backup', () =>
+      HttpResponse.json({ detail: 'Oxidized is not running' }, { status: 503 })))
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Back up sw-core now' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Oxidized is not running')
+  })
+
+  it('offers no backup to auditors nor for a NAS without credentials', async () => {
+    const { unmount } = render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-core')
+    expect(screen.queryByRole('button', { name: 'Back up sw-new now' })).toBeNull()
+    unmount()
+    auth.role = 'auditor'
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-core')
+    expect(screen.queryByRole('button', { name: /^Back up/ })).toBeNull()
   })
 
   it('nav item is shown only when config_backup is enabled', () => {

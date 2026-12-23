@@ -102,6 +102,24 @@ again. The database keeps who acknowledged the last one and when
 (`nas_backup_status`), and **ACK** is also written to the audit log
 (`config_ack`). Configurations stored before the upgrade are not shown as new.
 
+### Backing up a NAS now
+
+Admins and superadmins can select **Back up now** on a NAS row instead of
+waiting for the next run. The row shows **Requested** until the result arrives,
+then **ok** or **failed** with the error; the page updates by itself.
+
+- The request goes to the front of the Oxidized queue. If that NAS is already
+  being backed up, Oxidized does not queue it again and the result of that run
+  ends the request: to be sure that a change just made is stored, wait for it
+  and request another.
+- No new version is stored when the configuration did not change.
+- It needs Backup on, a credential profile and Oxidized running; otherwise the
+  page says what is missing. A NAS just added can take a minute to be accepted.
+- Pending requests are kept in memory: restarting the backend clears the
+  **Requested** label, not the request in Oxidized. If Oxidized restarts, the
+  request is lost and the label stays until the next run of that NAS.
+- Each request is written to the audit log (`config_backup_request`).
+
 ### Pushing the repository to a remote
 
 Optional. Set `OXIDIZED_GIT_REMOTE` (for example

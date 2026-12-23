@@ -14,6 +14,7 @@ import asyncio
 import datetime
 import logging
 import re
+import urllib.error
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request, Response
@@ -32,7 +33,7 @@ from app.models.models import (
     NasManagement,
 )
 from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
-from app.schemas.schemas import BackupStatusList, BackupStatusOut, ConfigAckRequest
+from app.schemas.schemas import BackupRequestOut, BackupStatusList, BackupStatusOut, ConfigAckRequest
 from app.services import change_control, config_history, oxidized
 from app.services.audit import log_audit
 from app.services.device_access import (
@@ -140,6 +141,7 @@ async def _status_row(db: AsyncSession, nas_id: int) -> NasBackupStatus:
 
 async def _record_failure(db: AsyncSession, nas: Nas, row: NasBackupStatus, error: str) -> None:
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    oxidized.manual_requests.pop(nas.id, None)
     row.last_status = "failed"
     row.last_attempt_at = now
     row.last_error = error[:255]
@@ -170,6 +172,7 @@ async def oxidized_event(
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     stored = None
     if event == "node_success":
+        oxidized.manual_requests.pop(nas_id, None)
         row.last_status = "ok"
         row.previous_success_at = row.last_success_at
         row.last_attempt_at = now
@@ -273,6 +276,7 @@ async def backup_status(
                 and st.last_commit_at is not None
                 and st.last_commit != st.acked_commit,
                 stale=last_success is None or last_success < cutoff,
+                backup_requested_at=oxidized.manual_requests.get(nas.id),
             )
         )
     service = await asyncio.to_thread(oxidized.container_state)
@@ -340,6 +344,40 @@ async def _acknowledge(db: AsyncSession, user: AdminUser, nas_id: int, *commits:
         .execution_options(synchronize_session=False)
     )
     return bool(result.rowcount)
+
+
+@panel.post("/nas/{nas_id}/backup", status_code=202, response_model=BackupRequestOut)
+async def request_backup(
+    nas_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """Ask Oxidized to back up one NAS next (#357).
+
+    The request only queues it: the result arrives as the next run event. A NAS
+    that is already being backed up is not queued again; that run answers."""
+    nas, mgmt = await _backed_up_nas(db, nas_id)
+    if not mgmt.backup_enabled:
+        raise HTTPException(status_code=409, detail="Backup is off for this NAS")
+    if mgmt.credential_profile_id is None:
+        raise HTTPException(status_code=409, detail="This NAS has no credential profile")
+    if await asyncio.to_thread(oxidized.container_state) != "running":
+        raise HTTPException(status_code=503, detail="Oxidized is not running")
+    requested_at = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    # Before asking: the result may arrive before the answer to the request.
+    oxidized.manual_requests[nas_id] = requested_at
+    try:
+        await asyncio.to_thread(oxidized.request_backup, nas_id)
+    except OSError as exc:  # URLError, HTTPError and timeouts
+        oxidized.manual_requests.pop(nas_id, None)
+        logger.warning("Config backup: could not request a backup of NAS %s: %s", nas_id, exc)
+        if isinstance(exc, urllib.error.HTTPError):
+            raise HTTPException(
+                status_code=409, detail="Oxidized has not loaded this NAS yet. Try again in a minute"
+            )
+        raise HTTPException(status_code=503, detail="Oxidized does not answer")
+    await _audit_read(db, current_user, nas, "config_backup_request", {"nas_id": nas_id})
+    return BackupRequestOut(requested_at=requested_at)
 
 
 @panel.post("/nas/{nas_id}/ack", status_code=204)

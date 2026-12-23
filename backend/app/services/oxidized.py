@@ -12,6 +12,7 @@ reports each run to ``/internal/oxidized/events``, both authenticated with
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import hmac
 import logging
@@ -136,6 +137,12 @@ def stop_container() -> None:
 def reload_nodes() -> None:
     with urllib.request.urlopen(RELOAD_URL, timeout=10) as resp:  # noqa: S310 (fixed URL)
         resp.read()
+
+
+# Backups asked for from the panel (#357) and still without a result: NAS id ->
+# naive UTC time. In memory, like the requests of #267: the backend is a single
+# process, and Oxidized forgets its own queue when it restarts.
+manual_requests: dict[int, datetime.datetime] = {}
 
 
 def request_backup(nas_id: int) -> None:
