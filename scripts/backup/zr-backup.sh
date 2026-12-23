@@ -5,6 +5,7 @@
 #   zr-backup.sh loop      nightly full backup + binlog archive (the service)
 #   zr-backup.sh full      one full backup now
 #   zr-backup.sh binlogs   archive the closed binlogs now
+#   zr-backup.sh files     copy the server files now, if they changed (primary)
 #
 # Full backups: mariadb-backup streamed and gzipped to
 # BACKUP_DIR/full/<UTC time>.mbstream.gz. Binlogs: copied to BACKUP_DIR/binlogs
@@ -23,9 +24,17 @@
 # A full backup does not start when the disk has no room for one like the last:
 # the database may be on the same disk.
 #
+# Server files (#335): the primary packs what the database backup does not hold
+# (.env, certificates, local overrides, the configuration history of Oxidized),
+# encrypts it with the public half of the recovery key created in the panel and
+# stores it in the database, once a day after BACKUP_TIME and only when it
+# changed. Replication and the backups of every node carry it. Only the recovery
+# key opens it: scripts/backup/restore-files.sh.
+#
 # Settings (.env): BACKUP_TIME (HH:MM UTC, default 02:30), BACKUP_RETENTION_DAYS
 # (default 7; the newest successful full backup is always kept),
-# BACKUP_BINLOG_INTERVAL (seconds, default 300).
+# BACKUP_BINLOG_INTERVAL (seconds, default 300), SERVER_FILES_MAX_MB (largest
+# copy of the server files, default 50).
 #
 # Exit codes: 0 success, 1 failure or invalid setting.
 set -uo pipefail
@@ -37,6 +46,14 @@ DB_HOST="${ZR_DB_HOST:-db}"
 BACKUP_TIME="${BACKUP_TIME:-02:30}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"
 BINLOG_INTERVAL="${BACKUP_BINLOG_INTERVAL:-300}"
+FILES_MAX_MB="${SERVER_FILES_MAX_MB:-50}"
+# Mounts of the compose service: server/ (this checkout), oxidized/ and
+# radius-certs/ (volumes). Their names are the top folders of the copy.
+FILES_ROOT="${ZR_FILES_ROOT:-/zr-files}"
+FILES_KEEP=7
+# Rows of 3 MiB: under max_allowed_packet as base64, and a multiple of 3, so
+# the parts join without padding.
+FILES_CHUNK=3145728
 # A failed nightly full backup is retried at most once per this many seconds.
 FULL_RETRY_SECONDS=3600
 # Full backup progress (#194): bytes counted per read, seconds between writes
@@ -460,6 +477,197 @@ do_binlogs() {
     return 0
 }
 
+# --- server files (#335) ---------------------------------------------------------
+
+files_fail() { # files_fail MESSAGE
+    write_state files false "$1" ""
+    echo "ERROR: server files: $1" >&2
+}
+
+# Paths to pack, relative to FILES_ROOT, one per line. In a Git repository the
+# references go first: a commit made meanwhile then adds objects nobody points
+# to, instead of a reference to an object that is missing. packed-refs goes
+# after refs, the way Git moves them.
+files_list() {
+    local p repo
+    (
+        cd "$FILES_ROOT" || exit 1
+        for p in server/.env server/docker-compose.override.yml server/certs \
+            server/config/oxidized-ssh server/backend/dictionaries radius-certs; do
+            # A broken link is listed too, so that tar reports it.
+            [[ -e "$p" || -L "$p" ]] && printf '%s\n' "$p"
+        done
+        for repo in oxidized/repo/*.git; do
+            [[ -d "$repo" ]] || continue
+            for p in refs packed-refs; do
+                [[ -e "$repo/$p" ]] && printf '%s\n' "$repo/$p"
+            done
+            find "$repo" -mindepth 1 -maxdepth 1 ! -name refs ! -name packed-refs | sort
+        done
+        exit 0
+    )
+}
+
+# files_pack CERT OUT: writes the encrypted copy to OUT and the SHA-256 of its
+# content to OUT.content. The content never touches the disk in clear.
+files_pack() {
+    local cert="$1" out="$2" list sort=() rc
+    list="$out.list"
+    files_list >"$list" || return 1
+    grep -qx 'server/.env' "$list" || { echo "$FILES_ROOT/server/.env not found" >&2; return 1; }
+    # A stable order, so the same files give the same checksum.
+    tar --version 2>/dev/null | grep -q GNU && sort=(--sort=name)
+    tar -c -h "${sort[@]+"${sort[@]}"}" --exclude='tmp_obj_*' --exclude='*.lock' -f - -C "$FILES_ROOT" -T "$list" \
+        | tee >(sha256sum | cut -d' ' -f1 >"$out.content") \
+        | openssl cms -encrypt -binary -stream -aes-256-gcm -outform DER -out "$out" "$cert"
+    rc=("${PIPESTATUS[@]}")
+    [[ "${rc[0]}" == 0 && "${rc[1]}" == 0 && "${rc[2]}" == 0 ]] || return 1
+    # tee does not wait for the checksum.
+    local tries=50
+    while [[ ! -s "$out.content" ]] && (( tries-- > 0 )); do sleep 0.1; done
+    [[ -s "$out.content" ]]
+}
+
+# files_sql ENC KEY_ID SHA256 SIZE: one transaction, so a copy is stored whole
+# or not at all: on any error it returns 1 without the COMMIT.
+files_sql() {
+    local enc="$1" key="$2" sha="$3" size="$4" part n=0 node="${NODE_NAME:-node-1}"
+    node="${node//[^A-Za-z0-9._-]/_}"
+    split -b "$FILES_CHUNK" "$enc" "$enc.part." || return 1
+    [[ "$(cat "$enc".part.* | wc -c | tr -d ' ')" == "$size" ]] || return 1
+    echo "START TRANSACTION;"
+    echo "INSERT INTO server_file_copies (key_id, created_at, node_name, size_bytes, sha256)" \
+        "VALUES ($key, UTC_TIMESTAMP(6), '${node:0:64}', $size, '$sha');"
+    echo "SET @copy = LAST_INSERT_ID();"
+    for part in "$enc".part.*; do
+        printf "INSERT INTO server_file_chunks (copy_id, seq, data) VALUES (@copy, %d, FROM_BASE64('" "$n"
+        base64 <"$part" | tr -d '\n' || return 1
+        echo "'));"
+        n=$(( n + 1 ))
+    done
+    echo "DELETE FROM server_file_copies WHERE id NOT IN" \
+        "(SELECT id FROM (SELECT id FROM server_file_copies ORDER BY id DESC LIMIT $FILES_KEEP) AS newest);"
+    echo "COMMIT;"
+}
+
+# Prints "KEY_ID CERTIFICATE" (one-line base64 DER) of the recovery key in use;
+# nothing without one. Returns 1 when the database does not answer.
+files_key() {
+    local out
+    if ! out="$(db "SELECT id, certificate FROM $FILES_DB.server_file_keys ORDER BY id DESC LIMIT 1" 2>&1)"; then
+        # During an update the tables may not exist yet.
+        [[ "$out" == *"doesn't exist"* ]] && return 0
+        printf '%s\n' "$out"
+        return 1
+    fi
+    printf '%s\n' "$out" | tr '\t' ' '
+}
+FILES_DB="${MYSQL_DATABASE:-radius}"
+
+# files_due KEY_ID: a new recovery key at once, else one run after each
+# BACKUP_TIME; after a failure, again in FULL_RETRY_SECONDS.
+files_due() {
+    local t sched attempt attempt_key
+    t="$(now)"
+    sched=$(( t - t % 86400 + 10#${BACKUP_TIME%%:*} * 3600 + 10#${BACKUP_TIME##*:} * 60 ))
+    (( sched > t )) && sched=$(( sched - 86400 ))
+    if [[ "$(cut -d' ' -f1 "$STATE_DIR/files.sent" 2>/dev/null)" == "$1" ]] \
+        && [[ "$(state_ok files)" == 1 ]] && (( $(state_time files) >= sched )); then
+        return 1
+    fi
+    read -r attempt attempt_key < <(cat "$STATE_DIR/files.attempt" 2>/dev/null)
+    [[ "${attempt_key:-}" == "$1" ]] && (( t - ${attempt:-0} < FULL_RETRY_SECONDS )) && return 1
+    return 0
+}
+
+# do_files [due]: with `due`, only when files_due says so.
+do_files() {
+    local when="${1:-}" read_only key id cert tmp enc err sha content sent size out rc tries=3 packed=""
+    mkdir -p "$STATE_DIR"
+    # The database says who the primary is: after a promotion or a rejoin this
+    # container may still have the NODE_ROLE it was created with, and root can
+    # write to a read-only replica.
+    if ! read_only="$(db "SELECT @@global.read_only" 2>&1)" || ! key="$(files_key)"; then
+        # The service reports a database that does not answer with the binlogs,
+        # and tries again in the next round.
+        [[ "$when" == due ]] && return 1
+        files_fail "${key:-$read_only}"
+        return 1
+    fi
+    if [[ "$read_only" != 0 ]]; then
+        [[ "$when" == due ]] && return 0
+        echo "ERROR: server files are copied on the primary only (this database is read-only)." >&2
+        return 1
+    fi
+    if [[ -z "$key" ]]; then
+        [[ "$when" == due ]] && return 0
+        echo "ERROR: server files: create the recovery key first (Nodes page)." >&2
+        return 1
+    fi
+    id="${key%% *}"
+    cert="${key#* }"
+    if ! [[ "$id" =~ ^[0-9]+$ && "$cert" =~ ^[A-Za-z0-9+/=]+$ ]]; then
+        files_fail "the recovery key in the database is not valid: create a new one"
+        return 1
+    fi
+    [[ "$when" == due ]] && ! files_due "$id" && return 0
+    echo "$(now) $id" >"$STATE_DIR/files.attempt"
+    if ! [[ "$FILES_MAX_MB" =~ ^[1-9][0-9]{0,3}$ ]]; then
+        files_fail "SERVER_FILES_MAX_MB='$FILES_MAX_MB' is invalid: use a number of megabytes (1 to 9999)"
+        return 1
+    fi
+    tmp="$(mktemp -d)"
+    enc="$tmp/copy"
+    { echo "-----BEGIN CERTIFICATE-----"; printf '%s\n' "$cert" | fold -w 64; echo "-----END CERTIFICATE-----"; } >"$tmp/cert.pem"
+    # tar fails when a file changes while it is read, e.g. during a config backup.
+    while (( tries-- > 0 )); do
+        files_pack "$tmp/cert.pem" "$enc" 2>"$tmp/err" && { packed=1; break; }
+        rm -f "$enc" "$enc.content"
+        (( tries > 0 )) && sleep "${ZR_FILES_RETRY_SECONDS:-10}"
+    done
+    if [[ -z "$packed" ]]; then
+        err="$(grep -v '^\s*$' "$tmp/err" | tail -n 3)"
+        rm -rf "$tmp"
+        files_fail "cannot pack the server files: ${err:-unknown error}"
+        return 1
+    fi
+    size="$(wc -c <"$enc" | tr -d ' ')"
+    if (( size > FILES_MAX_MB * 1048576 )); then
+        rm -rf "$tmp"
+        files_fail "the copy is $(( size / 1048576 + 1 )) MB, over SERVER_FILES_MAX_MB=$FILES_MAX_MB: it was not stored"
+        return 1
+    fi
+    content="$(cat "$enc.content")"
+    # files.sent: key, checksum of the content, checksum of the stored copy. The
+    # last one shows that the copy is still there (a restore may go back).
+    read -r -a sent < <(cat "$STATE_DIR/files.sent" 2>/dev/null) || true
+    if [[ "${sent[0]:-}" == "$id" && "${sent[1]:-}" == "$content" && "${sent[2]:-}" =~ ^[0-9a-f]{64}$ ]]; then
+        out="$(db "SELECT COUNT(*) FROM $FILES_DB.server_file_copies WHERE key_id = $id AND sha256 = '${sent[2]}'" 2>/dev/null)"
+        if [[ "$out" == 1 ]]; then
+            rm -rf "$tmp"
+            write_state files true "" "unchanged"
+            echo "Server files: no changes since the last copy."
+            return 0
+        fi
+    fi
+    sha="$(sha256sum <"$enc" | cut -d' ' -f1)"
+    make_cnf
+    files_sql "$enc" "$id" "$sha" "$size" \
+        | mariadb --defaults-extra-file="$CNF" --max-allowed-packet=16M "$FILES_DB" 2>"$tmp/err"
+    rc=("${PIPESTATUS[@]}")
+    # Only the error line: the statement may follow it.
+    err="$(head -n 1 "$tmp/err" | cut -c1-300)"
+    rm -rf "$tmp"
+    if [[ "${rc[0]}" != 0 || "${rc[1]}" != 0 ]]; then
+        files_fail "cannot store the copy in the database: ${err:-unknown error}"
+        return 1
+    fi
+    echo "$id $content $sha" >"$STATE_DIR/files.sent"
+    write_state files true "" "stored" ", \"size_bytes\": $size"
+    echo "Server files: new copy stored ($size bytes, encrypted)."
+    return 0
+}
+
 # Runs one operation under a lock, so a manual run waits for the service.
 locked() {
     mkdir -p "$STATE_DIR"
@@ -495,6 +703,8 @@ loop() {
     fi
     while true; do
         locked do_binlogs || true
+        # Before the full backup, which then holds the copy of the day.
+        locked do_files due || true
         if full_due; then
             locked do_full || true
         fi
@@ -508,6 +718,7 @@ case "${1:-}" in
     loop) loop ;;
     full) locked do_full ;;
     binlogs) locked do_binlogs ;;
+    files) locked do_files ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
-    *) die "usage: zr-backup.sh loop|full|binlogs (see --help)" ;;
+    *) die "usage: zr-backup.sh loop|full|binlogs|files (see --help)" ;;
 esac

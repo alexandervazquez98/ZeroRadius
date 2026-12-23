@@ -6,6 +6,7 @@ import api from '../api';
 import { parseServerTime } from '../utils/serverTime';
 import { size } from '../utils/backupFormat';
 import LatestBackupCard from '../components/LatestBackupCard';
+import ServerFilesCard from '../components/ServerFilesCard';
 import NodeDetails from '../components/NodeDetails';
 import UpdateOrderModal from '../components/UpdateOrderModal';
 import { useAuth } from '../context/AuthContext';
@@ -79,6 +80,7 @@ const NodesPage = () => {
             <h2 className="text-2xl font-bold text-slate-800">Nodes</h2>
 
             <LatestBackupCard />
+            <ServerFilesCard />
 
             {nodes.length === 0 ? (
                 <div className="text-center py-20 bg-white rounded-lg border border-dashed border-slate-300">

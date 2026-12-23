@@ -10,6 +10,7 @@ to any minute those copies cover. How backups fit with replicas and failover:
 |---|---|---|
 | Full backup (`mariadb-backup`, gzipped stream) | `BACKUP_DIR/full/<UTC time>.mbstream.gz` | daily at `BACKUP_TIME`, and at first start |
 | Binary logs (every change since) | `BACKUP_DIR/binlogs/` | every `BACKUP_BINLOG_INTERVAL` seconds |
+| Server files: `.env`, certificates, configuration history ([below](#server-files)) | the database, encrypted | daily after `BACKUP_TIME`, when they changed |
 | Result of the last runs | panel header, **Backup** indicator | after every run |
 
 The service runs on the primary and, when you enable it, on each replica
@@ -95,6 +96,35 @@ binlog sequence. The earlier backups move to
 `BACKUP_DIR/before-reseed-<time>/`, a new full backup starts, and that folder
 is deleted after `BACKUP_RETENTION_DAYS`. Until then you can restore from it
 with `--backup-dir`.
+
+## Server files
+
+The database backup does not hold the keys and files of the server. Without
+`ZR_VAULT_KEY`, for example, the device credentials in a restored database
+cannot be read. The primary keeps an **encrypted copy** of them in the database,
+so replication and the backups of every node carry it:
+
+- `.env`, `docker-compose.override.yml`, `certs/`, `config/oxidized-ssh/` and
+  `backend/dictionaries/`;
+- the RADIUS certificates and the configuration history of Oxidized (volumes).
+
+**Set it up:** as superadmin, open **Nodes** → *Server files copy* → **Create
+recovery key**, and store the key **outside the servers**, for example in a
+password manager. It is shown once. The server keeps only the half that
+encrypts: neither the database nor a backup can open the copy, and **without the
+recovery key nobody can**. The first copy is made within a few minutes.
+
+- A copy is stored only when something changed; the newest 7 are kept.
+- **Replace recovery key** makes the next copies need the new key. The earlier
+  ones still need the previous key, so keep both for a week or more.
+- A copy larger than `SERVER_FILES_MAX_MB` (default `50`) is not stored and the
+  panel says so.
+- The panel warns while there is no recovery key, when a copy fails and when
+  the files were not checked for `BACKUP_MAX_AGE_HOURS`.
+- Files outside these paths are not copied, e.g. an `OXIDIZED_SSH_DIR` elsewhere.
+- Copy now: `docker exec radius-backup zr-backup.sh files`.
+
+To recover them, see ["Recover the server files"](#recover-the-server-files).
 
 ## Check it
 
@@ -193,6 +223,7 @@ replicating. Promote it first:
 
 ```bash
 ./scripts/ha/promote.sh                                        # docs/ha-runbook.md, "Fail over"
+./scripts/backup/restore-files.sh --apply                      # keys and files of the lost primary
 ./scripts/backup/restore.sh --to "2026-12-05 14:31"            # the plan
 ./scripts/backup/restore.sh --to "2026-12-05 14:31" --yes
 ./scripts/start.sh up -d --no-recreate                         # panel, backend and backups
@@ -201,16 +232,50 @@ replicating. Promote it first:
 Restore only to go back in time or when its data is damaged: a promoted
 replica already has the latest data it received.
 
+### Recover the server files
+
+`scripts/backup/restore-files.sh` asks for the recovery key. Without `--apply` it
+only decrypts the newest copy to a directory (`--list` shows the others, `--copy ID`
+picks one).
+
+**On a promoted replica**, after `promote.sh` and before starting the panel:
+
+```bash
+./scripts/backup/restore-files.sh --apply
+./scripts/start.sh up -d --no-recreate
+```
+
+It adds to `.env` the settings this node lacks, such as `ZR_VAULT_KEY`, except
+those of each node (name, role, addresses, backups, profiles), and recovers the
+missing certificates and the configuration history. It never replaces a file or
+a setting that exists: it lists the ones that differ, for you to decide.
+
+**On a new server**, read them from the backups, because the `.env` that opens the
+database is one of the files to recover:
+
+```bash
+./scripts/backup/restore-files.sh --from-backup /mnt/zr-backups --apply
+```
+
+Check `NODE_NAME`, `BACKUP_DIR` and the addresses in the recovered `.env`. This
+needs free disk space for the whole database, for a few minutes. The copy is the
+one the newest full backup holds, so a recovery key just created needs the next
+full backup.
+
+The decrypted directory holds passwords: delete it when you finish.
+
 ### Restore on a new server
 
 Install ZeroRadius on the new server with the same `.env` (same database
-passwords), start the database (`./scripts/start.sh up -d db`), mount the backup
+passwords; recover it as shown above if it was lost), start the database (`./scripts/start.sh up -d db`), mount the backup
 directory, then run the restore as above.
 
 ## When something fails
 
 | Message | Meaning | Do |
 |---|---|---|
+| Panel: `no recovery key: the server files are not copied` | the encrypted copy is not set up | create the key ("Server files") |
+| Panel: *Server files copy* `the last copy failed: …` | shown error; retried every hour | fix it, then `docker exec radius-backup zr-backup.sh files` |
 | Panel: `no backup recorded` | the `backup` service never ran | `./scripts/start.sh up -d backup`, check `docker logs radius-backup` |
 | Panel: `last full backup failed: …` | the nightly backup failed (shown error) | fix it (space, mount, database), then run a backup now |
 | Panel: `last successful full backup is older than 26 h` | no nightly backup succeeded recently (service stopped, or failing) | `docker logs radius-backup` |

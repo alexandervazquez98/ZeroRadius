@@ -852,6 +852,48 @@ class BackupStatusResponse(BaseModel):
     next_full_at: Optional[str] = None
 
 
+class _UtcModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("created_at", check_fields=False)
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        # Stored as naive UTC; send it with its zone so browsers convert it.
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+class ServerFileKeyOut(_UtcModel):
+    fingerprint: str
+    created_at: datetime
+    created_by: str
+
+
+class ServerFileCopyOut(_UtcModel):
+    created_at: datetime
+    size_bytes: int
+
+
+class ServerFilesStatusResponse(BaseModel):
+    """Encrypted copy of the server files (#335). Never its content."""
+
+    alert: bool
+    reasons: List[str]
+    key: Optional[ServerFileKeyOut] = None
+    last_copy: Optional[ServerFileCopyOut] = None
+    last_check: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RecoveryKeyRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+
+
+class RecoveryKeyResponse(BaseModel):
+    # Shown once: the server does not keep it.
+    recovery_key: str
+    fingerprint: str
+
+
 class NotificationOut(BaseModel):
     id: int
     created_at: datetime

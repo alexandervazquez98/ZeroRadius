@@ -40,7 +40,7 @@ def test_an_update_recreates_the_backup_container():
     # Its script is a mounted file: without a configuration change the old one
     # keeps running after an update.
     env = _services(COMPOSE)["backup"]["environment"]
-    assert env["BACKUP_SCRIPT_REVISION"] == "335.1"
+    assert env["BACKUP_SCRIPT_REVISION"] == "335.2"
     assert env["NODE_NAME"] == "${NODE_NAME:-node-1}"
 
 

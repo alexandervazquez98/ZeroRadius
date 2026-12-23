@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 import docker
-from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 import jwt
 from jwt.exceptions import InvalidTokenError
 from sqlalchemy import select
@@ -23,18 +23,24 @@ from app.core.security import (
     ALGORITHM,
     SECRET_KEY,
     get_current_active_user,
+    verify_password,
 )
 from app.db.session import SessionLocal, get_db
-from app.models.models import AdminUser
+from app.models.models import AdminUser, ServerFileKey
 from app.schemas.schemas import (
     BackupStatusResponse,
     NTPStatusResponse,
+    RecoveryKeyRequest,
+    RecoveryKeyResponse,
+    ServerFilesStatusResponse,
     ContainerStatsListResponse,
     ContainerStatsResponse,
     SystemResourcesResponse,
 )
+from app.services.audit import log_audit
 from app.services.backup_status import get_backup_status
 from app.services.ntp_status import get_status as get_ntp_status
+from app.services.server_files import generate_key, get_status as get_server_files_status
 from app.services.system_health import (
     get_container_stats,
     get_system_resources,
@@ -109,6 +115,65 @@ async def backup_status(
     # Blocking (file reads): run off the event loop.
     status = await asyncio.to_thread(get_backup_status)
     return BackupStatusResponse(**asdict(status))
+
+
+# ---------------------------------------------------------------------------
+# Encrypted copy of the server files (#335)
+# ---------------------------------------------------------------------------
+@router.get("/server-files", response_model=ServerFilesStatusResponse)
+@limiter.limit("60/minute")
+async def server_files_status(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.ADMIN, Role.SUPERADMIN),
+):
+    """
+    State of the encrypted copy of the server files: recovery key in use, last
+    copy, and `alert` with the reasons (docs/backup-runbook.md). The copy itself
+    is never served. Requires admin or superadmin role.
+    """
+    return await get_server_files_status(db)
+
+
+@router.post(
+    "/server-files/recovery-key", response_model=RecoveryKeyResponse, status_code=201
+)
+@limiter.limit("5/minute")
+async def create_recovery_key(
+    request: Request,
+    response: Response,
+    body: RecoveryKeyRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.SUPERADMIN),
+):
+    """
+    Create the recovery key and return it. The server keeps only the half that
+    encrypts, so it is shown this once. The copies made from now on need the new
+    key; the earlier ones still need theirs. Superadmin only, password re-entry.
+    """
+    if not verify_password(body.password, current_user.hashed_password):
+        raise HTTPException(status_code=403, detail="Incorrect password")
+    recovery_key, certificate, fingerprint = await asyncio.to_thread(generate_key)
+    db.add(
+        ServerFileKey(
+            certificate=certificate,
+            fingerprint=fingerprint,
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            created_by=current_user.username,
+        )
+    )
+    await log_audit(
+        db,
+        admin_user=current_user.username,
+        action="recovery_key_create",
+        table_affected="server_file_keys",
+        target_user=None,
+        new_value={"fingerprint": fingerprint},
+        commit=False,
+    )
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return RecoveryKeyResponse(recovery_key=recovery_key, fingerprint=fingerprint)
 
 
 # ---------------------------------------------------------------------------
