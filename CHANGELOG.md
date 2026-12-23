@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **New configurations stand out in Config Backup** ([#342](https://github.com/alexandervazquez98/ZeroRadius/issues/342)): a NAS whose configuration changed has a green glow around its row and a **New** label with the time. It stays until someone selects **ACK** or reads that version, and then turns off for everyone.
+- **Service account logins in their own tab** ([#344](https://github.com/alexandervazquez98/ZeroRadius/issues/344)): in **System Audit**, the RADIUS logins of service accounts are listed in **Service accounts** and no longer push the logins of people off the first pages. Every login is still recorded as before.
 
 ---
 
