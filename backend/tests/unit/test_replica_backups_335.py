@@ -36,6 +36,14 @@ def test_the_replica_runs_backups_only_with_the_profile():
     assert services["radius"]["environment"]["BACKUP_REPORT"] == "${COMPOSE_PROFILES:-}"
 
 
+def test_an_update_recreates_the_backup_container():
+    # Its script is a mounted file: without a configuration change the old one
+    # keeps running after an update.
+    env = _services(COMPOSE)["backup"]["environment"]
+    assert env["BACKUP_SCRIPT_REVISION"] == "335"
+    assert env["NODE_NAME"] == "${NODE_NAME:-node-1}"
+
+
 def test_the_netdevops_profile_does_not_start_modules_on_a_replica():
     # Compose adds up the profiles of both files unless the override says so;
     # oxidized and ansible depend on the backend, which a replica does not run.
