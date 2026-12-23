@@ -32,6 +32,7 @@ from app.services.access_policies_service import (
     validate_category_membership,
     validate_segment_exception,
 )
+from app.services.macro_policies import refuse_inherited_name
 from app.services.bandwidth_profiles import (
     delete_profile,
     list_profiles,
@@ -62,6 +63,7 @@ async def create_bandwidth_profile(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.ADMIN, Role.SUPERADMIN),
 ):
+    await refuse_inherited_name(db, payload.name.strip())
     return await upsert_profile(db, payload)
 
 
@@ -76,6 +78,7 @@ async def update_bandwidth_profile(
 ):
     if payload.name.strip() != profile_name.strip():
         raise HTTPException(status_code=422, detail="profile name mismatch")
+    await refuse_inherited_name(db, payload.name.strip())
     return await upsert_profile(db, payload)
 
 

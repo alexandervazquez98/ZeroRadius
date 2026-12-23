@@ -4,6 +4,8 @@ import api from '../api';
 import GroupsService from '../services/groups';
 import { Plus, Trash2, Search, ShieldAlert, Edit2, Folder, BookOpen, ChevronDown, X } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import DeleteMacroModal from '../components/DeleteMacroModal';
+import { macroUsageText } from '../utils/macroUsage';
 
 // Combobox con búsqueda para atributos del diccionario
 const AttributeCombobox = ({ options, value, onChange, disabled }) => {
@@ -261,6 +263,7 @@ const PoliciesPage = () => {
     const queryClient = useQueryClient();
     const { showToast } = useToast();
     const [selectedGroup, setSelectedGroup] = useState(null);
+    const [deletingGroup, setDeletingGroup] = useState(null);
     const [groupSearchQuery, setGroupSearchQuery] = useState('');
     const [isEditGroupModalOpen, setIsEditGroupModalOpen] = useState(false);
     const [groupFormData, setGroupFormData] = useState({ oldName: '', newName: '' });
@@ -323,26 +326,48 @@ const PoliciesPage = () => {
         enabled: !!selectedGroup
     });
 
+    // Who is affected by a change to a policy (#330).
+    const usageQuery = (name) => ({
+        queryKey: ['groups', 'usage', name],
+        queryFn: () => GroupsService.getUsage(name),
+        enabled: !!name && !isPending(name),
+        retry: false,
+    });
+    const { data: usage } = useQuery(usageQuery(selectedGroup));
+    const { data: renameUsage } = useQuery(usageQuery(isEditGroupModalOpen ? groupFormData.oldName : null));
+
+    // Lists, details and usage of the policies, and the access policies that follow them.
+    const refreshGroups = () => {
+        queryClient.invalidateQueries({ queryKey: ['groups'] });
+        queryClient.invalidateQueries({ queryKey: ['access-policies'] });
+    };
+    const showError = (fallback) => (err) => {
+        const detail = err.response?.data?.detail;
+        showToast(typeof detail === 'string' ? detail : fallback, 'error');
+    };
+
     const renameGroupMutation = useMutation({
         mutationFn: ({ oldName, newName }) => GroupsService.renameGroup(oldName, newName),
         onSuccess: () => {
-            queryClient.invalidateQueries(['groups', 'list']);
+            refreshGroups();
             setSelectedGroup(groupFormData.newName);
             setIsEditGroupModalOpen(false);
             setGroupFormData({ oldName: '', newName: '' });
             showToast('Grupo renombrado correctamente', 'success');
         },
-        onError: (err) => showToast(err.response?.data?.detail || 'Error al renombrar', 'error')
+        onError: showError('Error al renombrar')
     });
 
     const deleteGroupReplyMutation = useMutation({
         mutationFn: (id) => GroupsService.deleteGroupReply(id),
-        onSuccess: () => queryClient.invalidateQueries(['groups', 'by-name', selectedGroup])
+        onSuccess: refreshGroups,
+        onError: showError('Error al eliminar el atributo')
     });
 
     const deleteGroupCheckMutation = useMutation({
         mutationFn: (id) => GroupsService.deleteGroupCheck(id),
-        onSuccess: () => queryClient.invalidateQueries(['groups', 'by-name', selectedGroup])
+        onSuccess: refreshGroups,
+        onError: showError('Error al eliminar el atributo')
     });
 
     const createGroupAttributeMutation = useMutation({
@@ -351,12 +376,11 @@ const PoliciesPage = () => {
             : GroupsService.createGroupCheck(data),
         onSuccess: (_data, variables) => {
             setPendingGroups(names => names.filter(n => n !== variables.groupname));
-            queryClient.invalidateQueries({ queryKey: ['groups', 'list'] });
-            queryClient.invalidateQueries({ queryKey: ['groups', 'by-name', selectedGroup] });
+            refreshGroups();
             setIsAttributeModalOpen(false);
             setAttributeFormData({ type: 'reply', groupname: '', attribute: '', op: ':=', value: '', editId: null });
         },
-        onError: (err) => showToast(err.response?.data?.detail || 'Error al crear atributo', 'error')
+        onError: showError('Error al crear atributo')
     });
 
     const updateGroupAttributeMutation = useMutation({
@@ -364,11 +388,11 @@ const PoliciesPage = () => {
             ? GroupsService.updateGroupReply(id, data) 
             : GroupsService.updateGroupCheck(id, data),
         onSuccess: () => {
-            queryClient.invalidateQueries(['groups', 'by-name', selectedGroup]);
+            refreshGroups();
             setIsAttributeModalOpen(false);
             setAttributeFormData({ type: 'reply', groupname: '', attribute: '', op: ':=', value: '', editId: null });
         },
-        onError: (err) => showToast(err.response?.data?.detail || 'Error al actualizar atributo', 'error')
+        onError: showError('Error al actualizar atributo')
     });
 
     const groupExists = (name) =>
@@ -403,24 +427,20 @@ const PoliciesPage = () => {
 
     const deleteGroup = (groupname) => {
         if (!isPending(groupname)) {
-            deleteEntireGroupMutation.mutate(groupname);
+            setDeletingGroup(groupname);
             return;
         }
         setPendingGroups(names => names.filter(n => n !== groupname));
         setSelectedGroup(null);
     };
 
-    const deleteEntireGroupMutation = useMutation({
-        mutationFn: async (groupname) => {
-            await api.delete(`/groups/policy?groupname=${groupname}`);
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['groups', 'list']);
-            setSelectedGroup(null);
-            showToast('Grupo eliminado', 'success');
-        },
-        onError: (err) => showToast(err.response?.data?.detail || 'Error al eliminar grupo', 'error')
-    });
+    const handleDeleted = (data) => {
+        setDeletingGroup(null);
+        setSelectedGroup(null);
+        refreshGroups();
+        const n = data?.deleted_policies;
+        showToast(n ? `Política eliminada, con ${n} ${n === 1 ? 'política' : 'políticas'} de acceso` : 'Política eliminada', 'success');
+    };
 
     const allGroups = [
         ...pendingGroups
@@ -512,9 +532,14 @@ const PoliciesPage = () => {
                                     {isPending(selectedGroup) && (
                                         <p className="text-xs text-amber-600 font-bold">Sin guardar: se guarda al agregar su primer atributo.</p>
                                     )}
+                                    {usage?.users.length > 0 && !isPending(selectedGroup) && (
+                                        <p className="text-xs text-slate-500">
+                                            En uso por {macroUsageText(usage)}. Los cambios se aplican en su siguiente inicio de sesión.
+                                        </p>
+                                    )}
                                 </div>
                                 <button
-                                    onClick={() => { if(window.confirm(`¿Eliminar política "${selectedGroup}"?`)) deleteGroup(selectedGroup); }}
+                                    onClick={() => deleteGroup(selectedGroup)}
                                     className="text-rose-500 hover:bg-rose-50 p-2 rounded"
                                     title="Eliminar Política"
                                 >
@@ -540,8 +565,8 @@ const PoliciesPage = () => {
                                                 <div className="col-span-2 text-center"><span className="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded font-mono text-xs">{r.op}</span></div>
                                                 <div className="col-span-5 font-mono text-slate-600 truncate" title={r.value}>{r.value}</div>
                                                 <div className="col-span-1 flex gap-1 justify-end">
-                                                    <button onClick={() => { setAttributeFormData({ type: 'reply', groupname: selectedGroup, attribute: r.attribute, op: r.op, value: r.value, editId: r.id }); setIsAttributeModalOpen(true); }} className="p-1 text-slate-400 hover:text-indigo-600"><Edit2 size={14} /></button>
-                                                    <button onClick={() => deleteGroupReplyMutation.mutate(r.id)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
+                                                    <button onClick={() => { setAttributeFormData({ type: 'reply', groupname: selectedGroup, attribute: r.attribute, op: r.op, value: r.value, editId: r.id }); setIsAttributeModalOpen(true); }} title="Editar atributo" className="p-1 text-slate-400 hover:text-indigo-600"><Edit2 size={14} /></button>
+                                                    <button title="Eliminar atributo" onClick={() => deleteGroupReplyMutation.mutate(r.id)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
                                                 </div>
                                             </div>
                                         ))}
@@ -568,8 +593,8 @@ const PoliciesPage = () => {
                                                 <div className="col-span-2 text-center"><span className="bg-amber-50 text-amber-700 px-2 py-0.5 rounded font-mono text-xs">{c.op}</span></div>
                                                 <div className="col-span-5 font-mono text-slate-600 truncate" title={c.value}>{c.value}</div>
                                                 <div className="col-span-1 flex gap-1 justify-end">
-                                                    <button onClick={() => { setAttributeFormData({ type: 'check', groupname: selectedGroup, attribute: c.attribute, op: c.op, value: c.value, editId: c.id }); setIsAttributeModalOpen(true); }} className="p-1 text-slate-400 hover:text-indigo-600"><Edit2 size={14} /></button>
-                                                    <button onClick={() => deleteGroupCheckMutation.mutate(c.id)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
+                                                    <button onClick={() => { setAttributeFormData({ type: 'check', groupname: selectedGroup, attribute: c.attribute, op: c.op, value: c.value, editId: c.id }); setIsAttributeModalOpen(true); }} title="Editar atributo" className="p-1 text-slate-400 hover:text-indigo-600"><Edit2 size={14} /></button>
+                                                    <button title="Eliminar atributo" onClick={() => deleteGroupCheckMutation.mutate(c.id)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
                                                 </div>
                                             </div>
                                         ))}
@@ -581,6 +606,10 @@ const PoliciesPage = () => {
                     )}
                 </div>
             </div>
+
+            {deletingGroup && (
+                <DeleteMacroModal groupname={deletingGroup} onDeleted={handleDeleted} onClose={() => setDeletingGroup(null)} />
+            )}
 
             {isEditGroupModalOpen && (
                 <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
@@ -598,6 +627,11 @@ const PoliciesPage = () => {
                                 onChange={(e) => setGroupFormData({ ...groupFormData, newName: e.target.value.replace(/\s+/g, '_') })}
                             />
                         </div>
+                        {renameUsage?.users.length > 0 && (
+                            <p className="mt-3 text-sm text-amber-700">
+                                En uso por {macroUsageText(renameUsage)}: conservan su acceso con el nuevo nombre.
+                            </p>
+                        )}
                         <div className="flex gap-2 justify-end pt-4 border-t mt-4">
                             <button type="button" onClick={() => setIsEditGroupModalOpen(false)} className="px-4 py-2 text-gray-500 hover:bg-gray-100 rounded-lg font-bold">Cancelar</button>
                             <button type="button" onClick={() => renameGroup({ oldName: groupFormData.oldName, newName: groupFormData.newName })} className="px-6 py-2 bg-indigo-600 text-white font-black rounded-lg">Guardar</button>
@@ -651,7 +685,7 @@ const PoliciesPage = () => {
                             </div>
                             <div>
                                 <label className="text-xs font-black text-slate-500 uppercase">Tipo</label>
-                                <select className="w-full mt-1 border rounded-lg p-2" value={attributeFormData.type} onChange={(e) => setAttributeFormData({ ...attributeFormData, type: e.target.value })}>
+                                <select aria-label="Tipo" disabled={!!attributeFormData.editId} className="w-full mt-1 border rounded-lg p-2 disabled:bg-slate-100" value={attributeFormData.type} onChange={(e) => setAttributeFormData({ ...attributeFormData, type: e.target.value })}>
                                     <option value="reply">Reply (Respuesta)</option>
                                     <option value="check">Check (Verificación)</option>
                                 </select>
@@ -667,7 +701,7 @@ const PoliciesPage = () => {
                             </div>
                             <div>
                                 <label className="text-xs font-black text-slate-500 uppercase">Operador</label>
-                                <select className="w-full mt-1 border rounded-lg p-2" value={attributeFormData.op} onChange={(e) => setAttributeFormData({ ...attributeFormData, op: e.target.value })}>
+                                <select aria-label="Operador" className="w-full mt-1 border rounded-lg p-2" value={attributeFormData.op} onChange={(e) => setAttributeFormData({ ...attributeFormData, op: e.target.value })}>
                                     <option value=":=">:=</option>
                                     <option value="=">=</option>
                                     <option value="==">==</option>
@@ -678,6 +712,9 @@ const PoliciesPage = () => {
                                 <label className="text-xs font-black text-slate-500 uppercase">Valor</label>
                                 <input className="w-full mt-1 border rounded-lg p-2 outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Valor" value={attributeFormData.value} onChange={(e) => setAttributeFormData({ ...attributeFormData, value: e.target.value })} required />
                             </div>
+                            {usage?.users.length > 0 && !isPending(selectedGroup) && (
+                                <p className="text-sm text-amber-700">Este cambio afecta a {macroUsageText(usage)}.</p>
+                            )}
                             <div className="flex gap-2 justify-end pt-3 border-t">
                                 <button type="button" onClick={() => setIsAttributeModalOpen(false)} className="px-4 py-2 text-gray-500 hover:bg-gray-100 rounded-lg font-bold">Cancelar</button>
                                 <button type="submit" className="px-6 py-2 bg-indigo-600 text-white font-black rounded-lg">{attributeFormData.editId ? 'Actualizar' : 'Agregar'}</button>

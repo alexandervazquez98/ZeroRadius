@@ -97,6 +97,19 @@ describe('AssignmentsTab — single edit (#97 S6)', () => {
   })
 })
 
+describe('AssignmentsTab — macro that no longer exists (#330)', () => {
+  it('marks only the policies whose macro is missing', async () => {
+    useApi({ assignments: [
+      row({ id: 11, nas_ip: '10.0.0.1', radius_group: 'NET-admins' }),
+      row({ id: 12, nas_ip: '10.0.0.2', radius_group: 'deleted_macro' }),
+    ] })
+    renderTab()
+    await selectUser('alice')
+    expect(await within(screen.getByText('10.0.0.2').closest('tr')).findByText('Macro does not exist')).toBeInTheDocument()
+    expect(within(screen.getByText('10.0.0.1').closest('tr')).queryByText('Macro does not exist')).not.toBeInTheDocument()
+  })
+})
+
 import { vi } from 'vitest'
 
 async function selectAll() {

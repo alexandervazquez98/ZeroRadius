@@ -108,10 +108,14 @@ const AssignmentsTab = () => {
         queryFn: () => api.get('/nas').then(r => r.data),
     });
 
-    const { data: groupsList = [] } = useQuery({
+    const { data: groupsList = [], isSuccess: groupsLoaded } = useQuery({
         queryKey: ['groups'],
         queryFn: GroupsService.getAllGroups,
     });
+    // A policy whose macro no longer exists applies no attributes (#330).
+    // The database compares names without case.
+    const macroNames = new Set(groupsList.map(g => g.toLowerCase()));
+    const macroMissing = (name) => groupsLoaded && !macroNames.has((name || '').toLowerCase());
 
     const { data: categoriesList = [] } = useQuery({
         queryKey: ['nas-categories'],
@@ -702,6 +706,11 @@ const AssignmentsTab = () => {
                                                             <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-2 py-1 rounded-full">
                                                                 {item.radius_group}
                                                             </span>
+                                                            {macroMissing(item.radius_group) && (
+                                                                <div className="text-[10px] font-bold text-rose-600 mt-1" title="The user logs in without the attributes of this macro. Choose another macro or delete the policy.">
+                                                                    Macro does not exist
+                                                                </div>
+                                                            )}
                                                         </td>
                                                         <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-slate-600">
                                                             {item.privilege_level || <span className="text-slate-300 italic">—</span>}

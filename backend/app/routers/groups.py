@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
 from typing import Optional
 from starlette.requests import Request
 from app.db.session import get_db
@@ -13,6 +13,15 @@ from app.schemas.schemas import (
     RadUserGroupCreate,
 )
 from app.services.audit import log_audit, EventCode
+from app.services.macro_policies import (
+    NAME_MAX,
+    delete_macro_policies,
+    macro_exists,
+    macro_usage,
+    move_macro_policies,
+    refuse_emptying,
+    refuse_inherited_name,
+)
 from app.services.vsa_guard import validate_vsa_vendor_consistency, check_high_privilege
 from app.core.security import get_current_active_user
 from app.core.rbac import require_roles, Role
@@ -57,6 +66,7 @@ async def create_group_reply(
                 detail="Assigning high-privilege attributes requires superadmin role.",
             )
 
+    await refuse_inherited_name(db, reply.groupname)
     new_reply = RadGroupReply(**reply.model_dump())
     db.add(new_reply)
     await db.commit()
@@ -86,9 +96,11 @@ async def delete_group_reply(
     if not item:
         raise HTTPException(status_code=404, detail="Attribute not found")
 
+    await refuse_emptying(db, item.groupname)
     old_data = {
         "groupname": item.groupname,
         "attribute": item.attribute,
+        "op": item.op,
         "value": item.value,
     }
     await db.delete(item)
@@ -128,15 +140,19 @@ async def update_group_reply(
     if not item:
         raise HTTPException(status_code=404, detail="Attribute not found")
 
+    if reply.groupname.lower() != item.groupname.lower():
+        raise HTTPException(status_code=422, detail="An attribute cannot be moved to another macro")
+
     old_data = {
         "groupname": item.groupname,
         "attribute": item.attribute,
+        "op": item.op,
         "value": item.value,
     }
 
     item.attribute = reply.attribute
+    item.op = reply.op
     item.value = reply.value
-    item.groupname = reply.groupname
 
     await db.commit()
     await db.refresh(item)
@@ -177,6 +193,7 @@ async def create_group_check(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.SUPERADMIN, Role.ADMIN),
 ):
+    await refuse_inherited_name(db, check.groupname)
     new_check = RadGroupCheck(**check.model_dump())
     db.add(new_check)
     await db.commit()
@@ -206,9 +223,11 @@ async def delete_group_check(
     if not item:
         raise HTTPException(status_code=404, detail="Attribute not found")
 
+    await refuse_emptying(db, item.groupname)
     old_data = {
         "groupname": item.groupname,
         "attribute": item.attribute,
+        "op": item.op,
         "value": item.value,
     }
     await db.delete(item)
@@ -239,15 +258,19 @@ async def update_group_check(
     if not item:
         raise HTTPException(status_code=404, detail="Attribute not found")
 
+    if check.groupname.lower() != item.groupname.lower():
+        raise HTTPException(status_code=422, detail="An attribute cannot be moved to another macro")
+
     old_data = {
         "groupname": item.groupname,
         "attribute": item.attribute,
+        "op": item.op,
         "value": item.value,
     }
 
     item.attribute = check.attribute
+    item.op = check.op
     item.value = check.value
-    item.groupname = check.groupname
 
     await db.commit()
     await db.refresh(item)
@@ -264,25 +287,69 @@ async def update_group_check(
     return item
 
 
-@router.delete("/policy")
-@limiter.limit("30/minute")
-async def delete_entire_policy(
+@router.get("/usage")
+@limiter.limit("60/minute")
+async def get_macro_usage(
     request: Request,
     groupname: str,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.SUPERADMIN, Role.ADMIN),
 ):
+    """Users and access policies that depend on a macro (#330).
+
+    ``token`` identifies this list: ``DELETE /groups/policy`` takes it as the
+    confirmation, so it only deletes what was shown.
+    """
+    usage = await macro_usage(db, groupname)
+    return {
+        "groupname": groupname,
+        "policies": len(usage.policies),
+        "users": usage.users,
+        "token": usage.token,
+    }
+
+
+@router.delete("/policy")
+@limiter.limit("30/minute")
+async def delete_entire_policy(
+    request: Request,
+    groupname: str,
+    confirm: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(Role.SUPERADMIN, Role.ADMIN),
+):
+    """Delete a macro together with the access policies that use it.
+
+    A macro in use answers 409 unless ``confirm`` is the ``token`` of its
+    current ``GET /groups/usage``. Only a superadmin deletes access policies,
+    so an admin has to reassign them first.
+    """
     if not groupname:
         raise HTTPException(status_code=400, detail="Groupname required")
 
-    # Delete from Checks
-    await db.execute(delete(RadGroupCheck).where(RadGroupCheck.groupname == groupname))
-    # Delete from Replies
-    await db.execute(delete(RadGroupReply).where(RadGroupReply.groupname == groupname))
-    # Delete user assignments
-    await db.execute(delete(RadUserGroup).where(RadUserGroup.groupname == groupname))
+    usage = await macro_usage(db, groupname, lock=True)
+    if usage.policies and current_user.role != Role.SUPERADMIN.value:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"This macro is used by {usage.summary()}. Only a superadmin can delete access "
+                "policies: assign another macro to them first."
+            ),
+        )
+    if usage.in_use and confirm != usage.token:
+        reason = (
+            "The users of this macro changed since they were shown. It is now used"
+            if confirm
+            else "This macro is used"
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=f"{reason} by {usage.summary()}, who would lose this access. Review them and confirm.",
+        )
 
-    await db.commit()
+    deleted = await delete_macro_policies(db, current_user.username, usage)
+    for model in (RadGroupCheck, RadGroupReply, RadUserGroup):
+        await db.execute(delete(model).where(model.groupname == groupname))
     await log_audit(
         db,
         current_user.username,
@@ -290,8 +357,10 @@ async def delete_entire_policy(
         "policy",
         groupname,
         event_code=EventCode.ADMIN_004,
+        commit=False,
     )
-    return {"message": f"Policy {groupname} deleted"}
+    await db.commit()
+    return {"message": f"Policy {groupname} deleted", "deleted_policies": deleted}
 
 
 # --- User Group Assignment ---
@@ -452,58 +521,48 @@ async def rename_group(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.SUPERADMIN, Role.ADMIN),
 ):
-    """Rename a group - updates all references in reply, check, and usergroup tables."""
+    """Rename a macro with its attributes, members and access policies (#330)."""
+    new_groupname = new_groupname.strip()
     if not new_groupname or not old_groupname:
         raise HTTPException(status_code=400, detail="Group names required")
+    if len(new_groupname) > NAME_MAX:
+        raise HTTPException(status_code=422, detail=f"The name cannot exceed {NAME_MAX} characters")
 
-    # Check if old group exists
-    reply_result = await db.execute(
-        select(RadGroupReply).where(RadGroupReply.groupname == old_groupname)
-    )
-    check_result = await db.execute(
-        select(RadGroupCheck).where(RadGroupCheck.groupname == old_groupname)
-    )
-    user_result = await db.execute(
-        select(RadUserGroup).where(RadUserGroup.groupname == old_groupname)
-    )
-
-    if not (
-        reply_result.scalars().first()
-        or check_result.scalars().first()
-        or user_result.scalars().first()
-    ):
+    usage = await macro_usage(db, old_groupname)
+    if not usage.in_use and not await macro_exists(db, old_groupname):
         raise HTTPException(status_code=404, detail="Group not found")
 
-    # Update all references
-    await db.execute(
-        RadGroupReply.__table__.update()
-        .where(RadGroupReply.groupname == old_groupname)
-        .values(groupname=new_groupname)
-    )
-    await db.execute(
-        RadGroupCheck.__table__.update()
-        .where(RadGroupCheck.groupname == old_groupname)
-        .values(groupname=new_groupname)
-    )
-    await db.execute(
-        RadUserGroup.__table__.update()
-        .where(RadUserGroup.groupname == old_groupname)
-        .values(groupname=new_groupname)
-    )
+    # MariaDB compares names without case or trailing spaces: "Core" -> "core" is the same macro.
+    if new_groupname.lower() != old_groupname.strip().lower() and (
+        await macro_exists(db, new_groupname) or (await macro_usage(db, new_groupname)).in_use
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"The name '{new_groupname}' is already used by another macro, its members or access policies",
+        )
 
-    await db.commit()
-    await log_audit(
-        db,
-        current_user.username,
-        "RENAME",
-        "group",
-        old_groupname,
-        old_value={"old_name": old_groupname},
-        new_value={"new_name": new_groupname},
-        event_code=EventCode.ADMIN_006,
-    )
+    moved = 0
+    if new_groupname != old_groupname:
+        moved = await move_macro_policies(db, current_user.username, old_groupname, new_groupname)
+        for model in (RadGroupReply, RadGroupCheck, RadUserGroup):
+            await db.execute(
+                update(model).where(model.groupname == old_groupname).values(groupname=new_groupname)
+            )
+        await log_audit(
+            db,
+            current_user.username,
+            "RENAME",
+            "group",
+            old_groupname,
+            old_value={"old_name": old_groupname},
+            new_value={"new_name": new_groupname},
+            event_code=EventCode.ADMIN_006,
+            commit=False,
+        )
+        await db.commit()
 
     return {
         "ok": True,
         "message": f"Group renamed from {old_groupname} to {new_groupname}",
+        "moved_policies": moved,
     }
