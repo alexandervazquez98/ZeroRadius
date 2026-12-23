@@ -61,6 +61,14 @@ not look inside those.
 | `nas_ip` | None | Part of the address |
 | `accounts` | None | `service`: only the logins of service accounts (current members of the RADIUS group `zr-service-accounts`). `people`: every other login, unknown users included. Without it, both. `422` for any other value |
 
+**Empty passwords.** RouterOS sends an empty password before the real one on
+every SSH login. FreeRADIUS rejects it as always and records it with
+`event_source` `empty-password` instead of `radius`; the page shows **Empty
+password**. A wrong password stays an `Access-Reject` with `radius`. It applies
+to PAP and MS-CHAP (`radius/policy.d/empty_password`), and not to records made
+before v1.23.0. Search `empty-password` to list them. The Access-Reject rate in
+Grafana comes from FreeRADIUS counters and still includes them.
+
 ### 2.3 `GET /audit/export`
 
 | Param | Default | Allowed |
