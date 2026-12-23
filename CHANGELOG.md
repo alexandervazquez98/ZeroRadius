@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.21.0] - 2026-12-23
+
 ### Added
 
 - **Encrypted copy of the server files** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)): the primary keeps in the database an encrypted copy of what a database backup does not hold: `.env` (with the key of the stored device credentials), certificates, local overrides and the configuration history. Replication and the backups of every node carry it. A superadmin creates the recovery key in **Nodes**; it is shown once and is the only way to open the copy. `scripts/backup/restore-files.sh` recovers the files on a promoted replica or on a new server.
