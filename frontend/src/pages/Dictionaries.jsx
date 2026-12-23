@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api';
 import { useAuth } from '../context/AuthContext';
+import useConfirm from '../hooks/useConfirm';
 import {
     Upload, FileText, CheckCircle, AlertTriangle,
     Edit2, X, Save, Trash2, Eye, ArrowLeft,
@@ -257,7 +258,7 @@ const DictionariesPage = () => {
     const [renamingFile, setRenamingFile] = useState(null);
     const [newName, setNewName] = useState('');
     const [editingFile, setEditingFile] = useState(null);     // { name, builtin }
-    const [confirmDelete, setConfirmDelete] = useState(null);
+    const { ask, confirmDialog } = useConfirm();
 
     const { data: files } = useQuery({
         queryKey: ['dictionary', 'files'],
@@ -308,13 +309,11 @@ const DictionariesPage = () => {
         mutationFn: (fname) => api.delete(`/dictionary/${encodeURIComponent(fname)}`),
         onSuccess: (_, fname) => {
             queryClient.invalidateQueries(['dictionary']);
-            setConfirmDelete(null);
             setUploadSuccess(`Dictionary ${fname} deleted.`);
             setTimeout(() => setUploadSuccess(null), 3000);
         },
         onError: (err) => {
             setUploadError(err.response?.data?.detail || 'Delete failed');
-            setConfirmDelete(null);
         },
     });
 
@@ -437,7 +436,7 @@ const DictionariesPage = () => {
                                         )}
                                     </div>
                                 </div>
-                                {renamingFile !== file && confirmDelete !== file && (
+                                {renamingFile !== file && (
                                     <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-1">
                                         <button onClick={() => setEditingFile({ name: file, builtin: false })} title="View / Edit content"
                                             className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all">
@@ -448,26 +447,15 @@ const DictionariesPage = () => {
                                             className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all">
                                             <Edit2 size={18} />
                                         </button>
-                                        <button onClick={() => setConfirmDelete(file)} title="Delete"
+                                        <button onClick={() => ask({
+                                            title: 'Delete dictionary',
+                                            body: <p>Delete the dictionary <strong>{file}</strong>? RADIUS restarts without its attributes. This cannot be undone.</p>,
+                                            onConfirm: () => deleteMutation.mutate(file),
+                                        })} title="Delete"
                                             className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all">
                                             <Trash2 size={18} />
                                         </button>
                                         </>)}
-                                    </div>
-                                )}
-                                {confirmDelete === file && (
-                                    <div className="mt-4 pt-3 border-t border-red-100 flex items-center justify-between">
-                                        <span className="text-xs font-bold text-red-600">Delete this dictionary?</span>
-                                        <div className="flex gap-2">
-                                            <button onClick={() => deleteMutation.mutate(file)}
-                                                className="px-3 py-1 bg-red-600 text-white text-xs rounded-lg font-bold hover:bg-red-700 transition-colors">
-                                                Yes, delete
-                                            </button>
-                                            <button onClick={() => setConfirmDelete(null)}
-                                                className="px-3 py-1 bg-slate-100 text-slate-600 text-xs rounded-lg font-bold hover:bg-slate-200 transition-colors">
-                                                Cancel
-                                            </button>
-                                        </div>
                                     </div>
                                 )}
                             </div>
@@ -524,6 +512,7 @@ const DictionariesPage = () => {
                     </div>
                 </>
             )}
+            {confirmDialog}
         </div>
     );
 };

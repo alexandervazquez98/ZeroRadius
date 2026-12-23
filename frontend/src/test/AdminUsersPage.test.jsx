@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 import AdminUsers from '../pages/AdminUsers'
 import { ToastProvider } from '../context/ToastContext'
 
@@ -117,5 +118,25 @@ describe('Admin users page — roles', () => {
     await user.selectOptions(screen.getByLabelText(/role/i), 'admin')
     await user.click(screen.getByRole('button', { name: /save changes/i }))
     expect(await screen.findByText(/last active superadmin/i)).toBeInTheDocument()
+  })
+})
+
+describe('Admin users page — delete (#330)', () => {
+  it('deletes only after the confirmation', async () => {
+    mockList()
+    const deleted = []
+    server.use(http.delete('/api/admin-users/:id', ({ params }) => {
+      deleted.push(params.id)
+      return HttpResponse.json({ ok: true })
+    }))
+    const user = userEvent.setup()
+    renderPage()
+    const button = within((await screen.findByText('ana')).closest('tr')).getByTitle('Delete User')
+    await user.click(button)
+    await answerDialog('Delete administrator', 'Cancel', 'ana')
+    expect(deleted).toEqual([])
+    await user.click(button)
+    await answerDialog('Delete administrator', 'Delete')
+    await waitFor(() => expect(deleted).toEqual(['2']))
   })
 })

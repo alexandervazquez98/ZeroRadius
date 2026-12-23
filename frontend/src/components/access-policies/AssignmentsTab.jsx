@@ -12,6 +12,7 @@ import AccessPoliciesService from '../../services/accessPolicies';
 import GroupsService from '../../services/groups';
 import NasCategoriesService from '../../services/nasCategoriesService';
 import NetworkSegmentsService from '../../services/networkSegments';
+import useConfirm from '../../hooks/useConfirm';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -81,7 +82,7 @@ const AssignmentsTab = () => {
     // Username a create form is locked to (#150): only the detail panel
     // buttons set it; the header Add Policy leaves the username free.
     const [lockedUsername, setLockedUsername] = useState(null);
-    const [deleteTarget,  setDeleteTarget]  = useState(null);
+    const { ask, confirmDialog, asking } = useConfirm();
     const [nasSearchTerm, setNasSearchTerm] = useState('');
     // Bulk actions (#97): selection is scoped to the selected user.
     const [selectedIds,   setSelectedIds]   = useState([]);
@@ -155,11 +156,11 @@ const AssignmentsTab = () => {
 
     // Escape clears the selected user while no dialog is open (#150).
     useEffect(() => {
-        if (!selectedUser || showModal || deleteTarget) return undefined;
+        if (!selectedUser || showModal || asking) return undefined;
         const onKeyDown = (e) => { if (e.key === 'Escape') setSelectedUser(null); };
         document.addEventListener('keydown', onKeyDown);
         return () => document.removeEventListener('keydown', onKeyDown);
-    }, [selectedUser, showModal, deleteTarget]);
+    }, [selectedUser, showModal, asking]);
 
     const selectedMappings = useMemo(() =>
         selectedUser ? allMappings.filter(m => m.username === selectedUser) : [],
@@ -219,7 +220,8 @@ const AssignmentsTab = () => {
 
     const deleteMutation = useMutation({
         mutationFn: AccessPoliciesService.deleteAssignment,
-        onSuccess: () => { invalidate(); setDeleteTarget(null); },
+        onSuccess: invalidate,
+        onError: (error) => bulkError(error),
     });
 
     const bulkError = (error) => toast.error(error.response?.data?.detail || 'Bulk action failed');
@@ -242,7 +244,14 @@ const AssignmentsTab = () => {
         onError: bulkError,
     });
 
-    const applyBulk = (change) => bulkUpdateMutation.mutate({ ids: selection, ...change });
+    const selectionText = `${selection.length} access ${selection.length === 1 ? 'policy' : 'policies'} of ${selectedUser}`;
+    const applyBulk = (change, what) => ask({
+        title: 'Change access policies',
+        confirmLabel: 'Apply',
+        danger: false,
+        body: <p>{what} on {selectionText}? It applies from the next login.</p>,
+        onConfirm: () => bulkUpdateMutation.mutate({ ids: selection, ...change }),
+    });
 
     const toggleSelected = (id) =>
         setSelectedIds(ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]));
@@ -542,7 +551,7 @@ const AssignmentsTab = () => {
                                             {groupsList.map(g => <option key={g} value={g}>{g}</option>)}
                                         </select>
                                         <button type="button" disabled={!bulkGroup || bulkUpdateMutation.isPending}
-                                            onClick={() => applyBulk({ radius_group: bulkGroup })}
+                                            onClick={() => applyBulk({ radius_group: bulkGroup }, `Set the group ${bulkGroup}`)}
                                             className="px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-indigo-700 disabled:opacity-50">Apply group</button>
                                     </div>
                                     <div className="flex items-end gap-1">
@@ -554,7 +563,7 @@ const AssignmentsTab = () => {
                                             onChange={e => setBulkPriv(e.target.value)}
                                         />
                                         <button type="button" disabled={!bulkPriv || bulkUpdateMutation.isPending}
-                                            onClick={() => applyBulk({ privilege_level: bulkPriv })}
+                                            onClick={() => applyBulk({ privilege_level: bulkPriv }, `Set privilege level ${bulkPriv}`)}
                                             className="px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-indigo-700 disabled:opacity-50">Apply privilege</button>
                                     </div>
                                     <div className="flex items-end gap-1">
@@ -566,22 +575,22 @@ const AssignmentsTab = () => {
                                             onChange={e => setBulkReview(e.target.value)}
                                         />
                                         <button type="button" disabled={!bulkReview || bulkUpdateMutation.isPending}
-                                            onClick={() => applyBulk({ review_date: bulkReview })}
+                                            onClick={() => applyBulk({ review_date: bulkReview }, `Set the review date ${bulkReview}`)}
                                             className="px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-indigo-700 disabled:opacity-50">Apply review date</button>
                                     </div>
                                     <button type="button" disabled={bulkUpdateMutation.isPending}
-                                        onClick={() => applyBulk({ is_active: 1 })}
+                                        onClick={() => applyBulk({ is_active: 1 }, 'Activate access')}
                                         className="px-3 py-2 bg-white border border-emerald-200 rounded-lg text-xs font-bold text-emerald-700 disabled:opacity-50">Activate</button>
                                     <button type="button" disabled={bulkUpdateMutation.isPending}
-                                        onClick={() => applyBulk({ is_active: 0 })}
+                                        onClick={() => applyBulk({ is_active: 0 }, 'Deactivate access')}
                                         className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-600 disabled:opacity-50">Deactivate</button>
                                     {canDelete && (
                                         <button type="button" disabled={bulkDeleteMutation.isPending}
-                                            onClick={() => {
-                                                if (window.confirm(`Delete ${selection.length} policies?`)) {
-                                                    bulkDeleteMutation.mutate(selection);
-                                                }
-                                            }}
+                                            onClick={() => ask({
+                                                title: 'Delete access policies',
+                                                body: <p>Delete {selectionText}? They lose this access. This cannot be undone.</p>,
+                                                onConfirm: () => bulkDeleteMutation.mutate(selection),
+                                            })}
                                             className="px-3 py-2 bg-white border border-rose-200 rounded-lg text-xs font-bold text-rose-700 disabled:opacity-50">Delete selected</button>
                                     )}
                                 </div>
@@ -750,11 +759,11 @@ const AssignmentsTab = () => {
                                                                     )}
                                                                     {canDelete && (
                                                                         <button
-                                                                            onClick={() => {
-                                                                                if (window.confirm('Delete this policy?')) {
-                                                                                    deleteMutation.mutate(item.id);
-                                                                                }
-                                                                            }}
+                                                                            onClick={() => ask({
+                                                                                title: 'Delete access policy',
+                                                                                body: <p>Delete this access policy of <strong>{item.username}</strong> (<code>{item.radius_group}</code>)? They lose this access. This cannot be undone.</p>,
+                                                                                onConfirm: () => deleteMutation.mutate(item.id),
+                                                                            })}
                                                                             className="p-2 text-slate-400 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 rounded-lg transition-colors"
                                                                             title="Delete"
                                                                         >
@@ -1176,6 +1185,7 @@ const AssignmentsTab = () => {
                     </div>
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 };

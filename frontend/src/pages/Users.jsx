@@ -4,6 +4,7 @@ import api from '../api';
 import { Plus, Trash2, Edit, X, Clock, ShieldAlert, KeyRound } from 'lucide-react';
 import UserWizard from '../components/UserWizard';
 import { useToast } from '../context/ToastContext';
+import ConfirmDialog from '../components/ConfirmDialog';
 import PasswordResetModal from '../components/PasswordResetModal';
 import ServiceAccountControl from '../components/ServiceAccountControl';
 import { useAuth } from '../context/AuthContext';
@@ -33,25 +34,17 @@ const DeleteUserModal = ({ user, isPending, onConfirm, onClose }) => {
         staleTime: 0,
     });
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-            <div role="dialog" aria-label="Delete user" className="bg-white rounded-lg shadow-lg w-full max-w-md p-4 space-y-3">
-                <h3 className="text-lg font-bold">Delete user</h3>
-                <p className="text-sm text-gray-700">
-                    Delete <span className="font-mono">{user.attribute}</span> of <strong>{user.username}</strong>? This cannot be undone.
+        <ConfirmDialog title="Delete user" onConfirm={onConfirm} onClose={onClose} disabled={isPending || (!policies && !isError)}>
+            <p>
+                Delete <span className="font-mono">{user.attribute}</span> of <strong>{user.username}</strong>? This cannot be undone.
+            </p>
+            {isError && <p className="text-sm text-amber-700">Its access policies could not be checked. They are deleted with its last attribute.</p>}
+            {policies?.length > 0 && (
+                <p className="text-sm text-amber-700">
+                    This user has {policyCount(policies.length)}. Deleting its last attribute deletes them too.
                 </p>
-                {isError && <p className="text-sm text-amber-700">Its access policies could not be checked. They are deleted with its last attribute.</p>}
-                {policies?.length > 0 && (
-                    <p className="text-sm text-amber-700">
-                        This user has {policyCount(policies.length)}. Deleting its last attribute deletes them too.
-                    </p>
-                )}
-                <div className="flex justify-end gap-2 pt-2">
-                    <button type="button" onClick={onClose} className="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200">Cancel</button>
-                    <button type="button" onClick={onConfirm} disabled={isPending || (!policies && !isError)}
-                        className="px-4 py-2 text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50">Delete</button>
-                </div>
-            </div>
-        </div>
+            )}
+        </ConfirmDialog>
     );
 };
 

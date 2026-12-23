@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Download } from 'lucide-react';
 import useDebouncedSearch from '../../hooks/useDebouncedSearch';
 import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
+import useConfirm from '../../hooks/useConfirm';
 import { Field, inputCls } from './Field';
 import VendorModelFields, { unsupportedText } from './VendorModelFields';
 
@@ -24,6 +25,7 @@ function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
         credential_profile_id: row.credential_profile_id ?? '',
         backup_enabled: row.backup_enabled ?? false,
     });
+    const { ask, confirmDialog } = useConfirm();
     const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
 
     const save = async (e) => {
@@ -84,13 +86,19 @@ function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
                         <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200">Cancel</button>
                     </div>
                     {row.managed && (
-                        <button type="button" onClick={remove} title="The NAS itself is kept" className="text-sm text-rose-600 hover:underline">
+                        <button type="button" onClick={() => ask({
+                            title: 'Remove management data',
+                            confirmLabel: 'Remove',
+                            body: <p>Remove the management data of <strong>{row.nasname}</strong>? Its backups and automation stop. The NAS itself is kept.</p>,
+                            onConfirm: remove,
+                        })} title="The NAS itself is kept" className="text-sm text-rose-600 hover:underline">
                             Remove management data
                         </button>
                     )}
                 </div>
                 {row.managed && <p className="text-xs text-slate-500">Removing management data keeps the NAS itself.</p>}
             </form>
+            {confirmDialog}
         </div>
     );
 }
@@ -100,9 +108,10 @@ function BulkPanel({ selected = [], categories, platforms, profiles, onDone, onE
     const bySelection = selected.length > 0;
     const [b, setB] = useState({ category_id: '', vendor: '', model: '', protocol: '', port: '', credential_profile_id: '', backup_enabled: '' });
     const [result, setResult] = useState(null);
+    const { ask, confirmDialog } = useConfirm();
     const set = (k, v) => setB((s) => ({ ...s, [k]: v }));
 
-    const apply = async (e) => {
+    const submit = (e) => {
         e.preventDefault();
         const body = bySelection ? { nas_ids: selected } : { category_id: Number(b.category_id) };
         if (b.vendor) body.vendor = b.vendor;
@@ -111,6 +120,31 @@ function BulkPanel({ selected = [], categories, platforms, profiles, onDone, onE
         if (b.port !== '') body.port = Number(b.port);
         if (b.credential_profile_id !== '') body.credential_profile_id = Number(b.credential_profile_id);
         if (b.backup_enabled !== '') body.backup_enabled = b.backup_enabled === 'true';
+
+        const profile = profiles.find((p) => p.id === body.credential_profile_id);
+        const changes = [
+            ['vendor', body.vendor], ['model', body.model], ['protocol', body.protocol], ['port', body.port],
+            ['credential profile', profile?.name],
+            ['backup', body.backup_enabled === undefined ? undefined : (body.backup_enabled ? 'enabled' : 'disabled')],
+        ].filter(([, v]) => v !== undefined);
+        const category = categories.find((c) => c.id === body.category_id);
+        const target = bySelection ? `the ${selected.length} selected NAS`
+            : `every NAS of ${category?.name ?? 'the category'}${category?.nas_count == null ? '' : ` (${category.nas_count})`}`;
+        ask({
+            title: bySelection ? `Change ${selected.length} NAS` : 'Change a whole category',
+            confirmLabel: 'Apply',
+            danger: false,
+            body: (
+                <>
+                    <p>This replaces the current values on {target}:</p>
+                    <ul className="list-disc pl-5">{changes.map(([k, v]) => <li key={k}>{k}: <strong>{v}</strong></li>)}</ul>
+                </>
+            ),
+            onConfirm: () => apply(body),
+        });
+    };
+
+    const apply = async (body) => {
         try {
             setResult(await DeviceAccessService.bulkAssign(body));
             onError(null);
@@ -122,7 +156,7 @@ function BulkPanel({ selected = [], categories, platforms, profiles, onDone, onE
     };
 
     return (
-        <form onSubmit={apply} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <form onSubmit={submit} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
             <h3 className="font-semibold text-slate-800">{bySelection ? 'Assign to the selected NAS' : 'Bulk assign by category'}</h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {!bySelection && <Field id="bk-cat" label="Bulk category">
@@ -153,6 +187,7 @@ function BulkPanel({ selected = [], categories, platforms, profiles, onDone, onE
             <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700">{bySelection ? `Apply to ${selected.length} selected NAS` : 'Apply to category'}</button>
             {result && <p className="text-sm text-emerald-700">Updated: {result.updated} · Created: {result.created}</p>}
             {result?.warnings?.map((w) => <p key={w} className="text-sm text-amber-700">{w}</p>)}
+            {confirmDialog}
         </form>
     );
 }

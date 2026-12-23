@@ -5,6 +5,7 @@ import GroupsService from '../services/groups';
 import { Plus, Trash2, Search, ShieldAlert, Edit2, Folder, BookOpen, ChevronDown, X } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import DeleteMacroModal from '../components/DeleteMacroModal';
+import useConfirm from '../hooks/useConfirm';
 import { macroUsageText } from '../utils/macroUsage';
 
 // Combobox con búsqueda para atributos del diccionario
@@ -333,6 +334,7 @@ const PoliciesPage = () => {
         enabled: !!name && !isPending(name),
         retry: false,
     });
+    const { ask, confirmDialog } = useConfirm();
     const { data: usage } = useQuery(usageQuery(selectedGroup));
     const { data: renameUsage } = useQuery(usageQuery(isEditGroupModalOpen ? groupFormData.oldName : null));
 
@@ -368,6 +370,19 @@ const PoliciesPage = () => {
         mutationFn: (id) => GroupsService.deleteGroupCheck(id),
         onSuccess: refreshGroups,
         onError: showError('Error al eliminar el atributo')
+    });
+
+    const askDeleteAttribute = (attr, mutation) => ask({
+        title: 'Eliminar atributo',
+        confirmLabel: 'Eliminar',
+        cancelLabel: 'Cancelar',
+        body: (
+            <>
+                <p>¿Eliminar <strong>{attr.attribute}</strong> ({attr.value}) de <strong>{selectedGroup}</strong>? No se puede deshacer.</p>
+                {usage?.users.length > 0 && <p className="text-amber-800">Afecta a {macroUsageText(usage)}.</p>}
+            </>
+        ),
+        onConfirm: () => mutation.mutate(attr.id),
     });
 
     const createGroupAttributeMutation = useMutation({
@@ -566,7 +581,7 @@ const PoliciesPage = () => {
                                                 <div className="col-span-5 font-mono text-slate-600 truncate" title={r.value}>{r.value}</div>
                                                 <div className="col-span-1 flex gap-1 justify-end">
                                                     <button onClick={() => { setAttributeFormData({ type: 'reply', groupname: selectedGroup, attribute: r.attribute, op: r.op, value: r.value, editId: r.id }); setIsAttributeModalOpen(true); }} title="Editar atributo" className="p-1 text-slate-400 hover:text-indigo-600"><Edit2 size={14} /></button>
-                                                    <button title="Eliminar atributo" onClick={() => deleteGroupReplyMutation.mutate(r.id)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
+                                                    <button title="Eliminar atributo" onClick={() => askDeleteAttribute(r, deleteGroupReplyMutation)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
                                                 </div>
                                             </div>
                                         ))}
@@ -594,7 +609,7 @@ const PoliciesPage = () => {
                                                 <div className="col-span-5 font-mono text-slate-600 truncate" title={c.value}>{c.value}</div>
                                                 <div className="col-span-1 flex gap-1 justify-end">
                                                     <button onClick={() => { setAttributeFormData({ type: 'check', groupname: selectedGroup, attribute: c.attribute, op: c.op, value: c.value, editId: c.id }); setIsAttributeModalOpen(true); }} title="Editar atributo" className="p-1 text-slate-400 hover:text-indigo-600"><Edit2 size={14} /></button>
-                                                    <button title="Eliminar atributo" onClick={() => deleteGroupCheckMutation.mutate(c.id)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
+                                                    <button title="Eliminar atributo" onClick={() => askDeleteAttribute(c, deleteGroupCheckMutation)} className="p-1 text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
                                                 </div>
                                             </div>
                                         ))}
@@ -723,6 +738,7 @@ const PoliciesPage = () => {
                     </div>
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 };

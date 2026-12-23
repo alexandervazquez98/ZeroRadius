@@ -78,6 +78,7 @@ describe('UsersPage — renders user list from MSW', () => {
 import { fireEvent, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 
 function captureUpdates() {
   const bodies = []
@@ -402,6 +403,10 @@ describe('UsersPage — service accounts (#303)', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Allow as service account' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Remove from service accounts' }))
+    await answerDialog('Remove from service accounts', 'Cancel', 'jperez')
+    expect(calls).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from service accounts' }))
+    await answerDialog('Remove from service accounts', 'Remove')
     await screen.findByRole('button', { name: 'Allow as service account' })
 
     expect(calls).toEqual([

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import DeviceRegistryService from '../services/deviceRegistry'
 import NasCategoriesService from '../services/nasCategoriesService'
+import useConfirm from '../hooks/useConfirm'
 
 const EMPTY_FORM = { mac: '', name: '', category_id: '', nas_ip: '', description: '', is_active: 1 }
 
@@ -18,7 +19,7 @@ export default function DeviceRegistry() {
     const [showModal, setShowModal] = useState(false)
     const [editItem, setEditItem] = useState(null)
     const [form, setForm] = useState(EMPTY_FORM)
-    const [deleteTarget, setDeleteTarget] = useState(null)
+    const { ask, confirmDialog } = useConfirm()
     const [search, setSearch] = useState('')
     const [filterCategory, setFilterCategory] = useState('')
     const [showBulk, setShowBulk] = useState(false)
@@ -58,7 +59,7 @@ export default function DeviceRegistry() {
 
     const deleteMutation = useMutation({
         mutationFn: DeviceRegistryService.remove,
-        onSuccess: () => { invalidate(); setDeleteTarget(null); showToast('Device removed', 'success') },
+        onSuccess: () => { invalidate(); showToast('Device removed', 'success') },
         onError: (e) => showToast(e.response?.data?.detail || 'Error deleting device', 'error'),
     })
 
@@ -299,7 +300,12 @@ export default function DeviceRegistry() {
                                                     <Edit2 size={13} />
                                                 </button>
                                                 {canDelete && (
-                                                    <button onClick={() => setDeleteTarget(d)} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
+                                                    <button onClick={() => ask({
+                                                        title: 'Remove device',
+                                                        confirmLabel: 'Remove',
+                                                        body: <p>Remove the device <strong className="font-mono">{d.mac}</strong>? This cannot be undone.</p>,
+                                                        onConfirm: () => deleteMutation.mutate(d.id),
+                                                    })} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
                                                         <Trash2 size={13} />
                                                     </button>
                                                 )}
@@ -487,29 +493,7 @@ export default function DeviceRegistry() {
                 </div>
             )}
 
-            {/* Delete Confirm */}
-            {deleteTarget && (
-                <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-3xl w-full max-w-sm shadow-2xl p-8 space-y-4">
-                        <div className="w-14 h-14 rounded-full bg-rose-100 flex items-center justify-center mx-auto">
-                            <AlertTriangle size={24} className="text-rose-600" />
-                        </div>
-                        <div className="text-center">
-                            <h3 className="font-black text-slate-800 text-lg">Remove Device?</h3>
-                            <p className="text-slate-500 text-sm mt-1 font-mono">{deleteTarget.mac}</p>
-                        </div>
-                        <div className="flex gap-3">
-                            <button onClick={() => setDeleteTarget(null)} className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-50">Cancel</button>
-                            <button
-                                onClick={() => deleteMutation.mutate(deleteTarget.id)}
-                                className="flex-1 px-4 py-2.5 bg-rose-600 text-white rounded-xl text-sm font-bold hover:bg-rose-700 transition-colors"
-                            >
-                                Remove
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {confirmDialog}
         </div>
     )
 }

@@ -68,6 +68,7 @@ test.describe('RADIUS Users CRUD', () => {
 
     // Hacer click en el botón delete de esa fila
     await userRow.getByRole('button').filter({ hasText: '' }).last().click()
+    await page.getByRole('dialog', { name: 'Delete user' }).getByRole('button', { name: 'Delete' }).click()
 
     // Verificar que desapareció de la tabla
     await expect(page.getByText(TEST_USERNAME)).toBeHidden({ timeout: 5000 })

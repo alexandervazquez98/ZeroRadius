@@ -68,6 +68,7 @@ describe('GroupsPage — rendering', () => {
 import { fireEvent, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 
 describe('GroupsPage — new policy without placeholder (#151)', () => {
   function trackReplies() {
@@ -256,6 +257,10 @@ describe('GroupsPage — a policy in use (#330)', () => {
     renderGroups()
     fireEvent.click(await screen.findByText('core_admin'))
     fireEvent.click(await screen.findByTitle('Eliminar atributo'))
+    await answerDialog('Eliminar atributo', 'Cancelar', 'Filter-Id')
+    expect(screen.queryByText('This is the last attribute')).toBeNull()
+    fireEvent.click(screen.getByTitle('Eliminar atributo'))
+    await answerDialog('Eliminar atributo', 'Eliminar', 'Afecta a 2 usuarios')
     expect(await screen.findByText('This is the last attribute')).toBeInTheDocument()
   })
 })

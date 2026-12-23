@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import useConfirm from '../../hooks/useConfirm'
 
 const EMPTY_FORM = {
   name: '',
@@ -23,6 +24,7 @@ export default function BandwidthProfilesTab({
   const source = useMemo(() => selectedProfile || EMPTY_FORM, [selectedProfile])
   const [form, setForm] = useState(source)
   const [clientErrors, setClientErrors] = useState({})
+  const { ask, confirmDialog } = useConfirm()
 
   useEffect(() => {
     setForm(source)
@@ -44,12 +46,14 @@ export default function BandwidthProfilesTab({
   const mergedErrors = { ...fieldErrors, ...clientErrors }
 
   const handleSelect = (profileName) => {
-    if (canWrite && isDirty(form, source)) {
-      const ok = window.confirm('You have unsaved changes. Continue without saving?')
-      if (!ok) return
-    }
-    const next = profiles.find((p) => p.name === profileName) || null
-    onSelectProfile(next)
+    const select = () => onSelectProfile(profiles.find((p) => p.name === profileName) || null)
+    if (!canWrite || !isDirty(form, source)) return select()
+    ask({
+      title: 'Unsaved changes',
+      confirmLabel: 'Discard changes',
+      body: <p>You have unsaved changes. Continue without saving them?</p>,
+      onConfirm: select,
+    })
   }
 
   const validateClient = () => {
@@ -164,6 +168,7 @@ export default function BandwidthProfilesTab({
           </div>
         )}
       </form>
+      {confirmDialog}
     </section>
   )
 }

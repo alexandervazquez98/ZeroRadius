@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import NasPage from '../pages/NAS'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 import { ToastProvider } from '../context/ToastContext'
 
 function renderNas() {
@@ -94,7 +95,17 @@ describe('NASPage — NAS Categories and Devices', () => {
     expect(deleteBtns.length).toBeGreaterThan(0)
 
     // Click first one (should hit MSW DELETE /api/nas-categories/:id)
+    const deleted = []
+    server.use(http.delete('/api/nas-categories/:id', ({ params }) => {
+      deleted.push(params.id)
+      return HttpResponse.json({ ok: true })
+    }))
     await user.click(deleteBtns[0])
+    await answerDialog('Delete category', 'Cancel', 'AP_CAMBIUM')
+    expect(deleted).toEqual([])
+    await user.click(deleteBtns[0])
+    await answerDialog('Delete category', 'Delete')
+    await waitFor(() => expect(deleted).toHaveLength(1))
 
     // Just verifying it doesn't crash and completes the mutation
     // In a real test we'd expect the mock to update its state or at least the mutation to succeed.
@@ -284,5 +295,24 @@ describe('NASPage — pagination and filters (issue #127)', () => {
 
     await user.click(allChip)
     await waitFor(() => expect(requests.at(-1).has('category_id')).toBe(false))
+  })
+})
+
+describe('NASPage — delete a NAS (#330)', () => {
+  it('asks first, and shows why it could not be deleted', async () => {
+    const deleted = []
+    server.use(http.delete('/api/nas/:id', ({ params }) => {
+      deleted.push(params.id)
+      return HttpResponse.json({ detail: 'NAS is locked' }, { status: 409 })
+    }))
+    renderNas()
+    await screen.findByText('router-core')
+    fireEvent.click(screen.getAllByTitle('Delete')[0])
+    await answerDialog('Delete NAS', 'Cancel', 'router-core')
+    expect(deleted).toEqual([])
+    fireEvent.click(screen.getAllByTitle('Delete')[0])
+    await answerDialog('Delete NAS', 'Delete')
+    expect(await screen.findByText('NAS is locked')).toBeInTheDocument()
+    expect(deleted).toHaveLength(1)
   })
 })

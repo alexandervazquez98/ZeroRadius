@@ -6,6 +6,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 import DeviceAccess from '../pages/DeviceAccess'
 import { filterNavItems } from '../components/Layout'
 
@@ -151,7 +152,7 @@ describe('credential profiles', () => {
     render(<DeviceAccess />)
     await screen.findByText('core-switches')
     fireEvent.click(screen.getByRole('button', { name: 'Delete core-switches' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    await answerDialog('Delete credential profile', 'Delete', 'core-switches')
     expect(await screen.findByRole('alert')).toHaveTextContent('Profile is assigned to 2 NAS')
   })
 
@@ -353,6 +354,22 @@ describe('NAS management', () => {
     expect(screen.getByLabelText('Other model')).toHaveValue('junos')
   })
 
+  it('removes the management data only after the confirmation (#330)', async () => {
+    const removed = []
+    server.use(http.delete('/api/device-access/nas/:id', ({ params }) => {
+      removed.push(params.id)
+      return new HttpResponse(null, { status: 204 })
+    }))
+    await openNasTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove management data' }))
+    await answerDialog('Remove management data', 'Cancel', '10.0.0.1')
+    expect(removed).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove management data' }))
+    await answerDialog('Remove management data', 'Remove')
+    await waitFor(() => expect(removed).toEqual(['1']))
+  })
+
   it('assigns vendor, model and profile to the selected NAS', async () => {
     await openNasTab()
     fireEvent.click(screen.getByLabelText('Select 10.0.0.2'))
@@ -364,6 +381,10 @@ describe('NAS management', () => {
     fireEvent.change(screen.getByLabelText('Bulk model'), { target: { value: 'ios' } })
     fireEvent.change(screen.getByLabelText('Bulk credential profile'), { target: { value: '7' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 selected NAS' }))
+    await answerDialog('Change 2 NAS', 'Cancel', 'credential profile')
+    expect(bodies.bulk).toBeFalsy()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 selected NAS' }))
+    await answerDialog('Change 2 NAS', 'Apply', 'model: ios')
 
     await waitFor(() => expect(bodies.bulk).toEqual({ nas_ids: [2, 1], vendor: 'cisco', model: 'ios', credential_profile_id: 7 }))
     expect(await screen.findByText(/Updated: 2/)).toBeInTheDocument()
@@ -454,6 +475,7 @@ describe('NAS management', () => {
     fireEvent.change(screen.getByLabelText('Bulk category'), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText('Bulk vendor'), { target: { value: 'cambium' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply to category' }))
+    await answerDialog('Change a whole category', 'Apply', 'vendor: cambium')
 
     await waitFor(() => expect(bodies.bulk).toMatchObject({ category_id: 1, vendor: 'cambium' }))
     expect(await screen.findByText(/Updated: 2/)).toHaveTextContent('Created: 3')

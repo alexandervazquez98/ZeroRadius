@@ -4,12 +4,13 @@
  * superadmin/admin (backend/app/routers/dictionary.py). Every role can read.
  */
 import React from 'react'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 import DictionariesPage from '../pages/Dictionaries'
 import { AuthProvider } from '../context/AuthContext'
 
@@ -67,5 +68,21 @@ describe('DictionariesPage — actions follow the API role rules', () => {
     fireEvent.click(within(c).getByTitle('View / Edit content'))
     expect(await screen.findByDisplayValue(/VENDOR Motorola 161/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /save/i })).toBeInTheDocument()
+  })
+
+  it('deletes only after the confirmation (#330)', async () => {
+    const deleted = []
+    server.use(http.delete('/api/dictionary/:name', ({ params }) => {
+      deleted.push(params.name)
+      return HttpResponse.json({ ok: true })
+    }))
+    renderPage('superadmin')
+    const c = await card()
+    fireEvent.click(within(c).getByTitle('Delete'))
+    await answerDialog('Delete dictionary', 'Cancel', 'Cambium_450i')
+    expect(deleted).toEqual([])
+    fireEvent.click(within(c).getByTitle('Delete'))
+    await answerDialog('Delete dictionary', 'Delete')
+    await waitFor(() => expect(deleted).toEqual(['Cambium_450i']))
   })
 })
