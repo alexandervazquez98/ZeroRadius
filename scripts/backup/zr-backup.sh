@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# ZeroRadius backups (#157). Runs in the `backup` service of the primary.
+# ZeroRadius backups (#157). Runs in the `backup` service of the primary, and of
+# a replica that takes its own backups (#335).
 #
 #   zr-backup.sh loop      nightly full backup + binlog archive (the service)
 #   zr-backup.sh full      one full backup now
@@ -11,6 +12,16 @@
 # writes its result to full.json / binlogs.json in the state directory, which
 # the panel reads (GET /system/backup-status). While a full backup runs, its
 # progress is in full.progress.json there and in a log line every 10 % (#194).
+# Each run also writes `report`, one line the node's heartbeat carries to the
+# primary (#335), see write_report.
+#
+# When the server started a new binlog sequence (join-replica.sh --reseed), the
+# earlier backups cannot be mixed with the new ones: they move to
+# BACKUP_DIR/before-reseed-<time>/ (same layout, for restore.sh --backup-dir),
+# deleted after BACKUP_RETENTION_DAYS, and a new full backup starts.
+#
+# A full backup does not start when the disk has no room for one like the last:
+# the database may be on the same disk.
 #
 # Settings (.env): BACKUP_TIME (HH:MM UTC, default 02:30), BACKUP_RETENTION_DAYS
 # (default 7; the newest successful full backup is always kept),
@@ -35,6 +46,8 @@ PROGRESS_INTERVAL="${ZR_PROGRESS_INTERVAL:-5}"
 
 FULL_DIR="$BACKUP_DIR/full"
 BINLOG_DIR="$BACKUP_DIR/binlogs"
+# Node that owns the backups, its newest binlog at the last run and binlog_id.
+SEQUENCE="$BACKUP_DIR/.sequence"
 SUFFIX=".mbstream.gz"
 PROGRESS="$STATE_DIR/full.progress.json"
 
@@ -112,6 +125,36 @@ write_state() {
     printf '{"kind": "%s", "ok": %s, "last_attempt": "%s", "last_success": %s, "file": %s, "error": %s%s}\n' \
         "$kind" "$ok" "$at" "$last_success" "$f" "$err" "$extra" >"$path.tmp"
     mv "$path.tmp" "$path"
+    write_report
+}
+
+free_bytes() {
+    df -Pk "$BACKUP_DIR" 2>/dev/null | awk 'NR == 2 { printf "%.0f", $4 * 1024 }'
+}
+
+# state_ok KIND / state_time KIND: result (1 or 0) and epoch of the last success
+# (0 = none) of the state file of KIND.
+state_ok() { grep -q '"ok": true' "$STATE_DIR/$1.json" 2>/dev/null && echo 1 || echo 0; }
+
+state_time() {
+    local iso
+    iso="$(sed -n -E 's/.*"last_success": *"([^"]*)".*/\1/p' "$STATE_DIR/$1.json" 2>/dev/null)"
+    [[ -n "$iso" ]] || { echo 0; return; }
+    date -u -d "$iso" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$iso" +%s 2>/dev/null || echo 0
+}
+
+# write_report: one line of numbers for the heartbeat (radius/heartbeat.sh):
+# 1:<full ok>:<last full, epoch>:<size of the newest full>:<binlogs ok>:<last binlog copy, epoch>:<free bytes>
+# Free space: 0 is unknown, a full disk is 1.
+write_report() {
+    local newest size=0 free
+    newest="$(list_fulls | tail -n 1)"
+    [[ -n "$newest" ]] && size="$(wc -c <"$FULL_DIR/$newest" | tr -d ' ')"
+    free="$(free_bytes)"
+    [[ "$free" == 0 ]] && free=1
+    printf '1:%s:%s:%s:%s:%s:%s\n' "$(state_ok full)" "$(state_time full)" "${size:-0}" \
+        "$(state_ok binlogs)" "$(state_time binlogs)" "${free:-0}" >"$STATE_DIR/report.tmp"
+    mv "$STATE_DIR/report.tmp" "$STATE_DIR/report"
 }
 
 # Full backups, oldest first.
@@ -204,8 +247,72 @@ meter() {
     exec 5>&-
 }
 
+# Magic, time, type and server id of the first event of a binlog: the same for
+# the same file while it is written and after it is closed.
+binlog_id() { head -c 13 "$1" | od -An -tx1; }
+
+binlog_names() { # binlog_names DIR: oldest first; a replica's relay logs are not binlogs
+    find "$1" -maxdepth 1 -type f -name '*-bin.[0-9]*' ! -name '*.partial' ! -name '*relay*' \
+        -exec basename {} \; 2>/dev/null | awk -F. '{ print $NF "\t" $0 }' | sort -n | cut -f2
+}
+
+# True when the backups belong to an earlier binlog sequence of the server, or
+# to another server. SEQUENCE has the newest binlog of the last run, for
+# backups without archived binlogs.
+new_sequence() {
+    local name id server archived recorded="" recorded_id=""
+    [[ -f "$SEQUENCE" ]] && IFS=$'\t' read -r _ recorded recorded_id <"$SEQUENCE"
+    if [[ -n "$recorded" && -f "$DATADIR/$recorded" ]]; then
+        [[ "$(binlog_id "$DATADIR/$recorded")" == "$recorded_id" ]] || return 0
+    fi
+    while IFS= read -r name; do
+        [[ -n "$name" && -f "$DATADIR/$name" ]] || continue
+        # Too short to compare: a damaged copy, not another sequence.
+        (( $(wc -c <"$BINLOG_DIR/$name") >= 13 )) || continue
+        [[ "$(binlog_id "$BINLOG_DIR/$name")" == "$(binlog_id "$DATADIR/$name")" ]] || return 0
+    done < <(binlog_names "$BINLOG_DIR")
+    server="$(binlog_names "$DATADIR" | tail -n 1)"
+    [[ -n "$server" ]] || return 1
+    archived="$(binlog_names "$BINLOG_DIR" | tail -n 1)"
+    for id in "$archived" "$recorded"; do
+        [[ -n "$id" ]] && (( 10#${server##*.} < 10#${id##*.} )) && return 0
+    done
+    return 1
+}
+
+# Before each run. Returns 0 when nothing changed, 1 when it moved the backups of
+# an earlier sequence aside, 2 (reason in SEQUENCE_ERROR) when they belong to
+# another node, which must not lose them.
+SEQUENCE_ERROR=""
+check_sequence() {
+    local node="${NODE_NAME:-node-1}" owner="" newest old moved=0
+    if [[ -n "$(list_fulls)$(binlog_names "$BINLOG_DIR")" ]] && new_sequence; then
+        [[ -f "$SEQUENCE" ]] && owner="$(cut -f1 "$SEQUENCE")"
+        if [[ -n "$owner" && "$owner" != "$node" ]]; then
+            SEQUENCE_ERROR="the backup directory holds the backups of another node ($owner): set BACKUP_DIR to a directory of this node, or delete the file .sequence in it if this node replaces that one"
+            return 2
+        fi
+        old="$BACKUP_DIR/before-reseed-$(fmt "$(now)" "%Y%m%dT%H%M%SZ")"
+        if ! mkdir -p "$old" \
+            || { [[ -d "$FULL_DIR" ]] && ! mv "$FULL_DIR" "$old/full"; } \
+            || { [[ -d "$BINLOG_DIR" ]] && ! mv "$BINLOG_DIR" "$old/binlogs"; }; then
+            SEQUENCE_ERROR="cannot move the backups of the earlier binlog sequence to $old"
+            return 2
+        fi
+        rm -f "$STATE_DIR/binlog.pos"
+        echo "The server started a new binlog sequence: earlier backups moved to $old."
+        moved=1
+    fi
+    newest="$(binlog_names "$DATADIR" | tail -n 1)"
+    if [[ -n "$newest" ]]; then
+        printf '%s\t%s\t%s\n' "$node" "$newest" "$(binlog_id "$DATADIR/$newest")" >"$SEQUENCE.tmp" \
+            && mv "$SEQUENCE.tmp" "$SEQUENCE"
+    fi
+    return "$moved"
+}
+
 prune() {
-    local cutoff newest name oldest f
+    local cutoff newest name oldest f d
     cutoff=$(( $(now) - RETENTION_DAYS * 86400 ))
     newest="$(list_fulls | tail -n 1)"
     while IFS= read -r name; do
@@ -215,6 +322,13 @@ prune() {
             echo "Removed full backup $name (older than $RETENTION_DAYS days)."
         fi
     done < <(list_fulls)
+    for d in "$BACKUP_DIR"/before-reseed-*; do
+        [[ -d "$d" ]] || continue
+        if (( $(name_epoch "${d##*before-reseed-}") < cutoff )); then
+            rm -rf "$d"
+            echo "Removed ${d##*/} (older than $RETENTION_DAYS days)."
+        fi
+    done
     # Binlogs last written before the oldest kept full backup are not needed
     # to replay from it.
     oldest="$(oldest_full_epoch)"
@@ -227,8 +341,14 @@ prune() {
 }
 
 do_full() {
-    local start name out err rc
+    local start name out err rc newest size=0 free
     start="$(now)"
+    check_sequence
+    if [[ $? == 2 ]]; then
+        write_state full false "$SEQUENCE_ERROR" "" "$(run_details "$start")"
+        echo "ERROR: full backup: $SEQUENCE_ERROR" >&2
+        return 1
+    fi
     name="$(fmt "$start" "%Y%m%dT%H%M%SZ")$SUFFIX"
     out="$FULL_DIR/$name"
     mkdir -p "$FULL_DIR"
@@ -236,6 +356,21 @@ do_full() {
     make_cnf
     err="$(mktemp)"
     echo "$start" >"$STATE_DIR/full.attempt" 2>/dev/null || { mkdir -p "$STATE_DIR"; echo "$start" >"$STATE_DIR/full.attempt"; }
+    newest="$(list_fulls | tail -n 1)"
+    [[ -n "$newest" ]] && size="$(wc -c <"$FULL_DIR/$newest" | tr -d ' ')"
+    free="$(free_bytes)"
+    if [[ -n "$free" ]] && (( free < size * 11 / 10 )); then
+        # Expired backups are normally removed after a successful run.
+        prune
+        free="$(free_bytes)"
+    fi
+    if [[ -n "$free" ]] && (( free < size * 11 / 10 )); then
+        rm -f "$err"
+        write_state full false "not enough free space in the backup directory: $free bytes free, the last full backup took $size" "" \
+            "$(run_details "$start")"
+        echo "ERROR: full backup not started: not enough free space ($free bytes free, the last one took $size)." >&2
+        return 1
+    fi
     echo "Full backup to $out..."
     exec 3>&1  # progress log lines from meter, which writes stdout to gzip
     mariadb-backup --defaults-extra-file="$CNF" --backup --datadir="$DATADIR" \
@@ -263,7 +398,17 @@ do_full() {
 
 do_binlogs() {
     local out status last logs active name src dst oldest pos_file="$STATE_DIR/binlog.pos"
-    mkdir -p "$STATE_DIR" "$BINLOG_DIR"
+    mkdir -p "$STATE_DIR"
+    check_sequence
+    case $? in
+        1) do_full || true ;;
+        2)
+            write_state binlogs false "$SEQUENCE_ERROR" ""
+            echo "ERROR: binlog archive: $SEQUENCE_ERROR" >&2
+            return 1
+            ;;
+    esac
+    mkdir -p "$BINLOG_DIR"
     if ! out="$(db "SHOW MASTER STATUS" 2>&1)"; then
         write_state binlogs false "$out" ""
         echo "ERROR: binlog archive: $out" >&2

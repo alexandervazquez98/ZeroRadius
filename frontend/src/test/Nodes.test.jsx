@@ -188,4 +188,33 @@ describe('Nodes page', () => {
     const panel = screen.getByRole('dialog', { name: 'Node radius-b' })
     expect(within(panel).getByTestId('detail-version')).toHaveTextContent('1.11.1')
   })
+
+  it('shows the backups of each node and their alerts (#335)', async () => {
+    renderPage({
+      thresholds: THRESHOLDS,
+      nodes: [
+        {
+          ...BASE, node_name: 'radius-b', status: 'green',
+          backup: {
+            alert: true, reasons: ['the last full backup failed'],
+            last_full_at: '2026-12-04T02:31:00Z', last_full_size_bytes: 5242880,
+            last_binlog_at: '2026-12-05T11:55:00Z', free_bytes: 10737418240,
+          },
+        },
+        { ...BASE, node_name: 'radius-c', status: 'green', backup: null },
+      ],
+    })
+
+    const [b, c] = await screen.findAllByTestId('node-row')
+    expect(within(b).getByTestId('node-backup')).toHaveTextContent('5.0 MB')
+    expect(within(b).getByTestId('node-backup')).toHaveTextContent('the last full backup failed')
+    // The health of the node is a separate matter.
+    expect(within(b).getByTestId('node-status')).toHaveAttribute('data-status', 'green')
+    expect(within(c).getByTestId('node-backup')).toHaveTextContent('—')
+
+    fireEvent.click(within(b).getByRole('button', { name: 'Details for radius-b' }))
+    expect(screen.getByTestId('detail-backup')).toHaveTextContent('2026-12-04 02:31:00 UTC')
+    expect(screen.getByTestId('detail-binlogs')).toHaveTextContent('2026-12-05 11:55:00 UTC')
+    expect(screen.getByTestId('detail-backup-free')).toHaveTextContent('10.0 GB')
+  })
 })

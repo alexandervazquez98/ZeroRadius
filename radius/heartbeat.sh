@@ -14,6 +14,10 @@
 #   Called-Station-Id   report of the node's update agent (#252), "<order>:<state>"
 #                       with state claim | succeeded | rolled_back | failed;
 #                       left out when the report file is missing or malformed
+#   Calling-Station-Id  report of the node's backups (#335), seven numbers:
+#                       1:<full ok>:<last full>:<size>:<binlogs ok>:<last copy>:<free bytes>
+#                       All zeros after the 1 when no run was recorded; left out
+#                       on a node that takes no backups
 #
 # Environment:
 #   HEARTBEAT_SECRET     shared secret of the local `heartbeat` client (required;
@@ -27,6 +31,10 @@
 #                        copied from radius/VERSION at build time)
 #   HEARTBEAT_UPDATE_FILE   update agent report (default /var/lib/zr-update/report,
 #                        mounted read-only from the host's .update-agent/)
+#   BACKUP_REPORT        `yes`, or a list of compose profiles with
+#                        `replica-backup`: this node takes backups
+#   HEARTBEAT_BACKUP_FILE  backup report (default /var/lib/zr-backup/report,
+#                        written by scripts/backup/zr-backup.sh)
 # Test hooks: HEARTBEAT_BUFFER_DIR, HEARTBEAT_ITERATIONS (stop after N sends),
 # HEARTBEAT_START_DELAY (seconds before the first send, default 10).
 #
@@ -112,11 +120,26 @@ hb_update() {
     esac
 }
 
+# Prints the backup report of a node that takes backups, else nothing.
+hb_backup() {
+    case ",${BACKUP_REPORT:-}," in
+        *,yes,*|*,replica-backup,*) ;;
+        *) return 0 ;;
+    esac
+    b=$(head -n 1 "${HEARTBEAT_BACKUP_FILE:-/var/lib/zr-backup/report}" 2>/dev/null | tr -d '\r')
+    if printf '%s\n' "$b" | grep -Eq '^1(:[0-9]{1,15}){6}$'; then
+        echo "$b"
+    else
+        echo 1:0:0:0:0:0:0
+    fi
+}
+
 hb_once() {
     backlog=$(hb_backlog)
     status=$(hb_status)
     version=$(hb_version)
     update=$(hb_update)
+    backup=$(hb_backup)
     {
         printf 'Acct-Status-Type = Interim-Update\n'
         printf 'Acct-Session-Id = "heartbeat"\n'
@@ -126,6 +149,7 @@ hb_once() {
         printf 'Connect-Info = "%s"\n' "$status"
         [ -n "$version" ] && printf 'Acct-Multi-Session-Id = "%s"\n' "$version"
         [ -n "$update" ] && printf 'Called-Station-Id = "%s"\n' "$update"
+        [ -n "$backup" ] && printf 'Calling-Station-Id = "%s"\n' "$backup"
         printf 'Message-Authenticator = 0x00\n'
     } | radclient -t 3 -r 1 "127.0.0.1:${HEARTBEAT_PORT:-18122}" acct "$HEARTBEAT_SECRET" >/dev/null 2>&1
 }

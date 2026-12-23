@@ -11,6 +11,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **A replica can take its own backups** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)), from its local database to its own disk, so losing the primary does not lose them too. Off by default: `COMPOSE_PROFILES=replica-backup` in the replica's `.env`. The Nodes page shows the last backup, binlog copy and free space of every node, with a notification when a node's backup fails, is late, holds old data or runs out of space. New nullable column `node_heartbeats.backup_report`.
+
+### Changed
+
+- **A full backup does not start without room for it** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)): it fails with `not enough free space` instead of filling a disk the database may share.
+- **`restore.sh` refuses on a replica that was not promoted** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)): the restored database could not go on replicating.
+
+### Fixed
+
+- **Restoring on a promoted replica left it read-only** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)) when its containers had not been recreated yet: the restore deleted the promotion marker.
+- **A replica with `COMPOSE_PROFILES=netdevops` did not start** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)): the modules of the primary were enabled without its backend. They now stay off on a replica.
+- **Backups taken after a reseed no longer mix with the earlier ones** ([#335](https://github.com/alexandervazquez98/ZeroRadius/issues/335)): the earlier ones move to `before-reseed-<time>` and a new full backup starts.
+
 ---
 
 ## [v1.19.0] - 2026-12-23

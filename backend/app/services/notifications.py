@@ -6,7 +6,9 @@ state (backup_status.get_backup_status) into notifications:
 
 - each full backup that finished: `info` "Full backup completed" with start,
   end, duration and size, or `error` "Full backup failed" with the error;
-- each transition of the backup status to alert: one `warning`.
+- each transition of the backup status to alert: one `warning`;
+- each transition to alert of the backups of a node (#335): one `warning` per
+  node, from the report in its heartbeat.
 
 Every notification carries a dedup_key naming the event that produced it, and
 the column is unique, so a restarted backend or a second worker that sees the
@@ -16,14 +18,15 @@ same event again inserts nothing:
 - the alert in progress is `backup:alert:open`. When the backup status is
   back to normal the key becomes `backup:alert:<id>`, which frees it for the
   next alert. The open alert lives in the database, not in the process, so a
-  restart in the middle of an alert finds it.
+  restart in the middle of an alert finds it. The alert of a node uses
+  `backup:node:<name>:open` in the same way.
 
 Acknowledging is global: one admin marks a notification read for everyone.
 """
 
 import logging
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import Notification
 from app.services.backup_status import BackupRun, BackupStatus
+from app.services.node_backup import notify_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -99,19 +103,33 @@ class BackupWatcher:
         if status.alert:
             await self._create(_alert_notification(status))
         else:
-            await self._close_alert()
+            await self._close_alert("backup:alert")
 
-    async def _close_alert(self) -> None:
+    async def check_nodes(self, rows: Iterable[Any], now: Optional[datetime] = None) -> None:
+        now = now or datetime.now(timezone.utc)
+        for row in rows:
+            key = f"backup:node:{row.node_name}"
+            reasons = notify_reasons(row, now)
+            if reasons:
+                await self._create(dict(
+                    level="warning", title=f"Backup alert on {row.node_name}",
+                    dedup_key=f"{key}:open", message="; ".join(reasons),
+                ))
+            else:
+                await self._close_alert(key)
+
+    async def _close_alert(self, key: str) -> None:
+        open_key = f"{key}:open"
         async with self._sessions() as db:
             note_id = await db.scalar(
-                select(Notification.id).where(Notification.dedup_key == OPEN_ALERT_KEY)
+                select(Notification.id).where(Notification.dedup_key == open_key)
             )
             if note_id is None:
                 return
             await db.execute(
                 update(Notification)
-                .where(Notification.id == note_id, Notification.dedup_key == OPEN_ALERT_KEY)
-                .values(dedup_key=f"backup:alert:{note_id}")
+                .where(Notification.id == note_id, Notification.dedup_key == open_key)
+                .values(dedup_key=f"{key}:{note_id}")
             )
             await db.commit()
 

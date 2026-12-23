@@ -1,12 +1,13 @@
 import React from 'react';
 import { useBackupStatus } from './LatestBackupCard';
-import { utcTime, result } from '../utils/backupFormat';
+import { utcTime, result, size } from '../utils/backupFormat';
 
 /**
  * NodeDetails — #199
  * Everything the heartbeat reports for one node, in a side panel: status and
  * reasons, times, thresholds, replication lag (replicas), queue backlog,
- * Status-Server and, on the primary, the latest full backup. Read-only.
+ * Status-Server, on the primary the latest full backup, and the backups the
+ * node takes itself (#335). Read-only.
  */
 const Row = ({ id, label, children }) => (
     <div className="py-2 grid grid-cols-5 gap-2">
@@ -91,6 +92,15 @@ const NodeDetails = ({ node, thresholds, statusLabel, onClose }) => {
                         </Row>
                     )}
                     {isPrimary && <PrimaryBackup />}
+                    {!isPrimary && node.backup && (
+                        <Row id="backup" label="Latest backup">{utcTime(node.backup.last_full_at)}</Row>
+                    )}
+                    {node.backup && (
+                        <>
+                            <Row id="binlogs" label="Last binlog copy">{utcTime(node.backup.last_binlog_at)}</Row>
+                            <Row id="backup-free" label="Free space for backups">{size(node.backup.free_bytes)}</Row>
+                        </>
+                    )}
                 </dl>
             </aside>
         </div>

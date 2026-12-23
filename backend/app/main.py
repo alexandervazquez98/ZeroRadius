@@ -602,8 +602,11 @@ async def _ha_beacon_loop() -> None:
 
 
 async def _backup_watch_loop() -> None:
-    """Primary only: turn backup runs and alerts into notifications (#197)."""
+    """Primary only: turn backup runs and alerts into notifications (#197, #335)."""
+    from sqlalchemy import select
+
     from app.db.session import SessionLocal  # type: ignore[attr-defined]
+    from app.models.models import NodeHeartbeat
     from app.services.backup_status import get_backup_status
     from app.services.notifications import WATCH_INTERVAL_SECONDS, BackupWatcher
 
@@ -612,6 +615,9 @@ async def _backup_watch_loop() -> None:
         try:
             # Blocking (file reads): run off the event loop.
             await watcher.check(await asyncio.to_thread(get_backup_status))
+            async with SessionLocal() as db:  # type: ignore[attr-defined]
+                rows = list((await db.execute(select(NodeHeartbeat))).scalars())
+            await watcher.check_nodes(rows)
         except Exception as exc:  # pragma: no cover
             logger.error("Backup notification job error: %s", exc)
 

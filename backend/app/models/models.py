@@ -645,6 +645,9 @@ class NodeHeartbeat(Base):
     # claim | succeeded | rolled_back | failed; NULL when it sent none.
     update_order_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     update_state: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # Backups of the node (#335), parsed by services/node_backup.py; NULL when it
+    # takes none or predates the report.
+    backup_report: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
 
 # HA replication-lag beacon (#158): the primary's backend rewrites row 1 every

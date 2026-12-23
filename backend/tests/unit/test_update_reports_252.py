@@ -135,5 +135,6 @@ def test_replica_compose_mounts_the_report_directory_read_only():
         pass
 
     Loader.add_constructor("!reset", lambda loader, node: None)
+    Loader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node))
     compose = yaml.load((REPO_ROOT / "docker-compose.replica.yml").read_text(), Loader)
     assert "./.update-agent:/var/lib/zr-update:ro" in compose["services"]["radius"]["volumes"]

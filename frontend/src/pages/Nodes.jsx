@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import api from '../api';
 import { parseServerTime } from '../utils/serverTime';
+import { size } from '../utils/backupFormat';
 import LatestBackupCard from '../components/LatestBackupCard';
 import NodeDetails from '../components/NodeDetails';
 import UpdateOrderModal from '../components/UpdateOrderModal';
@@ -18,13 +19,14 @@ dayjs.extend(relativeTime);
 // #251: update state per replica; a superadmin authorizes updating one replica
 // to the primary's release (password-confirmed) or cancels a pending order.
 // The server enforces every rule; the page only shows its answer.
+// #335: last backup of each node that takes them, with its alerts.
 const STATUS = {
     green: { label: 'Healthy', dot: '#16A34A', fg: 'text-green-700' },
     yellow: { label: 'Degraded', dot: '#D97706', fg: 'text-amber-700' },
     red: { label: 'Unreachable', dot: '#DC2626', fg: 'text-red-700' },
 };
 
-const TH = 'px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase';
+const TH = 'px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase';
 
 const UPDATE_TONE = {
     'up to date': 'text-green-700',
@@ -86,7 +88,7 @@ const NodesPage = () => {
                     </p>
                 </div>
             ) : (
-                <div className="bg-white rounded-lg shadow overflow-hidden">
+                <div className="bg-white rounded-lg shadow overflow-x-auto">
                     <table className="min-w-full divide-y divide-gray-200">
                         <thead className="bg-gray-50">
                             <tr>
@@ -99,6 +101,7 @@ const NodesPage = () => {
                                 <th className={TH}>Replication lag</th>
                                 <th className={TH}>Queue backlog</th>
                                 <th className={TH}>Status-Server</th>
+                                <th className={TH}>Backup</th>
                                 <th className={TH}>First seen</th>
                             </tr>
                         </thead>
@@ -109,7 +112,7 @@ const NodesPage = () => {
                                 const first = when(n.first_seen_at);
                                 return (
                                     <tr key={n.node_name} data-testid="node-row">
-                                        <td className="px-6 py-4 whitespace-nowrap align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap align-top">
                                             <span
                                                 data-testid="node-status"
                                                 data-status={n.status}
@@ -130,7 +133,7 @@ const NodesPage = () => {
                                                 </ul>
                                             )}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap font-medium text-gray-900 align-top">
                                             <button
                                                 type="button"
                                                 aria-label={`Details for ${n.node_name}`}
@@ -140,11 +143,11 @@ const NodesPage = () => {
                                                 {n.node_name}
                                             </button>
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">{n.node_role}</td>
-                                        <td data-testid="node-version" className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-700 align-top">{n.node_role}</td>
+                                        <td data-testid="node-version" className="px-3 py-4 whitespace-nowrap text-gray-700 align-top">
                                             {n.version || '—'}
                                         </td>
-                                        <td className="px-6 py-4 text-sm text-gray-700 align-top">
+                                        <td className="px-3 py-4 text-sm text-gray-700 align-top">
                                             {n.update && (
                                                 <div className="space-y-1">
                                                     <div
@@ -198,18 +201,36 @@ const NodesPage = () => {
                                         <td
                                             data-testid="node-last-heartbeat"
                                             title={sent ? sent.format('YYYY-MM-DD HH:mm:ss') : undefined}
-                                            className="px-6 py-4 whitespace-nowrap text-gray-500 align-top"
+                                            className="px-3 py-4 whitespace-nowrap text-gray-500 align-top"
                                         >
                                             {sent ? sent.fromNow() : '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 align-top">
                                             {n.replication_lag_seconds == null ? '—' : `${n.replication_lag_seconds} s`}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 align-top">
                                             {n.queue_backlog == null ? '—' : n.queue_backlog}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 align-top">{n.status_server}</td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 text-xs align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 align-top">{n.status_server}</td>
+                                        <td data-testid="node-backup" className="px-3 py-4 text-sm text-gray-500 align-top">
+                                            {n.backup ? (
+                                                <>
+                                                    <div className={`whitespace-nowrap font-medium ${n.backup.alert ? 'text-amber-700' : 'text-green-700'}`}>
+                                                        {n.backup.last_full_at
+                                                            ? `${when(n.backup.last_full_at).fromNow()}, ${size(n.backup.last_full_size_bytes)}`
+                                                            : 'No backup'}
+                                                    </div>
+                                                    {n.backup.reasons.length > 0 && (
+                                                        <ul className="mt-1 text-xs text-slate-500 list-disc list-inside">
+                                                            {n.backup.reasons.map((r) => (
+                                                                <li key={r}>{r}</li>
+                                                            ))}
+                                                        </ul>
+                                                    )}
+                                                </>
+                                            ) : '—'}
+                                        </td>
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 text-xs align-top">
                                             {first ? first.format('YYYY-MM-DD HH:mm') : '—'}
                                         </td>
                                     </tr>

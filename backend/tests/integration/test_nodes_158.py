@@ -119,3 +119,20 @@ async def test_write_beacon_upserts_row_one(test_db):
     rows = (await test_db.execute(select(HaBeacon))).scalars().all()
     assert [r.id for r in rows] == [1]
     assert abs((_utcnow() - rows[0].beat_at).total_seconds()) < 5
+
+
+async def test_nodes_report_their_backups(async_client, admin_token, test_db):
+    # #335
+    taken = int((datetime.now(timezone.utc) - timedelta(minutes=2)).timestamp())
+    node_b = _hb("radius-b", "replica", lag=1)
+    node_b.backup_report = f"1:1:{taken}:2048:1:{taken}:1000000"
+    await _seed(test_db, node_b, _hb("radius-c", "replica", lag=1))
+    resp = await async_client.get(
+        "/nodes", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    assert resp.status_code == 200
+    by_name = {n["node_name"]: n["backup"] for n in resp.json()["nodes"]}
+    assert by_name["radius-b"]["alert"] is False
+    assert by_name["radius-b"]["last_full_size_bytes"] == 2048
+    assert by_name["radius-b"]["free_bytes"] == 1000000
+    assert by_name["radius-c"] is None

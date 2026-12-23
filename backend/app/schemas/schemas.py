@@ -940,6 +940,17 @@ class NodeUpdateReportResponse(BaseModel):
     state: str  # claim | succeeded | rolled_back | failed
 
 
+class NodeBackupResponse(BaseModel):
+    """Backups a node takes itself, as its heartbeat reports them (#335)."""
+
+    alert: bool
+    reasons: List[str]
+    last_full_at: Optional[str] = None
+    last_full_size_bytes: Optional[int] = None
+    last_binlog_at: Optional[str] = None
+    free_bytes: Optional[int] = None
+
+
 class NodeStatusResponse(BaseModel):
     node_name: str
     node_role: str
@@ -954,6 +965,7 @@ class NodeStatusResponse(BaseModel):
     version: Optional[str] = None  # #249
     update: Optional[NodeUpdateResponse] = None  # #251; replicas only
     update_report: Optional[NodeUpdateReportResponse] = None  # #252
+    backup: Optional[NodeBackupResponse] = None  # #335
 
 
 class NodeThresholdsResponse(BaseModel):
