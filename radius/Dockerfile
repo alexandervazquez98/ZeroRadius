@@ -176,6 +176,8 @@ COPY sites/dynamic-clients /etc/raddb/sites-enabled/dynamic-clients
 # queues post-auth records, and the reader that replays them into SQL
 COPY mods/buffer /etc/raddb/mods-enabled/buffer
 COPY policy.d/postauth_buffer /etc/raddb/policy.d/postauth_buffer
+# Records an empty password apart from a wrong one (#334)
+COPY policy.d/empty_password /etc/raddb/policy.d/empty_password
 COPY sites/buffered-sql /etc/raddb/sites-enabled/buffered-sql
 
 # Status-Server health checks (#153); the entrypoint removes it when

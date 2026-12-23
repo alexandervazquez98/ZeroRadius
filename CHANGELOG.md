@@ -11,6 +11,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+> **Upgrade note:** changes the FreeRADIUS image; `radius-server` is recreated
+> on every node.
+
+### Changed
+
+- **Empty passwords are shown apart from failed logins** ([#334](https://github.com/alexandervazquez98/ZeroRadius/issues/334)): MikroTik devices send an empty password before the real one on each SSH login. It is still rejected, but System Audit shows **Empty password** instead of a failed login nobody caused. A wrong password stays a rejection. The Grafana reject rate still counts both.
+
 ### Fixed
 
 - **Session renewal no longer misses activity in the millisecond the page opens** ([#349](https://github.com/alexandervazquez98/ZeroRadius/issues/349)): it made the session tests fail at random in CI. The effect in the panel was negligible.

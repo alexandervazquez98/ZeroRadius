@@ -169,6 +169,8 @@ radtest -t mschap <user> '<password>' 127.0.0.1 0 <shared-secret>
 - RouterOS management logins use **MS-CHAPv2**: the user must be
   `NT-Password` or `Cleartext-Password` (`MD5-Password` is rejected with
   `MS-CHAP-Error ... E=691`).
+- Some RouterOS versions send an empty password before the real one on each SSH
+  login. System Audit shows it as **Empty password**; it is not a failed login.
 - RouterOS 7.15+ requires a `Message-Authenticator` on replies by default
   (`require-message-auth`); ZeroRadius signs replies to signed requests
   (#100).
