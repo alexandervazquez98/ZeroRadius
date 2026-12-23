@@ -56,7 +56,7 @@ function StatusTable({ items, onAcknowledge, onBackUpNow, emptyText = 'No NAS to
                                     <span className={`rounded-full px-2 py-0.5 text-xs ${BADGE[kind]}`}>{kind === 'none' ? 'no result' : kind}</span>
                                     {r.backup_requested_at && (
                                         <span title={utcTime(r.backup_requested_at)} className="mt-1 block w-fit whitespace-nowrap rounded-full px-2 py-0.5 text-xs bg-blue-100 text-blue-700">
-                                            Requested · {dayjs.utc(r.backup_requested_at).fromNow()}
+                                            Requested
                                         </span>
                                     )}
                                 </td>
@@ -71,19 +71,21 @@ function StatusTable({ items, onAcknowledge, onBackUpNow, emptyText = 'No NAS to
                                         </span>
                                     )}
                                 </td>
-                                <td className="px-4 py-3 whitespace-nowrap space-x-3">
-                                    {r.last_success_at && (
-                                        <Link to={`/config-backup/nas/${r.nas_id}?view=current`} className="text-blue-600 hover:underline">View current</Link>
-                                    )}
-                                    <Link to={`/config-backup/nas/${r.nas_id}`} className="text-blue-600 hover:underline">History</Link>
-                                    {onBackUpNow && r.has_credentials && (
-                                        <button type="button" onClick={() => onBackUpNow(r)} aria-label={`Back up ${r.shortname || r.nasname} now`}
-                                            title="Ask Oxidized to back up this NAS next" className="text-blue-600 hover:underline">Back up now</button>
-                                    )}
-                                    {r.is_new && (
-                                        <button type="button" onClick={() => onAcknowledge(r)} aria-label={`ACK ${r.shortname || r.nasname}`}
-                                            title="Mark the new configuration as seen, for everyone" className="text-emerald-700 hover:underline">ACK</button>
-                                    )}
+                                <td className="px-4 py-3">
+                                    <div className="flex flex-wrap gap-x-3 gap-y-1 [&>*]:whitespace-nowrap">
+                                        {r.last_success_at && (
+                                            <Link to={`/config-backup/nas/${r.nas_id}?view=current`} className="text-blue-600 hover:underline">View current</Link>
+                                        )}
+                                        <Link to={`/config-backup/nas/${r.nas_id}`} className="text-blue-600 hover:underline">History</Link>
+                                        {onBackUpNow && r.has_credentials && (
+                                            <button type="button" onClick={() => onBackUpNow(r)} aria-label={`Back up ${r.shortname || r.nasname} now`}
+                                                title="Ask Oxidized to back up this NAS next" className="text-blue-600 hover:underline">Back up now</button>
+                                        )}
+                                        {r.is_new && (
+                                            <button type="button" onClick={() => onAcknowledge(r)} aria-label={`ACK ${r.shortname || r.nasname}`}
+                                                title="Mark the new configuration as seen, for everyone" className="text-emerald-700 hover:underline">ACK</button>
+                                        )}
+                                    </div>
                                 </td>
                             </tr>
                         );
