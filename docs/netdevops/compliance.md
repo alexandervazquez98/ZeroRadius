@@ -1,16 +1,56 @@
 # Compliance
 
-> **Status:** pending (#273). Sections are filled in as each issue is delivered.
-
-Module `compliance`: a golden configuration per NAS category and a drift report.
+Module `compliance` (#273): a golden configuration per NAS category and the
+devices that drift from it. It is optional, off by default, and requires
+**Config backup**. It only reads stored backups; it never connects to a device.
 
 ## 1. Golden configuration
 
-_Pending (#273)._ Defining rules per category.
+The golden configuration of a category is a list of rules. A rule is one line
+that the configuration **must have** (`present`) or **must not have**
+(`absent`):
+
+| Match | Compares | Example |
+|---|---|---|
+| `line` | The whole line, exactly | `ntp server 192.0.2.1` |
+| `pattern` | The whole line, where `*` is any text (also none) | `ntp server *`, `*telnet*` |
+
+- Indentation is ignored; upper and lower case are not.
+- Only `*` is special. There are no regular expressions.
+- A rule can be limited to one Oxidized model (`ios`, `routeros`, ...), for
+  categories that mix devices with different syntax.
+- A disabled rule is kept and not checked.
+- A rule looks at single lines, without their section: `shutdown` matches in
+  any interface.
+- Passwords, keys and communities cannot be checked: Oxidized hides them
+  before storing the backup ([config-backup.md](config-backup.md)).
+
+Admins write rules, and every change is audited. Auditors read them. Deleting a
+NAS category deletes its rules.
 
 ## 2. Drift report
 
-_Pending (#273)._ How backups are evaluated and how results are shown.
+A worker on the primary checks every minute which devices need it: a new
+configuration was stored, a rule changed, or the NAS moved to another category.
+The others are not read again.
+
+| Status | Meaning |
+|---|---|
+| `drift` | The last backup breaks at least one rule |
+| `outdated` | It breaks no rule, but the backup is older than 24 h |
+| `no_data` | No configuration stored, or backups are off for the NAS |
+| `pending` | Not checked yet with the current rules, or Oxidized is not running |
+| `compliant` | A recent backup follows every rule |
+
+Only NAS with at least one enabled rule are listed.
+
+**Notifications.** A device that stops complying adds one warning to the bell. It
+is not repeated until it complies again. When more than 5 devices stop
+complying at once, usually because of a new rule, they share one warning.
+
+**Weekly report.** The counts are stored once per day; each week (Monday, UTC)
+shows its last ones. The share is of all the devices with rules, so a
+device without a recent backup lowers it.
 
 ## 3. Exceptions
 

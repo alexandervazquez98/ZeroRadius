@@ -1367,3 +1367,105 @@ class ChangeReportWeek(BaseModel):
 class ChangeReport(BaseModel):
     target_percent: int
     weeks: list[ChangeReportWeek]
+
+
+# Compliance module (#273)
+class ComplianceRuleIn(BaseModel):
+    category_id: int
+    # Oxidized model the rule is limited to; None: the whole category.
+    model: Optional[str] = Field(default=None, max_length=32)
+    name: str = Field(max_length=128)
+    expect: Literal["present", "absent"]
+    match: Literal["line", "pattern"]
+    text: str = Field(max_length=255)
+    enabled: bool = True
+
+    @field_validator("model")
+    @classmethod
+    def _model_lowercase(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip().lower() or None
+
+    @field_validator("name")
+    @classmethod
+    def _name_required(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name is required")
+        return value
+
+    @field_validator("text")
+    @classmethod
+    def _one_line(cls, value: str) -> str:
+        value = value.strip()
+        if len(value.splitlines()) != 1:
+            raise ValueError("text must be one line")
+        return value
+
+    @model_validator(mode="after")
+    def _not_only_wildcards(self):
+        if self.match == "pattern" and not self.text.replace("*", "").strip():
+            raise ValueError("a pattern needs some text besides *")
+        return self
+
+
+class ComplianceRuleOut(BaseModel):
+    id: int
+    category_id: int
+    category_name: str
+    model: Optional[str] = None
+    name: str
+    expect: Literal["present", "absent"]
+    match: Literal["line", "pattern"]
+    text: str
+    enabled: bool
+    updated_by: str
+    updated_at: datetime
+
+
+class ComplianceViolationOut(BaseModel):
+    rule_id: int
+    name: str
+    expect: Literal["present", "absent"]
+    match: Literal["line", "pattern"]
+    text: str
+    # The forbidden line found; None when a required line is missing.
+    line: Optional[str] = None
+    since: datetime
+
+
+class ComplianceDeviceOut(BaseModel):
+    nas_id: int
+    nasname: str
+    shortname: Optional[str] = None
+    category_name: str
+    model: Optional[str] = None
+    status: Literal["drift", "outdated", "no_data", "pending", "compliant"]
+    # The last backup is older than 24 h, whatever the status.
+    outdated: bool
+    rule_count: int
+    last_success_at: Optional[datetime] = None
+    commit: Optional[str] = None
+    # None until the last backup is checked with the current rules.
+    checked_at: Optional[datetime] = None
+    violations: list[ComplianceViolationOut]
+
+
+class ComplianceDeviceList(BaseModel):
+    items: list[ComplianceDeviceOut]
+    total: int
+    counts: dict[str, int]
+
+
+class ComplianceReportWeek(BaseModel):
+    # Monday, UTC.
+    week_start: date
+    compliant: int
+    drift: int
+    # Without a recent backup, or not checked yet.
+    unknown: int
+    # Share of all of them that comply; None without data.
+    percent: Optional[float] = None
+
+
+class ComplianceReport(BaseModel):
+    weeks: list[ComplianceReportWeek]

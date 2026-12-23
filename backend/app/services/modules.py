@@ -98,6 +98,7 @@ MODULES: dict[str, ModuleInfo] = {
             "compliance",
             "Compliance",
             "Compare device configurations against a golden configuration.",
+            requires=("config_backup",),
         ),
     )
 }
