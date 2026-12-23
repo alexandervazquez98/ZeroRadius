@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.22.0] - 2026-12-23
+
 > **Upgrade note:** migration `z0123f1` adds four nullable columns to
 > `nas_backup_status`.
 
