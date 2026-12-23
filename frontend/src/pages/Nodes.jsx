@@ -26,7 +26,7 @@ const STATUS = {
     red: { label: 'Unreachable', dot: '#DC2626', fg: 'text-red-700' },
 };
 
-const TH = 'px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase';
+const TH = 'px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase';
 
 const UPDATE_TONE = {
     'up to date': 'text-green-700',
@@ -88,7 +88,7 @@ const NodesPage = () => {
                     </p>
                 </div>
             ) : (
-                <div className="bg-white rounded-lg shadow overflow-hidden">
+                <div className="bg-white rounded-lg shadow overflow-x-auto">
                     <table className="min-w-full divide-y divide-gray-200">
                         <thead className="bg-gray-50">
                             <tr>
@@ -112,7 +112,7 @@ const NodesPage = () => {
                                 const first = when(n.first_seen_at);
                                 return (
                                     <tr key={n.node_name} data-testid="node-row">
-                                        <td className="px-6 py-4 whitespace-nowrap align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap align-top">
                                             <span
                                                 data-testid="node-status"
                                                 data-status={n.status}
@@ -133,7 +133,7 @@ const NodesPage = () => {
                                                 </ul>
                                             )}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap font-medium text-gray-900 align-top">
                                             <button
                                                 type="button"
                                                 aria-label={`Details for ${n.node_name}`}
@@ -143,11 +143,11 @@ const NodesPage = () => {
                                                 {n.node_name}
                                             </button>
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">{n.node_role}</td>
-                                        <td data-testid="node-version" className="px-6 py-4 whitespace-nowrap text-gray-700 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-700 align-top">{n.node_role}</td>
+                                        <td data-testid="node-version" className="px-3 py-4 whitespace-nowrap text-gray-700 align-top">
                                             {n.version || '—'}
                                         </td>
-                                        <td className="px-6 py-4 text-sm text-gray-700 align-top">
+                                        <td className="px-3 py-4 text-sm text-gray-700 align-top">
                                             {n.update && (
                                                 <div className="space-y-1">
                                                     <div
@@ -201,18 +201,18 @@ const NodesPage = () => {
                                         <td
                                             data-testid="node-last-heartbeat"
                                             title={sent ? sent.format('YYYY-MM-DD HH:mm:ss') : undefined}
-                                            className="px-6 py-4 whitespace-nowrap text-gray-500 align-top"
+                                            className="px-3 py-4 whitespace-nowrap text-gray-500 align-top"
                                         >
                                             {sent ? sent.fromNow() : '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 align-top">
                                             {n.replication_lag_seconds == null ? '—' : `${n.replication_lag_seconds} s`}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 align-top">
                                             {n.queue_backlog == null ? '—' : n.queue_backlog}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 align-top">{n.status_server}</td>
-                                        <td data-testid="node-backup" className="px-6 py-4 text-sm text-gray-500 align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 align-top">{n.status_server}</td>
+                                        <td data-testid="node-backup" className="px-3 py-4 text-sm text-gray-500 align-top">
                                             {n.backup ? (
                                                 <>
                                                     <div className={`whitespace-nowrap font-medium ${n.backup.alert ? 'text-amber-700' : 'text-green-700'}`}>
@@ -230,7 +230,7 @@ const NodesPage = () => {
                                                 </>
                                             ) : '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-500 text-xs align-top">
+                                        <td className="px-3 py-4 whitespace-nowrap text-gray-500 text-xs align-top">
                                             {first ? first.format('YYYY-MM-DD HH:mm') : '—'}
                                         </td>
                                     </tr>
