@@ -6,6 +6,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
+import dayjs from 'dayjs'
 import { server } from './mocks/server'
 import Compliance from '../pages/Compliance'
 
@@ -27,7 +28,8 @@ const drifted = device(1, {
   status: 'drift', outdated: true,
   violations: [
     { rule_id: 5, name: 'NTP server', expect: 'present', match: 'line', text: 'ntp server 192.0.2.1', line: null, since: '2026-12-19T10:00:00' },
-    { rule_id: 6, name: 'No telnet', expect: 'absent', match: 'pattern', text: '*telnet*', line: 'transport input telnet', since: '2026-12-19T10:00:00' },
+    { rule_id: 6, name: 'No telnet', expect: 'absent', match: 'pattern', text: '*telnet*', line: 'transport input telnet', since: '2026-12-19T10:00:00',
+      exception: { reason: 'Old line card', expires_at: '2027-01-01T00:00:00', created_by: 'ana', created_at: '2026-12-19T11:00:00' } },
   ],
 })
 const never = device(3, { status: 'no_data', commit: null, last_success_at: null, checked_at: null })
@@ -58,6 +60,8 @@ beforeEach(() => {
     http.post('/api/compliance/rules', save(rule, 201)),
     http.put('/api/compliance/rules/5', save(rule, 200)),
     http.delete('/api/compliance/rules/5', save(null, 204)),
+    http.put('/api/compliance/exceptions/1/5', save({}, 200)),
+    http.delete('/api/compliance/exceptions/1/6', save(null, 204)),
   )
 })
 
@@ -150,9 +154,34 @@ describe('Compliance', () => {
     await waitFor(() => expect(sent).toEqual([['DELETE', '/api/compliance/rules/5', null]]))
   })
 
+  it('accepts a deviation until the end of a day', async () => {
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'Accept deviation: NTP server' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Lab switch' } })
+    fireEvent.change(dialog.getByLabelText(/^Until/), { target: { value: '2027-02-03' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(sent).toEqual([['PUT', '/api/compliance/exceptions/1/5', {
+      reason: 'Lab switch', expires_at: dayjs('2027-02-03').endOf('day').toISOString(),
+    }]])
+  })
+
+  it('shows an exception and ends it after confirming', async () => {
+    await open()
+    expect(within(screen.getByTestId('device-1')).getByText(/by ana: Old line card/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'End exception: No telnet' }))
+    expect(sent).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'End exception' }))
+    await waitFor(() => expect(sent).toEqual([['DELETE', '/api/compliance/exceptions/1/6', null]]))
+  })
+
   it('is read-only for auditors', async () => {
     auth.role = 'auditor'
-    const row = within(await openRules())
+    await open()
+    expect(screen.queryByRole('button', { name: /exception|Accept/ })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Rules' }))
+    const row = within(await screen.findByTestId('rule-5'))
     expect(row.queryByRole('button')).toBeNull()
     expect(screen.queryByRole('button', { name: 'New rule' })).toBeNull()
     expect(within(screen.getByTestId('rule-6')).getByText('Off')).toBeInTheDocument()

@@ -42,7 +42,7 @@ The others are not read again.
 
 | Status | Meaning |
 |---|---|
-| `drift` | The last backup breaks at least one rule |
+| `drift` | The last backup breaks at least one rule without an exception |
 | `outdated` | It breaks no rule, but the backup is older than 24 h |
 | `no_data` | No configuration stored, or backups are off for the NAS |
 | `pending` | Not checked yet with the current rules, or Oxidized is not running |
@@ -60,7 +60,15 @@ device without a recent backup lowers it.
 
 ## 3. Exceptions
 
-_Pending (#273)._ Accepting a known deviation.
+An admin can accept that a device breaks a rule: **Accept** next to the broken
+rule, with a reason and an end date. The rule stays listed as accepted, but it
+does not count for the status, the notifications or the weekly report.
+
+- It covers one rule on one device.
+- When it ends, the device does not comply again, with a new warning in the bell.
+- It ends before its date when an admin ends it, or when the rule changes what it
+  asks for (category, model or line). A new name does not end it.
+- Setting and ending an exception is audited.
 
 ---
 

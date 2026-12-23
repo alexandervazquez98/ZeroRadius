@@ -532,6 +532,7 @@ CREATE TABLE IF NOT EXISTS compliance_results (
     `commit` VARCHAR(64) NOT NULL,
     rules_hash VARCHAR(64) NOT NULL,
     checked_at DATETIME(6) NOT NULL,        -- UTC
+    notified BOOLEAN NOT NULL,
     CONSTRAINT fk_compliance_results_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
@@ -544,6 +545,19 @@ CREATE TABLE IF NOT EXISTS compliance_violations (
     INDEX ix_compliance_violations_rule_id (rule_id),
     CONSTRAINT fk_compliance_violations_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE,
     CONSTRAINT fk_compliance_violations_rule FOREIGN KEY (rule_id) REFERENCES compliance_rules(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS compliance_exceptions (
+    nas_id INT NOT NULL,
+    rule_id INT NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+    expires_at DATETIME(6) NOT NULL,        -- UTC
+    created_by VARCHAR(50) NOT NULL,
+    created_at DATETIME(6) NOT NULL,        -- UTC
+    PRIMARY KEY (nas_id, rule_id),
+    INDEX ix_compliance_exceptions_rule_id (rule_id),
+    CONSTRAINT fk_compliance_exceptions_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE,
+    CONSTRAINT fk_compliance_exceptions_rule FOREIGN KEY (rule_id) REFERENCES compliance_rules(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS compliance_daily (

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models.models import (
     AppAuditLog,
     ComplianceDaily,
+    ComplianceException,
     ComplianceResult,
     ComplianceRule,
     ComplianceViolation,
@@ -28,7 +29,7 @@ HOUR = datetime.timedelta(hours=1)
 C1, C2 = "b" * 40, "c" * 40
 GOOD = "! Cisco IOS\nhostname sw\nntp server 192.0.2.1\ninterface Gi1\n  no shutdown\n"
 BAD = "! Cisco IOS\nhostname sw\nip http server\n"
-MODELS = (ComplianceViolation, ComplianceResult, ComplianceDaily, ComplianceRule, NasBackupStatus, NasManagement, Module)
+MODELS = (ComplianceException, ComplianceViolation, ComplianceResult, ComplianceDaily, ComplianceRule, NasBackupStatus, NasManagement, Module)
 
 
 def auth(token: str) -> dict:
@@ -296,6 +297,102 @@ async def test_many_devices_share_one_notification(maker, repo, category):
     (only,) = await notices(maker)
     assert only.title == "6 devices do not comply"
     assert only.message == "sw-1, sw-2, sw-3, sw-4, sw-5 and 1 more break rules of their category."
+
+
+# ── exceptions ────────────────────────────────────────────────────────────────
+
+
+async def accept(maker, nas_id, rule_id, until):
+    async with maker() as db:
+        await db.merge(ComplianceException(nas_id=nas_id, rule_id=rule_id, reason="r", expires_at=until,
+                                           created_by="t", created_at=NOW))
+        await db.commit()
+
+
+async def test_an_accepted_deviation_complies_until_it_ends(maker, repo, category):
+    rule_id = await add_rule(maker, category)
+    nas_id = await add_nas(maker, repo, category, config=BAD)
+    await compliance.evaluate(maker, NOW)
+    assert len(await notices(maker)) == 1
+    await accept(maker, nas_id, rule_id, NOW + 2 * HOUR)
+    assert (await states(maker, NOW + HOUR))["sw-1"] == ("compliant", [(rule_id, None)])
+    await compliance.evaluate(maker, NOW + HOUR)
+    assert len(await notices(maker)) == 1
+
+    assert (await states(maker, NOW + 2 * HOUR))["sw-1"][0] == "drift"
+    # Nothing is read again, and it is notified once.
+    assert await compliance.evaluate(maker, NOW + 2 * HOUR) == 0
+    await compliance.evaluate(maker, NOW + 3 * HOUR)
+    assert len(await notices(maker)) == 2
+
+
+async def test_an_exception_covers_only_its_rule_and_device(maker, repo, category):
+    first = await add_rule(maker, category)
+    await add_rule(maker, category, "banner x")
+    nas_id = await add_nas(maker, repo, category, 1, BAD)
+    await add_nas(maker, repo, category, 2, BAD)
+    await accept(maker, nas_id, first, NOW + HOUR)
+    await compliance.evaluate(maker, NOW)
+    assert {k: v[0] for k, v in (await states(maker)).items()} == {"sw-1": "drift", "sw-2": "drift"}
+    messages = [n.message for n in await notices(maker)]
+    assert "breaks 1 rule of" in messages[0] and "breaks 2 rules of" in messages[1]
+
+
+async def test_an_accepted_device_with_an_old_backup_is_outdated(maker, repo, category):
+    rule_id = await add_rule(maker, category)
+    nas_id = await add_nas(maker, repo, category, config=BAD, age=25 * HOUR)
+    await accept(maker, nas_id, rule_id, NOW + HOUR)
+    await compliance.evaluate(maker, NOW)
+    assert (await states(maker))["sw-1"][0] == "outdated"
+
+
+async def test_exception_api(async_client, admin_token, auditor_token, maker, repo, category):
+    rule_id = await add_rule(maker, category, name="NTP server")
+    nas_id = await add_nas(maker, repo, category, config=BAD)
+    await compliance.evaluate(maker)
+    path, headers = f"/compliance/exceptions/{nas_id}/{rule_id}", auth(admin_token)
+    end = (datetime.datetime.now(datetime.timezone.utc) + 24 * HOUR).replace(microsecond=0)
+    good = {"reason": " Lab switch ", "expires_at": end.isoformat()}
+
+    assert (await async_client.put(path, json=good, headers=auth(auditor_token))).status_code == 403
+    assert (await async_client.delete(path, headers=auth(auditor_token))).status_code == 403
+    for wrong in ({**good, "reason": " "}, {**good, "expires_at": "2020-01-01T00:00:00Z"}, {"reason": "x"}):
+        assert (await async_client.put(path, json=wrong, headers=headers)).status_code == 422
+    assert (await async_client.put(f"/compliance/exceptions/{nas_id}/999999", json=good, headers=headers)).status_code == 404
+
+    saved = await async_client.put(path, json=good, headers=headers)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["reason"], saved.json()["expires_at"]) == ("Lab switch", end.replace(tzinfo=None).isoformat())
+    assert (await async_client.put(path, json={**good, "reason": "Other"}, headers=headers)).status_code == 200
+
+    (device,) = (await async_client.get("/compliance/devices", headers=headers)).json()["items"]
+    assert device["status"] != "drift"
+    assert device["violations"][0]["exception"]["reason"] == "Other"
+
+    assert (await async_client.delete(path, headers=headers)).status_code == 204
+    assert (await async_client.delete(path, headers=headers)).status_code == 404
+    (device,) = (await async_client.get("/compliance/devices", headers=headers)).json()["items"]
+    assert (device["status"], device["violations"][0]["exception"]) == ("drift", None)
+    async with maker() as db:
+        rows = (await db.execute(
+            select(AppAuditLog).where(AppAuditLog.table_affected == "compliance_exceptions").order_by(AppAuditLog.id)
+        )).scalars().all()
+    assert [(r.action, r.target_user) for r in rows[-3:]] == [
+        ("compliance_exception_set", "sw-1"), ("compliance_exception_set", "sw-1"), ("compliance_exception_end", "sw-1")]
+    assert '"Lab switch"' in rows[-2].old_value and '"Other"' in rows[-2].new_value
+
+
+@pytest.mark.parametrize("change,kept", [({"name": "Renamed"}, True), ({"text": "ntp server 192.0.2.9"}, False)])
+async def test_an_exception_ends_when_the_rule_asks_for_something_else(
+    async_client, admin_token, maker, repo, category, change, kept
+):
+    rule_id = await add_rule(maker, category)
+    nas_id = await add_nas(maker, repo, category, config=BAD)
+    await accept(maker, nas_id, rule_id, NOW + HOUR)
+    data = {**body(category), "model": None, "text": "ntp server 192.0.2.1", **change}
+    assert (await async_client.put(f"/compliance/rules/{rule_id}", json=data, headers=auth(admin_token))).status_code == 200
+    async with maker() as db:
+        assert (await db.get(ComplianceException, (nas_id, rule_id)) is not None) is kept
 
 
 # ── report ────────────────────────────────────────────────────────────────────

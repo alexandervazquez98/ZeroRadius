@@ -15,8 +15,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Compliance exceptions** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): an admin accepts that a device breaks a rule, with a reason and an end date. Until then the rule does not count for that device.
 - **Compliance page** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): the devices that do not comply with the rules they break, the rules of each NAS category, and the share of devices that comply per week. Auditors have read access.
-- **Compliance rules in the API** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): with the **Compliance** module on, the last backup of each NAS is compared with the rules of its category (lines that must or must not exist, exact or with `*`). Devices that break a rule are listed with it, and one that stops complying adds a warning to the notification bell. Migration `b0123f3` adds four tables.
+- **Compliance rules in the API** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): with the **Compliance** module on, the last backup of each NAS is compared with the rules of its category (lines that must or must not exist, exact or with `*`). Devices that break a rule are listed with it, and one that stops complying adds a warning to the notification bell. Migration `b0123f3` adds five tables.
 
 ### Changed
 

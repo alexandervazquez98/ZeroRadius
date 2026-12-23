@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
     ComplianceDaily,
+    ComplianceException,
     ComplianceResult,
     ComplianceRule,
     ComplianceViolation,
@@ -136,6 +137,12 @@ class Device:
     result: Optional[ComplianceResult]
     outdated: bool = False
     violations: list[ComplianceViolation] = field(default_factory=list)
+    # Accepted deviations that have not ended, by rule.
+    exceptions: dict[int, ComplianceException] = field(default_factory=dict)
+
+    @property
+    def open_violations(self) -> list[ComplianceViolation]:
+        return [v for v in self.violations if v.rule_id not in self.exceptions]
 
     @property
     def current(self) -> bool:
@@ -151,7 +158,7 @@ class Device:
             return "no_data"
         if not self.current:
             return "pending"
-        if self.violations:
+        if self.open_violations:
             return "drift"
         return "outdated" if self.outdated else "compliant"
 
@@ -190,6 +197,10 @@ async def load_devices(db: AsyncSession, now: datetime.datetime) -> list[Device]
         device = devices.get(violation.nas_id)
         if device is not None and device.current:
             device.violations.append(violation)
+    active = select(ComplianceException).where(ComplianceException.expires_at > now)
+    for exception in (await db.execute(active)).scalars():
+        if exception.nas_id in devices:
+            devices[exception.nas_id].exceptions[exception.rule_id] = exception
     return list(devices.values())
 
 
@@ -205,9 +216,8 @@ def count_statuses(devices: Iterable[Device]) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-async def _store(maker, device: Device, broken: dict[int, Optional[str]], now: datetime.datetime) -> bool:
-    """Save the result of one NAS. True when it complied, or had no result,
-    and now breaks a rule."""
+async def _store(maker, device: Device, broken: dict[int, Optional[str]], now: datetime.datetime) -> None:
+    """Save the result of one NAS."""
     nas_id = device.nas.id
     async with maker() as db:
         before = {
@@ -226,16 +236,25 @@ async def _store(maker, device: Device, broken: dict[int, Optional[str]], now: d
                 db.add(ComplianceViolation(nas_id=nas_id, rule_id=rule_id, line=line, since=now))
         result = await db.get(ComplianceResult, nas_id)
         if result is None:
-            result = ComplianceResult(nas_id=nas_id)
+            result = ComplianceResult(nas_id=nas_id, notified=False)
             db.add(result)
         result.commit = device.commit
         result.rules_hash = device.rules_hash
         result.checked_at = now
         await db.commit()
-    return bool(broken) and not before
 
 
-async def _notify(db: AsyncSession, drifted: list[tuple[Device, int]], now: datetime.datetime) -> None:
+async def _notify(db: AsyncSession, devices: Iterable[Device], now: datetime.datetime) -> None:
+    """One notification per device while it does not comply, also when it is an
+    exception that ended. ``notified`` is cleared once it complies."""
+    drifted = []
+    for device in devices:
+        if not device.current:
+            continue
+        drift = bool(device.open_violations)
+        if drift and not device.result.notified:
+            drifted.append((device, len(device.open_violations)))
+        device.result.notified = drift
     if len(drifted) > MAX_SINGLE_NOTIFICATIONS:
         names = ", ".join(nas_label(d.nas) for d, _ in drifted[:MAX_SINGLE_NOTIFICATIONS])
         await add_notification(
@@ -261,9 +280,9 @@ async def _notify(db: AsyncSession, drifted: list[tuple[Device, int]], now: date
         )
 
 
-async def _snapshot(db: AsyncSession, now: datetime.datetime) -> None:
+async def _snapshot(db: AsyncSession, devices: Iterable[Device], now: datetime.datetime) -> None:
     """The counts of today, for the weekly report: its last pass stays."""
-    counts = count_statuses(await load_devices(db, now))
+    counts = count_statuses(devices)
     values = {
         "compliant": counts["compliant"],
         "drift": counts["drift"],
@@ -285,12 +304,15 @@ async def evaluate(maker, now: Optional[datetime.datetime] = None) -> int:
     now = now or naive_utc()
     async with maker() as db:
         devices = await load_devices(db, now)
-        # Results of NAS that no rule applies to any more.
-        known = [d.nas.id for d in devices]
-        for model in (ComplianceViolation, ComplianceResult):
-            await db.execute(delete(model).where(model.nas_id.not_in(known)))
-        await db.commit()
-    checked, failed, drifted = 0, 0, []
+        # Results of NAS that no rule applies to any more. Read first: a DELETE
+        # on every pass would lock the tables that the API writes.
+        known = {d.nas.id for d in devices}
+        gone = [n for n in (await db.execute(select(ComplianceResult.nas_id))).scalars() if n not in known]
+        if gone:
+            for model in (ComplianceViolation, ComplianceResult):
+                await db.execute(delete(model).where(model.nas_id.in_(gone)))
+            await db.commit()
+    checked = failed = 0
     for device in devices:
         if device.commit is None or device.current:
             continue
@@ -298,8 +320,7 @@ async def evaluate(maker, now: Optional[datetime.datetime] = None) -> int:
             broken = await asyncio.to_thread(
                 lambda d=device: check(d.rules, config_history.repo.show(node_name(d.nas.id), d.commit))
             )
-            if await _store(maker, device, broken, now):
-                drifted.append((device, len(broken)))
+            await _store(maker, device, broken, now)
             checked += 1
         except config_history.OxidizedNotRunning:
             break  # starting or stopped: the rest stays pending until the next pass
@@ -311,8 +332,9 @@ async def evaluate(maker, now: Optional[datetime.datetime] = None) -> int:
     if failed:
         logger.warning("Compliance: %d NAS could not be checked; retrying on the next pass.", failed)
     async with maker() as db:
-        await _notify(db, drifted, now)
-        await _snapshot(db, now)
+        devices = await load_devices(db, now)
+        await _notify(db, devices, now)
+        await _snapshot(db, devices, now)
         await db.commit()
     return checked
 

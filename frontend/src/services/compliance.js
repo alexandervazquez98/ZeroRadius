@@ -7,6 +7,9 @@ const ComplianceService = {
   createRule: async (rule) => (await api.post('/compliance/rules', rule)).data,
   updateRule: async (id, rule) => (await api.put(`/compliance/rules/${id}`, rule)).data,
   deleteRule: async (id) => { await api.delete(`/compliance/rules/${id}`); },
+  setException: async (nasId, ruleId, exception) =>
+    (await api.put(`/compliance/exceptions/${nasId}/${ruleId}`, exception)).data,
+  endException: async (nasId, ruleId) => { await api.delete(`/compliance/exceptions/${nasId}/${ruleId}`); },
   listCategories: async () => (await api.get('/nas-categories')).data,
 };
 

@@ -13,7 +13,8 @@ export const STATUSES = {
 
 const HEADS = ['NAS', 'Category', 'Status', 'Broken rules', 'Last backup', ''];
 
-function Violation({ violation }) {
+function Violation({ violation, canWrite, onAccept, onEnd }) {
+    const { exception } = violation;
     return (
         <li>
             <span className="font-medium text-slate-800">{violation.name}</span>
@@ -22,11 +23,21 @@ function Violation({ violation }) {
             {violation.line && violation.match === 'pattern' && (
                 <span className="block text-xs text-slate-600">Found <code className="rounded bg-rose-50 px-1 break-all">{violation.line}</code></span>
             )}
+            {exception && (
+                <span className="block text-xs text-slate-600">
+                    <span className="rounded-full bg-slate-200 px-2 py-0.5 text-slate-700">Accepted</span>{' '}
+                    until <LocalTime value={exception.expires_at} /> by {exception.created_by}: {exception.reason}
+                </span>
+            )}
+            {canWrite && (
+                <button type="button" onClick={exception ? onEnd : onAccept} aria-label={`${exception ? 'End exception' : 'Accept deviation'}: ${violation.name}`}
+                    className="text-xs text-blue-600 hover:underline">{exception ? 'End exception' : 'Accept'}</button>
+            )}
         </li>
     );
 }
 
-export default function DevicesTable({ items, emptyText }) {
+export default function DevicesTable({ items, emptyText, canWrite, onAccept, onEnd }) {
     return (
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full text-sm">
@@ -51,7 +62,9 @@ export default function DevicesTable({ items, emptyText }) {
                                 </td>
                                 <td className="px-4 py-3">
                                     {d.violations.length > 0
-                                        ? <ul className="space-y-2">{d.violations.map((v) => <Violation key={v.rule_id} violation={v} />)}</ul>
+                                        ? <ul className="space-y-2">{d.violations.map((v) => (
+                                            <Violation key={v.rule_id} violation={v} canWrite={canWrite} onAccept={() => onAccept(d, v)} onEnd={() => onEnd(d, v)} />
+                                        ))}</ul>
                                         : <span className="text-slate-400">—</span>}
                                 </td>
                                 <td className="px-4 py-3">
