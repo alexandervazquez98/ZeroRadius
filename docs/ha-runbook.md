@@ -92,8 +92,13 @@ are written to whichever node `DB_PRIMARY_HOST` points to once it is back.
 
    ```bash
    ./scripts/ha/promote.sh
+   ./scripts/backup/restore-files.sh --apply   # keys and files of the old primary; asks for the recovery key
    ./scripts/start.sh up -d --no-recreate   # adds the panel, backend and backups
    ```
+
+   Skip `restore-files.sh` if no recovery key was ever created
+   ([backup-runbook.md](backup-runbook.md#server-files)); then set `ZR_VAULT_KEY`
+   by hand.
 
    `promote.sh` first applies everything the replica received, then stops
    replication, makes the database writable, creates the replication user and

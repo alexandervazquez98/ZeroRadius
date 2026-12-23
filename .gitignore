@@ -11,6 +11,8 @@
 .update-agent/
 !.env.example
 !.env.test.example
+# Decrypted by scripts/backup/restore-files.sh: passwords and keys (#335)
+/recovered-files-*/
 # Host-specific compose overrides (e.g. an HA primary publishing MariaDB)
 docker-compose.override.yml
 

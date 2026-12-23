@@ -8,7 +8,8 @@ state (backup_status.get_backup_status) into notifications:
   end, duration and size, or `error` "Full backup failed" with the error;
 - each transition of the backup status to alert: one `warning`;
 - each transition to alert of the backups of a node (#335): one `warning` per
-  node, from the report in its heartbeat.
+  node, from the report in its heartbeat;
+- each transition to alert of the encrypted copy of the server files (#335).
 
 Every notification carries a dedup_key naming the event that produced it, and
 the column is unique, so a restarted backend or a second worker that sees the
@@ -35,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.models import Notification
 from app.services.backup_status import BackupRun, BackupStatus
 from app.services.node_backup import notify_reasons
+from app.services.server_files import ServerFilesStatus
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +119,17 @@ class BackupWatcher:
                 ))
             else:
                 await self._close_alert(key)
+
+    async def check_server_files(self, status: ServerFilesStatus) -> None:
+        """Encrypted copy of the server files (#335)."""
+        key = "backup:server-files"
+        if status.alert:
+            await self._create(dict(
+                level="warning", title="Server files copy", dedup_key=f"{key}:open",
+                message="; ".join(status.reasons),
+            ))
+        else:
+            await self._close_alert(key)
 
     async def _close_alert(self, key: str) -> None:
         open_key = f"{key}:open"

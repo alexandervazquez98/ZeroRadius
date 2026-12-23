@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     Integer,
     BigInteger,
+    LargeBinary,
     Boolean,
     String,
     DateTime,
@@ -19,7 +20,7 @@ from sqlalchemy import (
     text,
     event,
 )
-from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMTEXT
+from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMBLOB, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import func
 from sqlalchemy.schema import FetchedValue
@@ -659,6 +660,52 @@ class HaBeacon(Base):
     # Primary clock, UTC.
     beat_at: Mapped[datetime.datetime] = mapped_column(
         MySQLDATETIME(fsp=6), nullable=False
+    )
+
+
+# Encrypted copies of the server files (#335), written by zr-backup.sh. The
+# recovery key itself is never stored: only its public half (certificate).
+class ServerFileKey(Base):
+    __tablename__ = "server_file_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # base64 DER on one line.
+    certificate: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class ServerFileCopy(Base):
+    __tablename__ = "server_file_copies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key_id: Mapped[int] = mapped_column(
+        ForeignKey("server_file_keys.id", name="fk_server_file_copies_key"), nullable=False
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
+    node_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class ServerFileChunk(Base):
+    __tablename__ = "server_file_chunks"
+
+    copy_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "server_file_copies.id", name="fk_server_file_chunks_copy", ondelete="CASCADE"
+        ),
+        primary_key=True,
+        autoincrement=False,
+    )
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    data: Mapped[bytes] = mapped_column(
+        LargeBinary().with_variant(MEDIUMBLOB, "mysql", "mariadb"), nullable=False
     )
 
 

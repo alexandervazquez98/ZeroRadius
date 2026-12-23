@@ -85,6 +85,7 @@ override is added when `NODE_ROLE=replica`.
 | `BACKUP_DIR` | Host directory for backups (§6.4), mounted from another machine (NFS/SMB). Default `./backups`. | `docker-compose.yml` → `backup` |
 | `BACKUP_TIME` | Daily full backup time, `HH:MM` UTC. Default `02:30`. | `scripts/backup/zr-backup.sh` |
 | `BACKUP_RETENTION_DAYS` | Days of full backups (and their binlogs) kept; the newest is never deleted. Default `7`. | same |
+| `SERVER_FILES_MAX_MB` | Largest encrypted copy of the server files, in MB; a larger one is not stored and the panel warns. Default `50`. See [backup-runbook.md](backup-runbook.md#server-files). | same |
 | `BACKUP_BINLOG_INTERVAL` | Seconds between binlog copies: the most changes lost if the primary's disk is lost. Default `300`. | same |
 | `BACKUP_MAX_AGE_HOURS` | Panel alert when the last successful full backup is older. Default `26`. | `app/services/backup_status.py` |
 | `BACKUP_BINLOG_MAX_AGE_MINUTES` | Panel alert when binlogs were not copied for longer. Default `30`. | same |

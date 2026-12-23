@@ -208,7 +208,7 @@ services:
       NODE_NAME: "${NODE_NAME:-node-1}"
       # Raise it when zr-backup.sh changes: Compose does not recreate a container
       # for a mounted script, and an update would leave the old one running.
-      BACKUP_SCRIPT_REVISION: "335.1"
+      BACKUP_SCRIPT_REVISION: "335.2"
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
     volumes:
       - ./scripts/backup/zr-backup.sh:/usr/local/bin/zr-backup.sh:ro
@@ -216,6 +216,11 @@ services:
       - db_data:/var/lib/mysql:ro
       - ${BACKUP_DIR:-./backups}:/backups
       - backup_state:/var/lib/zr-backup
+      # What the encrypted copy of the server files reads (#335). The directory,
+      # not .env itself: an edited .env is a new file that a file mount misses.
+      - ./:/zr-files/server:ro
+      - oxidized_data:/zr-files/oxidized:ro
+      - radius_certs:/zr-files/radius-certs:ro
     depends_on:
       db:
         condition: service_healthy

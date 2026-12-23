@@ -165,7 +165,8 @@ Profiles and management data replicate to every node with the database; the
 key does not. Only the primary uses credentials (backups and rotation run
 there), so the key is needed on the primary. **Copy `ZR_VAULT_KEY` to every
 replica that may be promoted**, or set it right after a promotion, before
-enabling backups again.
+enabling backups again: `scripts/backup/restore-files.sh --apply` recovers it from
+the [encrypted copy of the server files](../backup-runbook.md#server-files).
 
 ---
 

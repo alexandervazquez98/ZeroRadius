@@ -329,6 +329,33 @@ CREATE TABLE IF NOT EXISTS ha_beacon (
     beat_at DATETIME(6) NOT NULL            -- primary clock, UTC
 ) ENGINE=InnoDB;
 
+-- Encrypted copies of the server files (#335): what a database backup does not
+-- hold (.env, certificates, configuration history). Only the recovery key, which
+-- is never stored, opens them. Written by scripts/backup/zr-backup.sh.
+CREATE TABLE IF NOT EXISTS server_file_keys (
+    id INT AUTO_INCREMENT PRIMARY KEY,      -- the newest one is in use
+    certificate TEXT NOT NULL,              -- public half, base64 DER on one line
+    fingerprint VARCHAR(16) NOT NULL,
+    created_at DATETIME(6) NOT NULL,        -- UTC
+    created_by VARCHAR(64) NOT NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS server_file_copies (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    key_id INT NOT NULL,
+    created_at DATETIME(6) NOT NULL,        -- UTC
+    node_name VARCHAR(64) NOT NULL,
+    size_bytes BIGINT NOT NULL,
+    sha256 VARCHAR(64) NOT NULL,            -- of the encrypted copy
+    CONSTRAINT fk_server_file_copies_key FOREIGN KEY (key_id) REFERENCES server_file_keys(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS server_file_chunks (
+    copy_id INT NOT NULL,
+    seq INT NOT NULL,
+    data MEDIUMBLOB NOT NULL,
+    PRIMARY KEY (copy_id, seq),
+    CONSTRAINT fk_server_file_chunks_copy FOREIGN KEY (copy_id) REFERENCES server_file_copies(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- Global notifications (#197): created by the primary's backend; acknowledging
 -- marks one read for every admin.
 CREATE TABLE IF NOT EXISTS notifications (

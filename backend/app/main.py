@@ -609,6 +609,7 @@ async def _backup_watch_loop() -> None:
     from app.models.models import NodeHeartbeat
     from app.services.backup_status import get_backup_status
     from app.services.notifications import WATCH_INTERVAL_SECONDS, BackupWatcher
+    from app.services.server_files import get_status
 
     watcher = BackupWatcher(SessionLocal)
     while True:
@@ -617,7 +618,9 @@ async def _backup_watch_loop() -> None:
             await watcher.check(await asyncio.to_thread(get_backup_status))
             async with SessionLocal() as db:  # type: ignore[attr-defined]
                 rows = list((await db.execute(select(NodeHeartbeat))).scalars())
+                files = await get_status(db)
             await watcher.check_nodes(rows)
+            await watcher.check_server_files(files)
         except Exception as exc:  # pragma: no cover
             logger.error("Backup notification job error: %s", exc)
 
