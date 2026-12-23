@@ -908,6 +908,16 @@ class NasBackupStatus(Base):
     )
     # Git commit of the last stored change.
     last_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # UTC. NULL for a commit stored before #342, which is never shown as new.
+    last_commit_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+    # The commit someone last acknowledged or read, for everyone (#342).
+    acked_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    acked_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    acked_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
 
 
 # Automation engine (#274): one row per Ansible run. Never holds credentials;

@@ -127,6 +127,59 @@ describe('ConfigBackup', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Module config_backup is disabled')
   })
 
+  it('marks only the rows with a new configuration, also when stale', async () => {
+    const changed = { is_new: true, last_commit_at: '2026-12-20T09:00:00' }
+    server.use(http.get('/api/config-backup/status', () => HttpResponse.json(respond({
+      items: [row(changed), row({ ...changed, nas_id: 2, shortname: 'sw-old', stale: true }), row({ nas_id: 3, shortname: 'sw-same', is_new: false })],
+    }))))
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    await screen.findByText('sw-core')
+    for (const name of ['sw-core', 'sw-old']) {
+      expect(rowOf(name)).toHaveAttribute('data-new', 'true')
+      expect(within(rowOf(name)).getByText(/^New/)).toHaveAttribute('title', '2026-12-20 09:00:00 UTC')
+    }
+    expect(within(rowOf('sw-old')).getByText('Stale')).toBeInTheDocument()
+    expect(rowOf('sw-same')).not.toHaveAttribute('data-new')
+    expect(within(rowOf('sw-same')).queryByRole('button', { name: /^ACK/ })).toBeNull()
+  })
+
+  it('ACK sends the commit on screen and reloads the table', async () => {
+    let isNew = true
+    let body
+    server.use(
+      http.get('/api/config-backup/status', () => HttpResponse.json(respond({
+        items: [row({ is_new: isNew, last_commit_at: '2026-12-20T09:00:00' })],
+      }))),
+      http.post('/api/config-backup/nas/1/ack', async ({ request }) => {
+        body = await request.json()
+        isNew = false
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'ACK sw-core' }))
+    await waitFor(() => expect(rowOf('sw-core')).not.toHaveAttribute('data-new'))
+    expect(body).toEqual({ commit: 'abcdef1234567890' })
+  })
+
+  it('shows why an ACK was refused and the newer configuration', async () => {
+    let commit = 'abcdef1234567890'
+    server.use(
+      http.get('/api/config-backup/status', () => HttpResponse.json(respond({
+        items: [row({ is_new: true, last_commit: commit, last_commit_at: '2026-12-20T09:00:00' })],
+      }))),
+      http.post('/api/config-backup/nas/1/ack', () => {
+        commit = '1234567890abcdef'
+        return HttpResponse.json({ detail: 'A newer configuration was stored' }, { status: 409 })
+      }),
+    )
+    render(<MemoryRouter><ConfigBackup /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'ACK sw-core' }))
+    expect(await screen.findByText('12345678')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('A newer configuration was stored')
+    expect(rowOf('sw-core')).toHaveAttribute('data-new', 'true')
+  })
+
   it('nav item is shown only when config_backup is enabled', () => {
     const items = [{ name: 'Config Backup', path: '/config-backup', allowedRoles: ['superadmin', 'admin'], module: 'config_backup' }]
     const hasRole = (roles) => roles.includes('admin')

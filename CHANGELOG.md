@@ -11,6 +11,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+> **Upgrade note:** migration `z0123f1` adds four nullable columns to
+> `nas_backup_status`.
+
+### Added
+
+- **New configurations stand out in Config Backup** ([#342](https://github.com/alexandervazquez98/ZeroRadius/issues/342)): a NAS whose configuration changed has a green glow around its row and a **New** label with the time. It stays until someone selects **ACK** or reads that version, and then turns off for everyone.
+
 ---
 
 ## [v1.21.0] - 2026-12-23

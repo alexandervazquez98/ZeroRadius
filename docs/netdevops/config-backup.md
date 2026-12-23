@@ -94,6 +94,14 @@ page: NAS name and address, category, status, last error and commit (its first 4
 and superadmins it also matches the management data: vendor, model, management
 IP, protocol, port and credential profile.
 
+A NAS with a **new configuration** has a green glow around its row
+and a **New** label with the time it was stored. It stays until someone selects
+**ACK** or reads that version (view, compare or download); that turns it off for
+everyone. Reading an older version does not. The next stored change turns it on
+again. The database keeps who acknowledged the last one and when
+(`nas_backup_status`), and **ACK** is also written to the audit log
+(`config_ack`). Configurations stored before the upgrade are not shown as new.
+
 ### Pushing the repository to a remote
 
 Optional. Set `OXIDIZED_GIT_REMOTE` (for example

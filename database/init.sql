@@ -459,6 +459,10 @@ CREATE TABLE IF NOT EXISTS nas_backup_status (
     last_error VARCHAR(255) NULL,
     failing_since DATETIME(6) NULL,        -- UTC, first failure since the last success (#269)
     last_commit VARCHAR(64) NULL,
+    last_commit_at DATETIME(6) NULL,        -- UTC (#342)
+    acked_commit VARCHAR(64) NULL,          -- last commit acknowledged or read
+    acked_by VARCHAR(50) NULL,
+    acked_at DATETIME(6) NULL,              -- UTC
     CONSTRAINT fk_nas_backup_status_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
