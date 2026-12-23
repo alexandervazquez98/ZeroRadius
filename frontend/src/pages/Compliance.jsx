@@ -6,6 +6,7 @@ import useDebouncedSearch from '../hooks/useDebouncedSearch';
 import ComplianceService from '../services/compliance';
 import { errorDetail } from '../services/configBackup';
 import DevicesTable, { STATUSES } from '../components/compliance/DevicesTable';
+import ExceptionForm from '../components/compliance/ExceptionForm';
 import RuleForm from '../components/compliance/RuleForm';
 import RulesTable from '../components/compliance/RulesTable';
 import WeeklyReport from '../components/compliance/WeeklyReport';
@@ -29,6 +30,7 @@ function Compliance() {
     const [rules, setRules] = useState(null);
     const [error, setError] = useState(null);
     const [editing, setEditing] = useState(null); // {} for a new rule
+    const [accepting, setAccepting] = useState(null); // { device, violation }
     const { ask, confirmDialog } = useConfirm();
     const lastRequest = useRef(0);
 
@@ -53,20 +55,29 @@ function Compliance() {
 
     useEffect(() => { load(); }, [load]);
 
+    const run = async (action, fallback) => {
+        let failure = null;
+        try {
+            await action();
+        } catch (err) {
+            failure = errorDetail(err, fallback);
+        }
+        await load(); // clears the error, so it is set after
+        if (failure) setError(failure);
+    };
+
     const remove = (rule) => ask({
         title: `Delete rule ${rule.name}`,
-        body: 'Devices are no longer checked against it, and what it found is deleted. To stop checking it for a while, edit it instead.',
+        body: 'Devices are no longer checked against it, and what it found and its exceptions are deleted. To stop checking it for a while, edit it instead.',
         confirmLabel: 'Delete rule',
-        onConfirm: async () => {
-            let failure = null;
-            try {
-                await ComplianceService.deleteRule(rule.id);
-            } catch (err) {
-                failure = errorDetail(err, 'Could not delete the rule');
-            }
-            await load(); // clears the error, so it is set after
-            if (failure) setError(failure);
-        },
+        onConfirm: () => run(() => ComplianceService.deleteRule(rule.id), 'Could not delete the rule'),
+    });
+
+    const endException = (device, violation) => ask({
+        title: `End exception of ${device.shortname || device.nasname}`,
+        body: `The rule ${violation.name} counts again for this device.`,
+        confirmLabel: 'End exception',
+        onConfirm: () => run(() => ComplianceService.endException(device.nas_id, violation.rule_id), 'Could not end the exception'),
     });
 
     const pages = devices ? Math.max(1, Math.ceil(devices.total / PAGE_SIZE)) : 1;
@@ -120,7 +131,8 @@ function Compliance() {
                     </div>
                     {devices && (
                         <>
-                            <DevicesTable items={devices.items} emptyText={emptyText} />
+                            <DevicesTable items={devices.items} emptyText={emptyText} canWrite={canWrite}
+                                onAccept={(device, violation) => setAccepting({ device, violation })} onEnd={endException} />
                             <div className="flex items-center gap-3 text-sm text-slate-600">
                                 <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="px-3 py-1 rounded bg-slate-100 disabled:opacity-50">Previous</button>
                                 <span>Page {page + 1} of {pages}</span>
@@ -134,6 +146,9 @@ function Compliance() {
         </div>
         {editing && (
             <RuleForm rule={editing.id ? editing : null} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />
+        )}
+        {accepting && (
+            <ExceptionForm {...accepting} onClose={() => setAccepting(null)} onSaved={() => { setAccepting(null); load(); }} />
         )}
         {confirmDialog}
         </>

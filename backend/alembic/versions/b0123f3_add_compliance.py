@@ -52,6 +52,7 @@ def upgrade() -> None:
             sa.Column("commit", sa.String(64), nullable=False),
             sa.Column("rules_hash", sa.String(64), nullable=False),
             sa.Column("checked_at", UTC, nullable=False),
+            sa.Column("notified", sa.Boolean(), nullable=False),
             sa.ForeignKeyConstraint(
                 ["nas_id"], ["nas.id"], name="fk_compliance_results_nas", ondelete="CASCADE"
             ),
@@ -73,6 +74,24 @@ def upgrade() -> None:
             ),
             mysql_engine="InnoDB",
         )
+    if "compliance_exceptions" not in existing:
+        op.create_table(
+            "compliance_exceptions",
+            sa.Column("nas_id", sa.Integer(), primary_key=True, autoincrement=False),
+            sa.Column("rule_id", sa.Integer(), primary_key=True, autoincrement=False),
+            sa.Column("reason", sa.String(500), nullable=False),
+            sa.Column("expires_at", UTC, nullable=False),
+            sa.Column("created_by", sa.String(50), nullable=False),
+            sa.Column("created_at", UTC, nullable=False),
+            sa.Index("ix_compliance_exceptions_rule_id", "rule_id"),
+            sa.ForeignKeyConstraint(
+                ["nas_id"], ["nas.id"], name="fk_compliance_exceptions_nas", ondelete="CASCADE"
+            ),
+            sa.ForeignKeyConstraint(
+                ["rule_id"], ["compliance_rules.id"], name="fk_compliance_exceptions_rule", ondelete="CASCADE"
+            ),
+            mysql_engine="InnoDB",
+        )
     if "compliance_daily" not in existing:
         op.create_table(
             "compliance_daily",
@@ -86,6 +105,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     existing = set(inspect(op.get_bind()).get_table_names())
-    for table in ("compliance_violations", "compliance_results", "compliance_daily", "compliance_rules"):
+    for table in (
+        "compliance_exceptions", "compliance_violations", "compliance_results", "compliance_daily", "compliance_rules",
+    ):
         if table in existing:
             op.drop_table(table)

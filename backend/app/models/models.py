@@ -1144,6 +1144,8 @@ class ComplianceResult(Base):
     rules_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     # UTC.
     checked_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    # The bell already says that it does not comply.
+    notified: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
 # A rule broken by a NAS on its last check.
@@ -1161,6 +1163,24 @@ class ComplianceViolation(Base):
     line: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     # UTC. First check that found it.
     since: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
+# A deviation accepted until a date: the NAS may break the rule.
+class ComplianceException(Base):
+    __tablename__ = "compliance_exceptions"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    rule_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("compliance_rules.id", ondelete="CASCADE"), primary_key=True,
+        autoincrement=False, index=True,
+    )
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    # UTC.
+    expires_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
 
 
 # How many NAS complied at the end of each day (UTC), for the weekly report.

@@ -1422,6 +1422,34 @@ class ComplianceRuleOut(BaseModel):
     updated_at: datetime
 
 
+class ComplianceExceptionIn(BaseModel):
+    reason: str = Field(max_length=500)
+    expires_at: datetime
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_required(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("reason is required")
+        return value
+
+    @field_validator("expires_at")
+    @classmethod
+    def _to_naive_utc(cls, value: datetime) -> datetime:
+        # Stored as naive UTC; a value without offset is already UTC.
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+
+class ComplianceExceptionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reason: str
+    expires_at: datetime
+    created_by: str
+    created_at: datetime
+
+
 class ComplianceViolationOut(BaseModel):
     rule_id: int
     name: str
@@ -1431,6 +1459,8 @@ class ComplianceViolationOut(BaseModel):
     # The forbidden line found; None when a required line is missing.
     line: Optional[str] = None
     since: datetime
+    # The deviation is accepted and does not count.
+    exception: Optional[ComplianceExceptionOut] = None
 
 
 class ComplianceDeviceOut(BaseModel):
