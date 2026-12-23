@@ -190,7 +190,7 @@ async def oxidized_event(
             await config_history.notify_changed(db, nas, commitref)
     await db.commit()
     if stored is not None:
-        await change_control.reconcile(db, [stored])
+        await change_control.reconcile_new_commit(db, nas, stored)
     return Response(status_code=204)
 
 

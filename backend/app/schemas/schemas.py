@@ -1353,3 +1353,17 @@ class ConfigCommitList(BaseModel):
 
 class CommitLinkRequest(BaseModel):
     change_id: int
+
+
+class ChangeReportWeek(BaseModel):
+    # Monday, UTC.
+    week_start: date
+    total: int
+    registered: int
+    # None without changes.
+    percent: Optional[float] = None
+
+
+class ChangeReport(BaseModel):
+    target_percent: int
+    weeks: list[ChangeReportWeek]

@@ -23,6 +23,7 @@ from app.schemas.schemas import (
     ChangeRecordCreate,
     ChangeRecordList,
     ChangeRecordOut,
+    ChangeReport,
     CommitLinkRequest,
     ConfigCommitList,
     ConfigCommitOut,
@@ -83,14 +84,24 @@ async def _records_out(db: AsyncSession, records: Sequence[ChangeRecord]) -> lis
 @router.get("", response_model=ChangeRecordList)
 async def list_changes(
     q: Optional[str] = Query(None, max_length=128),
+    nas_id: Optional[int] = None,
+    active: Optional[bool] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(*READERS),
 ):
     """Change records, latest window first. ``q`` searches reason, ticket,
-    type, author and NAS name."""
+    type, author and NAS name; ``active`` false keeps the cancelled ones."""
     base = select(ChangeRecord)
+    if nas_id is not None:
+        base = base.where(
+            ChangeRecord.id.in_(select(ChangeRecordNas.change_id).where(ChangeRecordNas.nas_id == nas_id))
+        )
+    if active is not None:
+        base = base.where(
+            ChangeRecord.cancelled_at.is_(None) if active else ChangeRecord.cancelled_at.is_not(None)
+        )
     if q and q.strip():
         text = q.strip()
         columns = (ChangeRecord.reason, ChangeRecord.ticket, ChangeRecord.type, ChangeRecord.created_by)
@@ -169,6 +180,19 @@ async def cancel_change(
     await change_control.reconcile(db, released)
     await db.refresh(record)
     return (await _records_out(db, [record]))[0]
+
+
+@router.get("/report", response_model=ChangeReport)
+async def change_report(
+    weeks: int = Query(12, ge=1, le=52),
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*READERS),
+):
+    """Share of the configuration changes of each week that have a record."""
+    return ChangeReport(
+        target_percent=change_control.TARGET_PERCENT,
+        weeks=await change_control.weekly_report(db, weeks, naive_utc()),
+    )
 
 
 @router.get("/commits", response_model=ConfigCommitList)
