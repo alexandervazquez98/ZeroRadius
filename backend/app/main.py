@@ -24,6 +24,7 @@ from app.routers import (
     notifications,
     modules,
     config_backup,
+    change_control,
     device_access,
     automation,
     credential_rotation,
@@ -489,6 +490,7 @@ app.include_router(modules.router)
 app.include_router(device_access.router)
 app.include_router(config_backup.internal)
 app.include_router(config_backup.panel)
+app.include_router(change_control.router)
 app.include_router(automation.router)
 app.include_router(credential_rotation.router)
 

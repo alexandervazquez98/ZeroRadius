@@ -33,7 +33,7 @@ from app.models.models import (
 )
 from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
 from app.schemas.schemas import BackupStatusList, BackupStatusOut, ConfigAckRequest
-from app.services import config_history, oxidized
+from app.services import change_control, config_history, oxidized
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -43,7 +43,7 @@ from app.services.device_access import (
     redact_credentials,
     resolve_credentials,
 )
-from app.services.modules import require_module
+from app.services.modules import is_enabled, require_module
 from app.services.update_orders import naive_utc
 
 logger = logging.getLogger(__name__)
@@ -168,8 +168,10 @@ async def oxidized_event(
         raise HTTPException(status_code=404, detail="Unknown node")
     row = await _status_row(db, nas_id)
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    stored = None
     if event == "node_success":
         row.last_status = "ok"
+        row.previous_success_at = row.last_success_at
         row.last_attempt_at = now
         row.last_success_at = now
         row.last_error = None
@@ -180,10 +182,15 @@ async def oxidized_event(
     else:  # post_store: the config changed and was committed
         if commitref:
             if row.last_commit != commitref[:64]:
+                # The first configuration is the baseline, not a change (#272).
+                if row.last_commit is not None and await is_enabled(db, "change_control"):
+                    stored = await change_control.record_commit(db, nas, row, commitref[:64], now)
                 row.last_commit = commitref[:64]
                 row.last_commit_at = now
             await config_history.notify_changed(db, nas, commitref)
     await db.commit()
+    if stored is not None:
+        await change_control.reconcile(db, [stored])
     return Response(status_code=204)
 
 
