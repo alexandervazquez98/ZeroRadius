@@ -11,8 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.22.0] - 2026-12-23
+
+System Audit finds any record by any field, service account logins have their
+own tab, and Config Backup marks the NAS with a new configuration.
+
 > **Upgrade note:** migration `z0123f1` adds four nullable columns to
-> `nas_backup_status`.
+> `nas_backup_status`. Primary first, then replicas:
+> `scripts/deploy/deploy.sh v1.22.0`. After the update, check in **Users** that
+> the account of the configuration backups has **Allow as service account**, or
+> its logins stay among those of people. Rollback: automatic by the script, or
+> the `rollback-v<previous>` images after `alembic downgrade y0123f0`.
 
 ### Added
 
