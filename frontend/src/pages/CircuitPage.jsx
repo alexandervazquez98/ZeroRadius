@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Edit2, Zap } from 'lucide-react';
 import CircuitsService from '../services/circuits';
 import { useToast } from '../context/ToastContext';
+import useConfirm from '../hooks/useConfirm';
 
 const EMPTY_FORM = {
     name: '',
@@ -54,6 +55,7 @@ const CircuitPage = () => {
         onError: (err) => showToast(err?.response?.data?.detail || 'Error updating circuit', 'error'),
     });
 
+    const { ask, confirmDialog } = useConfirm();
     const deleteMutation = useMutation({
         mutationFn: CircuitsService.remove,
         onSuccess: () => {
@@ -189,11 +191,11 @@ const CircuitPage = () => {
                                                 <Edit2 size={14} />
                                             </button>
                                             <button
-                                                onClick={() => {
-                                                    if (window.confirm(`Delete circuit ${item.name}?`)) {
-                                                        deleteMutation.mutate(item.id);
-                                                    }
-                                                }}
+                                                onClick={() => ask({
+                                                    title: 'Delete circuit',
+                                                    body: <p>Delete the circuit <strong>{item.name}</strong>? This cannot be undone.</p>,
+                                                    onConfirm: () => deleteMutation.mutate(item.id),
+                                                })}
                                                 className="p-2 text-slate-400 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 rounded-lg transition-colors"
                                                 title="Delete"
                                             >
@@ -317,6 +319,7 @@ const CircuitPage = () => {
                     </div>
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 };

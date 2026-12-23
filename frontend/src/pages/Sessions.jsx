@@ -6,12 +6,14 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { parseServerTime } from '../utils/serverTime';
 import { useToast } from '../context/ToastContext';
+import useConfirm from '../hooks/useConfirm';
 
 dayjs.extend(relativeTime);
 
 const SessionsPage = () => {
     const queryClient = useQueryClient();
     const { showToast } = useToast();
+    const { ask, confirmDialog } = useConfirm();
     const { data: sessions, isLoading } = useQuery({
         queryKey: ['sessions'],
         queryFn: () => api.get('/sessions/active').then(r => r.data),
@@ -86,7 +88,12 @@ const SessionsPage = () => {
                                             {/* Disconnect needs the session's framed IP; admin logins never report one. */}
                                             {s.framedipaddress && (
                                                 <button
-                                                    onClick={() => disconnectMutation.mutate({ username: s.username, framed_ip: s.framedipaddress })}
+                                                    onClick={() => ask({
+                                                        title: 'Disconnect session',
+                                                        confirmLabel: 'Disconnect',
+                                                        body: <p>Disconnect <strong>{s.username}</strong> ({s.framedipaddress})?</p>,
+                                                        onConfirm: () => disconnectMutation.mutate({ username: s.username, framed_ip: s.framedipaddress }),
+                                                    })}
                                                     className="text-red-600 hover:text-red-900 flex items-center gap-1 ml-auto"
                                                 >
                                                     <WifiOff size={16} /> Disconnect
@@ -100,6 +107,7 @@ const SessionsPage = () => {
                     </table>
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 };

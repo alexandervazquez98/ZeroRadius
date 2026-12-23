@@ -6,6 +6,7 @@ import NasCategoriesService from '../services/nasCategoriesService';
 import NasService from '../services/nas';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
+import useConfirm from '../hooks/useConfirm';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -41,6 +42,7 @@ const chipClass = (active) =>
 const NasPage = () => {
     const queryClient = useQueryClient();
     const { showToast } = useToast();
+    const { ask, confirmDialog } = useConfirm();
 
     // NAS modal state
     const [isOpen, setIsOpen] = useState(false);
@@ -148,6 +150,7 @@ const NasPage = () => {
     const deleteMutation = useMutation({
         mutationFn: (id) => api.delete(`/nas/${id}`),
         onSuccess: invalidateNas,
+        onError: (err) => showToast(err?.response?.data?.detail || 'Could not delete the NAS', 'error'),
     });
 
     const bulkMutation = useMutation({
@@ -417,7 +420,11 @@ const NasPage = () => {
                                 )}
                                 <button
                                     title="Delete category"
-                                    onClick={() => deleteCatMutation.mutate(cat.id)}
+                                    onClick={() => ask({
+                                        title: 'Delete category',
+                                        body: <p>Delete the category <strong>{cat.name}</strong>? This cannot be undone.</p>,
+                                        onConfirm: () => deleteCatMutation.mutate(cat.id),
+                                    })}
                                     className="ml-auto text-slate-300 hover:text-rose-500 transition-colors p-1.5 rounded-lg hover:bg-rose-50"
                                 >
                                     <Trash2 size={13} />
@@ -569,7 +576,11 @@ const NasPage = () => {
                                     </svg>
                                 </button>
                                 <button
-                                    onClick={() => deleteMutation.mutate(nas.id)}
+                                    onClick={() => ask({
+                                        title: 'Delete NAS',
+                                        body: <p>Delete <strong>{nas.shortname || nas.nasname}</strong> ({nas.nasname})? RADIUS stops accepting logins from it, and its management data is deleted too. This cannot be undone.</p>,
+                                        onConfirm: () => deleteMutation.mutate(nas.id),
+                                    })}
                                     className="text-slate-400 hover:text-red-500 p-1.5 bg-slate-50 hover:bg-red-50 rounded-lg transition-colors"
                                     title="Delete"
                                 >
@@ -789,6 +800,7 @@ const NasPage = () => {
                     </div>
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 };

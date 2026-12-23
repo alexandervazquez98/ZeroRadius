@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Puzzle } from 'lucide-react';
 import { useModules } from '../context/ModulesContext';
 import ModulesService from '../services/modules';
+import useConfirm from '../hooks/useConfirm';
 
 /**
  * Optional modules (#264). Superadmin only: enable or disable each NetDevOps
@@ -11,6 +12,7 @@ function ModulesPage() {
     const { modules, loaded, replace } = useModules();
     const [busy, setBusy] = useState(null);
     const [error, setError] = useState(null);
+    const { ask, confirmDialog } = useConfirm();
 
     const toggle = async (m) => {
         setBusy(m.key);
@@ -60,7 +62,12 @@ function ModulesPage() {
                                     type="button"
                                     aria-label={`${m.enabled ? 'Disable' : 'Enable'} ${m.name}`}
                                     disabled={busy === m.key}
-                                    onClick={() => toggle(m)}
+                                    onClick={() => (m.enabled ? ask({
+                                        title: 'Disable module',
+                                        confirmLabel: 'Disable',
+                                        body: <p>Disable <strong>{m.name}</strong>? Its pages disappear for everyone and its background jobs stop.</p>,
+                                        onConfirm: () => toggle(m),
+                                    }) : toggle(m))}
                                     className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 ${m.enabled
                                         ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                                         : 'bg-blue-600 text-white hover:bg-blue-700'}`}
@@ -72,6 +79,7 @@ function ModulesPage() {
                     ))}
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 }

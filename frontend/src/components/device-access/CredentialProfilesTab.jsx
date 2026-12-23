@@ -3,6 +3,7 @@ import { Plus, Pencil, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SERVICE_ACCOUNT_GROUP } from '../../constants/serviceAccounts';
 import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
+import useConfirm from '../../hooks/useConfirm';
 
 const EMPTY = { name: '', description: '', username: '', source: 'vault', password: '', enable_secret: '', clear_enable: false };
 const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm';
@@ -68,7 +69,7 @@ function CredentialProfilesTab({ onError }) {
     const [profiles, setProfiles] = useState([]);
     const [loading, setLoading] = useState(true);
     const [form, setForm] = useState(null); // null = closed; { id?, ...fields }
-    const [confirmId, setConfirmId] = useState(null);
+    const { ask, confirmDialog } = useConfirm();
     const [saving, setSaving] = useState(false);
     const [search, setSearch] = useState('');
 
@@ -115,8 +116,6 @@ function CredentialProfilesTab({ onError }) {
             await load();
         } catch (err) {
             onError(errorDetail(err, 'Could not delete the profile'));
-        } finally {
-            setConfirmId(null);
         }
     };
 
@@ -227,14 +226,12 @@ function CredentialProfilesTab({ onError }) {
                                 {canWrite && (
                                     <td className="px-4 py-3 whitespace-nowrap">
                                         <button type="button" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p)} className="p-1.5 text-slate-500 hover:text-blue-600"><Pencil size={16} /></button>
-                                        {confirmId === p.id ? (
-                                            <>
-                                                <button type="button" onClick={() => remove(p.id)} className="px-2 py-1 text-xs rounded bg-rose-600 text-white">Confirm delete</button>
-                                                <button type="button" onClick={() => setConfirmId(null)} className="px-2 py-1 text-xs rounded bg-slate-100 ml-1">Cancel</button>
-                                            </>
-                                        ) : (
-                                            <button type="button" aria-label={`Delete ${p.name}`} onClick={() => setConfirmId(p.id)} className="p-1.5 text-slate-500 hover:text-rose-600"><Trash2 size={16} /></button>
-                                        )}
+                                        <button type="button" aria-label={`Delete ${p.name}`} className="p-1.5 text-slate-500 hover:text-rose-600"
+                                            onClick={() => ask({
+                                                title: 'Delete credential profile',
+                                                body: <p>Delete the credential profile <strong>{p.name}</strong>? This cannot be undone.</p>,
+                                                onConfirm: () => remove(p.id),
+                                            })}><Trash2 size={16} /></button>
                                     </td>
                                 )}
                             </tr>
@@ -242,6 +239,7 @@ function CredentialProfilesTab({ onError }) {
                     </tbody>
                 </table>
             </div>
+            {confirmDialog}
         </div>
     );
 }

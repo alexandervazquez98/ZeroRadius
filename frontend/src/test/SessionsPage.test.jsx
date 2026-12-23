@@ -4,11 +4,12 @@
  * Calling-Station-Id and never send Framed-IP-Address.
  */
 import React from 'react'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 import { ToastProvider } from '../context/ToastContext'
 import SessionsPage from '../pages/Sessions'
 
@@ -78,6 +79,22 @@ describe('SessionsPage', () => {
     const vpnRow = screen.getByText('vpnuser').closest('tr')
     expect(within(adminRow).queryByRole('button', { name: /disconnect/i })).not.toBeInTheDocument()
     expect(within(vpnRow).getByRole('button', { name: /disconnect/i })).toBeInTheDocument()
+  })
+
+  it('disconnects only after the confirmation (#330)', async () => {
+    const calls = []
+    server.use(http.post('/api/sessions/:username/disconnect', ({ params }) => {
+      calls.push(params.username)
+      return HttpResponse.json({ user: params.username })
+    }))
+    renderPage([{ ...ADMIN_LOGIN, username: 'vpnuser', framedipaddress: '10.9.0.5' }])
+    const button = await screen.findByRole('button', { name: /disconnect/i })
+    fireEvent.click(button)
+    await answerDialog('Disconnect session', 'Cancel', 'vpnuser')
+    expect(calls).toEqual([])
+    fireEvent.click(button)
+    await answerDialog('Disconnect session', 'Disconnect')
+    await waitFor(() => expect(calls).toEqual(['vpnuser']))
   })
 
   it('shows the empty state when there are no open sessions', async () => {

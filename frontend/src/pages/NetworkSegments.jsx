@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Edit2, Map, Shield } from 'lucide-react';
 import NetworkSegmentsService from '../services/networkSegments';
 import { useToast } from '../context/ToastContext';
+import useConfirm from '../hooks/useConfirm';
 
 const EMPTY_FORM = { name: '', cidr: '', description: '' };
 
@@ -39,6 +40,7 @@ const NetworkSegmentsPage = () => {
         onError: (err) => showToast(err?.response?.data?.detail || 'Error updating segment', 'error'),
     });
 
+    const { ask, confirmDialog } = useConfirm();
     const deleteMutation = useMutation({
         mutationFn: NetworkSegmentsService.remove,
         onSuccess: () => {
@@ -147,11 +149,11 @@ const NetworkSegmentsPage = () => {
                                                 <Edit2 size={14} />
                                             </button>
                                             <button
-                                                onClick={() => {
-                                                    if (window.confirm(`Delete segment ${item.name}?`)) {
-                                                        deleteMutation.mutate(item.id);
-                                                    }
-                                                }}
+                                                onClick={() => ask({
+                                                    title: 'Delete segment',
+                                                    body: <p>Delete the segment <strong>{item.name}</strong>? This cannot be undone.</p>,
+                                                    onConfirm: () => deleteMutation.mutate(item.id),
+                                                })}
                                                 className="p-2 text-slate-400 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 rounded-lg transition-colors"
                                                 title="Delete"
                                             >
@@ -226,6 +228,7 @@ const NetworkSegmentsPage = () => {
                     </div>
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 };

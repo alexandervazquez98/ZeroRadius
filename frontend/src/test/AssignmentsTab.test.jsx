@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 import AssignmentsTab from '../components/access-policies/AssignmentsTab'
 import { AuthProvider } from '../context/AuthContext'
 import { ToastProvider } from '../context/ToastContext'
@@ -110,8 +111,6 @@ describe('AssignmentsTab — macro that no longer exists (#330)', () => {
   })
 })
 
-import { vi } from 'vitest'
-
 async function selectAll() {
   fireEvent.click(await screen.findByLabelText('Select all policies'))
 }
@@ -149,21 +148,24 @@ describe('AssignmentsTab — bulk actions (#97 S1-S3)', () => {
     await selectUser('alice')
     await selectAll()
     act()
+    await answerDialog('Change access policies', 'Cancel', '3 access policies of alice')
+    expect(calls.patch).toEqual([])
+    act()
+    await answerDialog('Change access policies', 'Apply')
     await waitFor(() => expect(calls.patch).toHaveLength(1))
     expect(calls.patch[0]).toEqual({ ids: [11, 12, 13], ...change })
     await waitFor(() => expect(screen.queryByText(/selected/)).toBeNull())
   })
 
   it('lets only superadmin delete the selection', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const calls = useApi()
     renderTab('superadmin')
     await selectUser('alice')
     await selectAll()
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }))
+    await answerDialog('Delete access policies', 'Delete', '3 access policies of alice')
     await waitFor(() => expect(calls.bulkDelete).toHaveLength(1))
     expect(calls.bulkDelete[0]).toEqual({ ids: [11, 12, 13] })
-    confirm.mockRestore()
   })
 
   it('hides bulk delete for admin', async () => {
@@ -215,7 +217,6 @@ describe('AssignmentsTab — category hint (#97 S4)', () => {
 
 describe('AssignmentsTab — selection stays consistent (verifier B1)', () => {
   it('drops ids that are no longer listed and clears inputs after applying', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     let assignments = ASSIGNMENTS
     const calls = useApi()
     server.use(
@@ -232,16 +233,17 @@ describe('AssignmentsTab — selection stays consistent (verifier B1)', () => {
     expect(screen.getByText('2 selected')).toBeInTheDocument()
 
     fireEvent.click(within(screen.getByText('10.0.0.2').closest('tr')).getByTitle('Delete'))
+    await answerDialog('Delete access policy', 'Delete')
     expect(await screen.findByText('1 selected')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Bulk privilege level'), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply privilege' }))
+    await answerDialog('Change access policies', 'Apply', '1 access policy of alice')
     await waitFor(() => expect(calls.patch).toHaveLength(1))
     expect(calls.patch[0]).toEqual({ ids: [11], privilege_level: '1' })
 
     fireEvent.click(screen.getByLabelText('Select policy 13'))
     expect(screen.getByLabelText('Bulk privilege level')).toHaveValue('')
-    confirm.mockRestore()
   })
 })
 
@@ -301,7 +303,6 @@ describe('AssignmentsTab — clearing the selected user (#150)', () => {
   })
 
   it('test_regression_deleting_the_last_policy_returns_to_the_empty_state', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     let assignments = ASSIGNMENTS
     useApi()
     server.use(
@@ -314,9 +315,22 @@ describe('AssignmentsTab — clearing the selected user (#150)', () => {
     renderTab('superadmin')
     await selectUser('bob')
     fireEvent.click(within(screen.getByText('10.0.0.9').closest('tr')).getByTitle('Delete'))
+    await answerDialog('Delete access policy', 'Delete')
     expect(await emptyState()).toBeInTheDocument()
     expect(screen.queryByText('bob', { selector: 'button *' })).not.toBeInTheDocument()
     expect(screen.queryByText('No policies for this user')).not.toBeInTheDocument()
-    confirm.mockRestore()
+  })
+})
+
+describe('AssignmentsTab — Escape in the confirmation (#330)', () => {
+  it('closes the dialog and keeps the user selected', async () => {
+    useApi()
+    renderTab('superadmin')
+    await selectUser('bob')
+    fireEvent.click(screen.getByTitle('Delete'))
+    await screen.findByRole('dialog', { name: 'Delete access policy' })
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('bob', { selector: 'h3' })).toBeInTheDocument()
   })
 })

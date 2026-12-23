@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api';
 import { Plus, Trash2, Edit, RefreshCw, X } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import useConfirm from '../hooks/useConfirm';
 
 // Same values as backend app/core/rbac.py Role; the API rejects anything else.
 const ROLES = ['superadmin', 'admin', 'helpdesk', 'auditor', 'readonly'];
@@ -47,6 +48,7 @@ const AdminUsers = () => {
         }
     });
 
+    const { ask, confirmDialog } = useConfirm();
     const deleteMutation = useMutation({
         mutationFn: (id) => api.delete(`/admin-users/${id}`),
         onSuccess: () => queryClient.invalidateQueries(['admin-users']),
@@ -131,7 +133,11 @@ const AdminUsers = () => {
                                         <Edit size={18} />
                                     </button>
                                     <button
-                                        onClick={() => deleteMutation.mutate(user.id)}
+                                        onClick={() => ask({
+                                            title: 'Delete administrator',
+                                            body: <p>Delete the panel account <strong>{user.username}</strong> ({user.role})? They can no longer sign in. This cannot be undone.</p>,
+                                            onConfirm: () => deleteMutation.mutate(user.id),
+                                        })}
                                         className="text-red-600 hover:text-red-900"
                                         title="Delete User"
                                         disabled={user.username === 'admin'}
@@ -269,6 +275,7 @@ const AdminUsers = () => {
                     </div>
                 </div>
             )}
+            {confirmDialog}
         </div>
     );
 };

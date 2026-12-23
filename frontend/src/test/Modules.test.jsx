@@ -7,6 +7,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
+import { answerDialog } from './confirm'
 import { ModulesProvider, useModules } from '../context/ModulesContext'
 import ModuleGuard from '../components/ModuleGuard'
 import ModulesPage from '../pages/Modules'
@@ -67,6 +68,18 @@ describe('Modules page', () => {
     await waitFor(() => expect(puts).toEqual([{ key: 'compliance', enabled: true }]))
     expect(await screen.findByRole('button', { name: 'Disable Compliance' })).toBeInTheDocument()
     expect(screen.getByText('Enabled')).toBeInTheDocument()
+  })
+
+  it('disables a module only after the confirmation (#330)', async () => {
+    modules = [mod('compliance', 'Compliance', true)]
+    renderAt('/x', <ModulesPage />)
+    const button = await screen.findByRole('button', { name: 'Disable Compliance' })
+    fireEvent.click(button)
+    await answerDialog('Disable module', 'Cancel', 'Compliance')
+    expect(puts).toEqual([])
+    fireEvent.click(button)
+    await answerDialog('Disable module', 'Disable')
+    await waitFor(() => expect(puts).toEqual([{ key: 'compliance', enabled: false }]))
   })
 })
 
