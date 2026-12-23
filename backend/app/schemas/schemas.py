@@ -1266,3 +1266,104 @@ class BackupStatusList(BaseModel):
     stale_count: int
     stale_after_hours: int
     service: Literal["running", "stopped", "missing", "unknown"]
+
+
+# Change control module (#272)
+class ChangeRecordCreate(BaseModel):
+    type: Literal["standard", "normal", "emergency"]
+    nas_ids: list[int] = Field(min_length=1, max_length=1000)
+    reason: str = Field(max_length=500)
+    ticket: Optional[str] = Field(default=None, max_length=64)
+    window_start: datetime
+    window_end: datetime
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_required(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("reason is required")
+        return value
+
+    @field_validator("ticket")
+    @classmethod
+    def _blank_ticket(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
+
+    @field_validator("window_start", "window_end")
+    @classmethod
+    def _to_naive_utc(cls, value: datetime) -> datetime:
+        # Stored as naive UTC; a value without offset is already UTC.
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+    @model_validator(mode="after")
+    def _window_order(self):
+        if self.window_end <= self.window_start:
+            raise ValueError("window_end must be after window_start")
+        return self
+
+
+class ChangeDeviceOut(BaseModel):
+    # None once the NAS is deleted.
+    nas_id: Optional[int] = None
+    nas_name: str
+
+
+class ChangeRecordOut(BaseModel):
+    id: int
+    type: str
+    reason: str
+    ticket: Optional[str] = None
+    window_start: datetime
+    window_end: datetime
+    created_by: str
+    created_at: datetime
+    cancelled_by: Optional[str] = None
+    cancelled_at: Optional[datetime] = None
+    # Recorded after its window started (emergencies only).
+    late: bool
+    devices: list[ChangeDeviceOut]
+    commit_count: int
+
+
+class ChangeRecordList(BaseModel):
+    items: list[ChangeRecordOut]
+    total: int
+
+
+class ConfigCommitOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    nas_id: Optional[int] = None
+    nas_name: str
+    commit: str
+    committed_at: datetime
+    first_change_at: datetime
+    last_change_at: datetime
+    time_source: Literal["syslog", "interval"]
+    change_id: Optional[int] = None
+    linked_by: Optional[str] = None
+
+
+class ConfigCommitList(BaseModel):
+    items: list[ConfigCommitOut]
+    total: int
+
+
+class CommitLinkRequest(BaseModel):
+    change_id: int
+
+
+class ChangeReportWeek(BaseModel):
+    # Monday, UTC.
+    week_start: date
+    total: int
+    registered: int
+    # None without changes.
+    percent: Optional[float] = None
+
+
+class ChangeReport(BaseModel):
+    target_percent: int
+    weeks: list[ChangeReportWeek]

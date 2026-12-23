@@ -11,11 +11,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-> **Upgrade note:** changes the FreeRADIUS image; `radius-server` is recreated
-> on every node.
+> **Upgrade note:** migration `a0123f2` adds the tables of change control and one
+> nullable column to `nas_backup_status`. The FreeRADIUS image changes;
+> `radius-server` is recreated on every node.
+
+### Added
+
+- **Change Control page** ([#272](https://github.com/alexandervazquez98/ZeroRadius/issues/272)): create and cancel change records, see the configuration changes without a record and link them by hand, and follow the weekly share of changes with a record against the 90% target. Each change without a record also adds a warning to the notification bell. Auditors have read access.
+- **Change records in the API** ([#272](https://github.com/alexandervazquez98/ZeroRadius/issues/272)): with the **Change control** module on, each configuration change stored by Config Backup is linked to the change record of its NAS that covers the time of the change; the rest are listed as unregistered. Migration `a0123f2` adds three tables and one nullable column to `nas_backup_status`.
 
 ### Changed
 
+- **Change control requires Config backup** ([#272](https://github.com/alexandervazquez98/ZeroRadius/issues/272)): the module can be enabled only while Config backup is on.
 - **Empty passwords are shown apart from failed logins** ([#334](https://github.com/alexandervazquez98/ZeroRadius/issues/334)): MikroTik devices send an empty password before the real one on each SSH login. It is still rejected, but System Audit shows **Empty password** instead of a failed login nobody caused. A wrong password stays a rejection. The Grafana reject rate still counts both.
 
 ### Fixed

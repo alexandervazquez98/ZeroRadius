@@ -210,14 +210,16 @@ def diff_rows(old: str, new: str, context: Optional[int] = DIFF_CONTEXT) -> tupl
 # ---------------------------------------------------------------------------
 
 
-async def add_notification(db: AsyncSession, *, level: str, title: str, message: str, dedup_key: str) -> bool:
+async def add_notification(
+    db: AsyncSession, *, level: str, title: str, message: str, dedup_key: str, source: str = SOURCE
+) -> bool:
     """Add one notification unless its dedup_key exists; the caller commits."""
     exists = await db.scalar(select(Notification.id).where(Notification.dedup_key == dedup_key))
     if exists is not None:
         return False
     try:
         async with db.begin_nested():
-            db.add(Notification(source=SOURCE, level=level, title=title[:255],
+            db.add(Notification(source=source, level=level, title=title[:255],
                                 message=message, dedup_key=dedup_key[:191]))
     except IntegrityError:
         return False  # another request added it first

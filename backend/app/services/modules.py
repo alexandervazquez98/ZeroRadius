@@ -92,6 +92,7 @@ MODULES: dict[str, ModuleInfo] = {
             "change_control",
             "Change control",
             "Reconcile configuration changes with change records.",
+            requires=("config_backup",),
         ),
         ModuleInfo(
             "compliance",

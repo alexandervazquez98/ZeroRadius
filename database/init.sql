@@ -457,6 +457,7 @@ CREATE TABLE IF NOT EXISTS nas_backup_status (
     last_attempt_at DATETIME(6) NULL,       -- UTC
     last_success_at DATETIME(6) NULL,       -- UTC
     last_error VARCHAR(255) NULL,
+    previous_success_at DATETIME(6) NULL,   -- UTC, the success before last_success_at (#272)
     failing_since DATETIME(6) NULL,        -- UTC, first failure since the last success (#269)
     last_commit VARCHAR(64) NULL,
     last_commit_at DATETIME(6) NULL,        -- UTC (#342)
@@ -464,6 +465,50 @@ CREATE TABLE IF NOT EXISTS nas_backup_status (
     acked_by VARCHAR(50) NULL,
     acked_at DATETIME(6) NULL,              -- UTC
     CONSTRAINT fk_nas_backup_status_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Change control (#272): records are cancelled, never edited or deleted.
+CREATE TABLE IF NOT EXISTS change_records (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    type VARCHAR(16) NOT NULL,              -- standard | normal | emergency
+    reason VARCHAR(500) NOT NULL,
+    ticket VARCHAR(64) NULL,
+    window_start DATETIME(6) NOT NULL,      -- UTC
+    window_end DATETIME(6) NOT NULL,        -- UTC
+    created_by VARCHAR(50) NOT NULL,
+    created_at DATETIME(6) NOT NULL,        -- UTC
+    cancelled_by VARCHAR(50) NULL,
+    cancelled_at DATETIME(6) NULL           -- UTC
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS change_record_nas (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    change_id INT NOT NULL,
+    nas_id INT NULL,                        -- NULL once the NAS is deleted
+    nas_name VARCHAR(128) NOT NULL,
+    UNIQUE KEY uq_change_record_nas (change_id, nas_id),
+    INDEX ix_change_record_nas_nas_id (nas_id),
+    CONSTRAINT fk_change_record_nas_change FOREIGN KEY (change_id) REFERENCES change_records(id) ON DELETE CASCADE,
+    CONSTRAINT fk_change_record_nas_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- One configuration change stored by Oxidized (#272); change_id NULL: unregistered.
+CREATE TABLE IF NOT EXISTS config_commits (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nas_id INT NULL,                        -- NULL once the NAS is deleted
+    nas_name VARCHAR(128) NOT NULL,
+    `commit` VARCHAR(64) NOT NULL,
+    committed_at DATETIME(6) NOT NULL,      -- UTC
+    first_change_at DATETIME(6) NOT NULL,   -- UTC
+    last_change_at DATETIME(6) NOT NULL,    -- UTC
+    time_source VARCHAR(16) NOT NULL,       -- syslog | interval
+    change_id INT NULL,
+    linked_by VARCHAR(50) NULL,             -- NULL: linked by the reconciliation
+    UNIQUE KEY uq_config_commits_nas_commit (nas_id, `commit`),
+    INDEX idx_config_commits_committed_at (committed_at),
+    INDEX ix_config_commits_change_id (change_id),
+    CONSTRAINT fk_config_commits_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE SET NULL,
+    CONSTRAINT fk_config_commits_change FOREIGN KEY (change_id) REFERENCES change_records(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 -- Automation engine (#274): one row per Ansible run; no credentials, output masked.
