@@ -11,9 +11,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-> **Upgrade note:** migration `a0123f2` adds the tables of change control and one
-> nullable column to `nas_backup_status`. The FreeRADIUS image changes;
-> `radius-server` is recreated on every node.
+---
+
+## [v1.23.0] - 2026-12-23
+
+Change control: every configuration change is matched with its change record, and
+the ones without a record are listed, notified and counted per week.
+
+> **Upgrade note:** migration `a0123f2` adds three tables and one nullable column
+> to `nas_backup_status`. The FreeRADIUS image changes: `radius-server` is
+> recreated on every node. Primary first, then replicas:
+> `scripts/deploy/deploy.sh v1.23.0`. **Change control** is off after the update;
+> it counts the changes stored from the moment a superadmin enables it on
+> **Modules**. Rollback: automatic by the script, or the `rollback-v<previous>`
+> images after `alembic downgrade z0123f1`, which deletes the change records.
 
 ### Added
 
