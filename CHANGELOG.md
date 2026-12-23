@@ -11,6 +11,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+> **Upgrade note:** migration `b0123f3` adds the tables of compliance.
+
+### Added
+
+- **Compliance rules in the API** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): with the **Compliance** module on, the last backup of each NAS is compared with the rules of its category (lines that must or must not exist, exact or with `*`). Devices that break a rule are listed with it, and one that stops complying adds a warning to the notification bell. Migration `b0123f3` adds four tables.
+
+### Changed
+
+- **Compliance requires Config backup** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): the module can be enabled only while Config backup is on.
+
 ---
 
 ## [v1.23.0] - 2026-12-23

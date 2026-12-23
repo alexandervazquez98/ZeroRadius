@@ -32,6 +32,13 @@ async def clean_modules(test_engine):
         await db.commit()
 
 
+async def enable_config_backup(maker):
+    """What compliance requires (#273)."""
+    async with maker() as db:
+        db.add(Module(key="config_backup", enabled=True, updated_by="x"))
+        await db.commit()
+
+
 async def test_every_module_is_disabled_by_default(async_client, readonly_token, clean_modules):
     resp = await async_client.get("/modules", headers=auth(readonly_token))
 
@@ -51,6 +58,7 @@ async def test_list_requires_authentication(async_client, clean_modules):
 async def test_superadmin_enables_a_module_and_it_is_audited(
     async_client, superadmin_token, clean_modules
 ):
+    await enable_config_backup(clean_modules)
     resp = await async_client.put(
         "/modules/compliance", json={"enabled": True}, headers=auth(superadmin_token)
     )
@@ -80,6 +88,7 @@ async def test_superadmin_enables_a_module_and_it_is_audited(
 
 
 async def test_disabling_records_old_and_new_state(async_client, superadmin_token, clean_modules):
+    await enable_config_backup(clean_modules)
     await async_client.put(
         "/modules/compliance", json={"enabled": True}, headers=auth(superadmin_token)
     )

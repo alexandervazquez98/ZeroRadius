@@ -9,6 +9,7 @@ from sqlalchemy import (
     LargeBinary,
     Boolean,
     String,
+    Date,
     DateTime,
     Text,
     TIMESTAMP,
@@ -1108,3 +1109,65 @@ class ConfigCommit(Base):
     )
     # NULL: linked by the reconciliation.
     linked_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+
+
+# Compliance (#273): one line that the configuration of the NAS of a category
+# must have or must not have.
+class ComplianceRule(Base):
+    __tablename__ = "compliance_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    category_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas_categories.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Oxidized model; NULL: every NAS of the category.
+    model: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    # present | absent
+    expect: Mapped[str] = mapped_column(String(16), nullable=False)
+    # line | pattern
+    match: Mapped[str] = mapped_column(String(16), nullable=False)
+    text: Mapped[str] = mapped_column(String(255), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    updated_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
+# The last check of a NAS: which configuration, with which rules.
+class ComplianceResult(Base):
+    __tablename__ = "compliance_results"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    commit: Mapped[str] = mapped_column(String(64), nullable=False)
+    rules_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # UTC.
+    checked_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
+# A rule broken by a NAS on its last check.
+class ComplianceViolation(Base):
+    __tablename__ = "compliance_violations"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    rule_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("compliance_rules.id", ondelete="CASCADE"), primary_key=True,
+        autoincrement=False, index=True,
+    )
+    # The forbidden line found; NULL when a required line is missing.
+    line: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # UTC. First check that found it.
+    since: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
+# How many NAS complied at the end of each day (UTC), for the weekly report.
+class ComplianceDaily(Base):
+    __tablename__ = "compliance_daily"
+
+    day: Mapped[datetime.date] = mapped_column(Date, primary_key=True)
+    compliant: Mapped[int] = mapped_column(Integer, nullable=False)
+    drift: Mapped[int] = mapped_column(Integer, nullable=False)
+    unknown: Mapped[int] = mapped_column(Integer, nullable=False)
