@@ -4,6 +4,12 @@ Module `compliance` (#273): a golden configuration per NAS category and the
 devices that drift from it. It is optional, off by default, and requires
 **Config backup**. It only reads stored backups; it never connects to a device.
 
+The page is **Compliance** in the menu, for admins, superadmins and auditors:
+
+- **Devices**: every NAS with rules, the ones that do not comply first, with each
+  broken rule and since when. Select a status to filter by it.
+- **Rules**: the rules of every category; admins add, edit and delete them.
+
 ## 1. Golden configuration
 
 The golden configuration of a category is a list of rules. A rule is one line
