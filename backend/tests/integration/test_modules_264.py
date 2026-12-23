@@ -81,11 +81,11 @@ async def test_superadmin_enables_a_module_and_it_is_audited(
 
 async def test_disabling_records_old_and_new_state(async_client, superadmin_token, clean_modules):
     await async_client.put(
-        "/modules/change_control", json={"enabled": True}, headers=auth(superadmin_token)
+        "/modules/compliance", json={"enabled": True}, headers=auth(superadmin_token)
     )
 
     resp = await async_client.put(
-        "/modules/change_control", json={"enabled": False}, headers=auth(superadmin_token)
+        "/modules/compliance", json={"enabled": False}, headers=auth(superadmin_token)
     )
 
     assert resp.status_code == 200

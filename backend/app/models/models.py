@@ -901,6 +901,11 @@ class NasBackupStatus(Base):
         MySQLDATETIME(fsp=6), nullable=True
     )
     last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # UTC. The success before last_success_at: where the interval of a change
+    # starts when its node_success event arrives before its commit (#272).
+    previous_success_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
     # UTC. First failure since the last success (#269): one notification per
     # failure streak. NULL while backups succeed.
     failing_since: Mapped[Optional[datetime.datetime]] = mapped_column(
@@ -1036,3 +1041,70 @@ class NasSecretRotation(Base):
     last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
     updated_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
+# Change control module (#272). A record is never edited or deleted, only
+# cancelled, so the report cannot be changed by moving a window afterwards.
+class ChangeRecord(Base):
+    __tablename__ = "change_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # standard | normal | emergency
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    # Reference in an external ticket system.
+    ticket: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # UTC.
+    window_start: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    window_end: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    cancelled_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    cancelled_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+
+
+# The NAS of a change record. The name is kept when the NAS is deleted.
+class ChangeRecordNas(Base):
+    __tablename__ = "change_record_nas"
+    __table_args__ = (UniqueConstraint("change_id", "nas_id", name="uq_change_record_nas"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    change_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("change_records.id", ondelete="CASCADE"), nullable=False
+    )
+    nas_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    nas_name: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
+# One configuration change stored by Oxidized while change control is enabled.
+# The first configuration of a NAS is its baseline and is not listed here.
+class ConfigCommit(Base):
+    __tablename__ = "config_commits"
+    __table_args__ = (
+        UniqueConstraint("nas_id", "commit", name="uq_config_commits_nas_commit"),
+        Index("idx_config_commits_committed_at", "committed_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nas_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="SET NULL"), nullable=True
+    )
+    nas_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    commit: Mapped[str] = mapped_column(String(64), nullable=False)
+    # UTC. When the change was made: first and last syslog message (syslog), or
+    # the previous successful backup and this commit (interval).
+    committed_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    first_change_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    last_change_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    # syslog | interval
+    time_source: Mapped[str] = mapped_column(String(16), nullable=False)
+    # NULL: unregistered.
+    change_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("change_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # NULL: linked by the reconciliation.
+    linked_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
