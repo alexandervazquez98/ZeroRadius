@@ -4,13 +4,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, and_
 from starlette.requests import Request
 from app.db.session import get_db
-from app.models.models import AppAuditLog, AdminUser, RadPostAuth
+from app.models.models import AppAuditLog, AdminUser, RadPostAuth, RadUserGroup
 from app.schemas.schemas import AuditLogOut, RadPostAuthOut, SIEMEvent
 from app.core.rbac import require_roles, Role
 from app.core.security import get_current_active_user
 from app.core.limiter import limiter
 from app.services.audit import log_audit, EventCode
-from typing import Optional
+from app.services.device_access import SERVICE_ACCOUNT_GROUP
+from typing import Literal, Optional
 from datetime import datetime
 import json
 import csv
@@ -56,10 +57,14 @@ async def get_access_logs(
     limit: int = 50,
     search: Optional[str] = Query(default=None, max_length=100),
     nas_ip: Optional[str] = None,
+    accounts: Optional[Literal["people", "service"]] = None,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = Depends(get_current_active_user),
 ):
-    """List RADIUS authentication attempts (Access-Accept/Reject) with NAS traceability."""
+    """List RADIUS authentication attempts (Access-Accept/Reject) with NAS traceability.
+
+    ``accounts`` keeps only the logins of service accounts, or leaves them out (#344).
+    """
     limit = min(limit, 100)
     stmt = select(RadPostAuth).order_by(RadPostAuth.authdate.desc())
 
@@ -74,6 +79,12 @@ async def get_access_logs(
         )
     if nas_ip:
         filters.append(RadPostAuth.nas_ip_address == nas_ip)
+    if accounts:
+        # Compared by the database, as RADIUS does when it reads the groups of a user.
+        is_service = RadPostAuth.username.in_(
+            select(RadUserGroup.username).where(RadUserGroup.groupname == SERVICE_ACCOUNT_GROUP)
+        )
+        filters.append(is_service if accounts == "service" else ~is_service)
 
     if filters:
         stmt = stmt.where(and_(*filters))

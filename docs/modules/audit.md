@@ -56,6 +56,7 @@ Entries created before this change may still contain the original value.
 | `limit` | 50 (max 100) | page size |
 | `search` | None | Partial match across `username`, `reply` |
 | `nas_ip` | None | Exact match |
+| `accounts` | None | `service`: only the logins of service accounts (current members of the RADIUS group `zr-service-accounts`). `people`: every other login, unknown users included. Without it, both. `422` for any other value |
 
 ### 2.3 `GET /audit/export`
 

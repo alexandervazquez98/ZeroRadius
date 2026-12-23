@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api';
-import { ShieldAlert, ShieldCheck, History, UserCog, Activity, Search, ChevronLeft, ChevronRight, Eye, X, Info, ArrowRight, Database, Hash, Type, Plus, Trash2, Edit2, Server, Download } from 'lucide-react';
+import { Bot, ShieldAlert, ShieldCheck, History, UserCog, Activity, Search, ChevronLeft, ChevronRight, Eye, X, Info, ArrowRight, Database, Hash, Type, Plus, Trash2, Edit2, Server, Download } from 'lucide-react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { parseServerTime } from '../utils/serverTime';
@@ -10,7 +10,8 @@ import { useAuth } from '../context/AuthContext';
 dayjs.extend(relativeTime);
 
 const AuditPage = () => {
-    const [tab, setTab] = useState('access'); // 'access' or 'admin'
+    const [tab, setTab] = useState('access'); // 'access' (people), 'service' (service accounts) or 'admin'
+    const isAccess = tab !== 'admin';
     const [search, setSearch] = useState('');
     const [nasIpFilter, setNasIpFilter] = useState('');
     const [page, setPage] = useState(0);
@@ -27,16 +28,18 @@ const AuditPage = () => {
         const params = new URLSearchParams();
         params.append('skip', page * limit);
         params.append('limit', limit);
+        params.append('accounts', tab === 'service' ? 'service' : 'people');
         if (search) params.append('search', search);
         if (nasIpFilter) params.append('nas_ip', nasIpFilter);
         return params.toString();
     };
 
     const { data: accessLogs, isLoading: isLoadingAccess } = useQuery({
-        queryKey: ['audit', 'access', page, search, nasIpFilter],
+        queryKey: ['audit', tab, page, search, nasIpFilter],
         queryFn: () => api.get(`/audit/access?${buildAccessQueryParams()}`).then(r => r.data),
-        enabled: tab === 'access',
-        placeholderData: (previousData) => previousData
+        enabled: isAccess,
+        // Keep the previous page while the next one loads, never the rows of the other tab.
+        placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === tab ? previousData : undefined)
     });
 
     const { data: adminLogs, isLoading: isLoadingAdmin } = useQuery({
@@ -46,8 +49,8 @@ const AuditPage = () => {
         placeholderData: (previousData) => previousData
     });
 
-    const isLoading = tab === 'access' ? isLoadingAccess : isLoadingAdmin;
-    const logs = tab === 'access' ? accessLogs : adminLogs;
+    const isLoading = isAccess ? isLoadingAccess : isLoadingAdmin;
+    const logs = isAccess ? accessLogs : adminLogs;
 
     const formatTime = (dateStr) => {
         const d = parseServerTime(dateStr);
@@ -163,7 +166,7 @@ const AuditPage = () => {
     return (
         <div className="space-y-6 max-w-7xl mx-auto pb-10 px-4">
             {/* Global Header */}
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 py-4">
+            <div className="flex flex-col gap-6 py-4">
                 <div>
                     <h2 className="text-3xl font-extrabold text-slate-800 tracking-tight flex items-center gap-3">
                         <History className="text-indigo-600" size={32} />
@@ -172,7 +175,7 @@ const AuditPage = () => {
                     <p className="text-slate-500 mt-1 uppercase text-[10px] font-black tracking-widest opacity-60">Full Governance & Activity Traceability</p>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-4 items-center">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4 items-center">
                     <div className="flex p-1 bg-slate-100 rounded-xl w-full sm:w-fit shadow-inner">
                         <button
                             onClick={() => setTab('access')}
@@ -180,6 +183,14 @@ const AuditPage = () => {
                         >
                             <Activity size={16} />
                             RADIUS ACCESS
+                        </button>
+                        <button
+                            onClick={() => setTab('service')}
+                            title="RADIUS logins of the users allowed as service accounts"
+                            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-black transition-all text-xs ${tab === 'service' ? 'bg-white shadow-lg shadow-indigo-100 text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+                        >
+                            <Bot size={16} />
+                            SERVICE ACCOUNTS
                         </button>
                         <button
                             onClick={() => setTab('admin')}
@@ -193,15 +204,15 @@ const AuditPage = () => {
                     <div className="relative w-full sm:w-64">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                         <input
-                            placeholder={`Filter ${tab === 'access' ? 'identities' : 'actions'}...`}
+                            placeholder={`Filter ${isAccess ? 'identities' : 'actions'}...`}
                             className="pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 w-full transition-all shadow-sm focus:shadow-md"
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                         />
                     </div>
 
-                    {/* NAS IP filter — access tab only */}
-                    {tab === 'access' && (
+                    {/* NAS IP filter — RADIUS tabs only */}
+                    {isAccess && (
                         <div className="relative w-full sm:w-48">
                             <Server className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                             <input
@@ -243,7 +254,7 @@ const AuditPage = () => {
                 <div className="overflow-x-auto">
                     <table className="min-w-full divide-y divide-slate-200">
                         <thead className="bg-slate-50">
-                            {tab === 'access' ? (
+                            {isAccess ? (
                                 <tr>
                                     <th className="px-6 py-5 text-left text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] border-b">Observed Time</th>
                                     <th className="px-6 py-5 text-left text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] border-b">Identity</th>
@@ -270,10 +281,10 @@ const AuditPage = () => {
                                 <tr><td colSpan="7" className="px-6 py-24 text-center"><div className="flex flex-col items-center gap-4 opacity-40"><div className="p-5 bg-slate-100 rounded-3xl"><History size={64} /></div><span className="text-xl font-bold">No Audit Footprint</span></div></td></tr>
                             ) : (
                                 logs?.map(log => {
-                                    const time = formatTime(tab === 'access' ? log.authdate : log.timestamp);
+                                    const time = formatTime(isAccess ? log.authdate : log.timestamp);
                                     return (
                                         <tr key={log.id} className="hover:bg-slate-50/70 transition-colors group">
-                                            {tab === 'access' ? (
+                                            {isAccess ? (
                                                 <>
                                                     <td className="px-6 py-4 whitespace-nowrap">
                                                         <div className="text-sm font-bold text-slate-600">{time.full}</div>
@@ -373,8 +384,8 @@ const AuditPage = () => {
                     <div className="bg-white rounded-[2.5rem] w-full max-w-4xl shadow-2xl overflow-hidden animate-slideUp border border-white/20 ring-1 ring-black/5">
                         <div className="p-10 bg-slate-50 border-b flex justify-between items-center">
                             <div className="flex items-center gap-6">
-                                <div className={`p-5 rounded-3xl shadow-lg ${tab === 'access' ? (selectedLog.reply === 'Access-Accept' ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white') : 'bg-indigo-600 text-white'}`}>
-                                    {tab === 'access' ? <Activity size={28} /> : <UserLogIcon action={selectedLog.action} />}
+                                <div className={`p-5 rounded-3xl shadow-lg ${isAccess ? (selectedLog.reply === 'Access-Accept' ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white') : 'bg-indigo-600 text-white'}`}>
+                                    {isAccess ? <Activity size={28} /> : <UserLogIcon action={selectedLog.action} />}
                                 </div>
                                 <div>
                                     <h3 className="text-2xl font-black text-slate-800 tracking-tighter leading-none mb-2">Event Semantic Analysis</h3>
@@ -389,16 +400,16 @@ const AuditPage = () => {
                             <div className="grid grid-cols-2 lg:grid-cols-4 gap-8">
                                 <div className="space-y-1">
                                     <div className="flex items-center gap-2 text-[10px] font-black text-slate-400 uppercase tracking-widest"><UserCog size={12} /> Executor</div>
-                                    <div className="text-base font-black text-slate-800 truncate">{tab === 'access' ? selectedLog.username : selectedLog.admin_user}</div>
+                                    <div className="text-base font-black text-slate-800 truncate">{isAccess ? selectedLog.username : selectedLog.admin_user}</div>
                                 </div>
                                 <div className="space-y-1">
                                     <div className="flex items-center gap-2 text-[10px] font-black text-slate-400 uppercase tracking-widest"><Activity size={12} /> Auth Method</div>
-                                    <div className="text-base font-bold text-slate-800">{tab === 'access' ? 'RADIUS-PAP/MSCHAP' : 'Web Admin UI'}</div>
+                                    <div className="text-base font-bold text-slate-800">{isAccess ? 'RADIUS-PAP/MSCHAP' : 'Web Admin UI'}</div>
                                 </div>
                                 <div className="space-y-1">
                                     <div className="flex items-center gap-2 text-[10px] font-black text-slate-400 uppercase tracking-widest"><History size={12} /> Time Context</div>
-                                    <div className="text-base font-bold text-slate-800">{formatTime(tab === 'access' ? selectedLog.authdate : selectedLog.timestamp).full}</div>
-                                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{formatTime(tab === 'access' ? selectedLog.authdate : selectedLog.timestamp).relative}</div>
+                                    <div className="text-base font-bold text-slate-800">{formatTime(isAccess ? selectedLog.authdate : selectedLog.timestamp).full}</div>
+                                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{formatTime(isAccess ? selectedLog.authdate : selectedLog.timestamp).relative}</div>
                                 </div>
                                 <div className="space-y-1 text-right">
                                     <div className="flex items-center gap-2 text-[10px] font-black text-slate-400 uppercase tracking-widest justify-end"><Database size={12} /> Persistence</div>
@@ -407,7 +418,7 @@ const AuditPage = () => {
                             </div>
 
                             {/* NAS Details for access logs */}
-                            {tab === 'access' && (selectedLog.nas_ip_address || selectedLog.calling_station_id) && (
+                            {isAccess && (selectedLog.nas_ip_address || selectedLog.calling_station_id) && (
                                 <div className="p-6 bg-slate-50 rounded-2xl border border-slate-100 grid grid-cols-2 md:grid-cols-3 gap-4">
                                     <div className="space-y-1">
                                         <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1"><Server size={10} /> NAS IP</div>
