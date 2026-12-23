@@ -18,6 +18,9 @@ default with a warning):
   nodes older than the version field report none and are not flagged;
 - green otherwise.
 
+The backups of a node (#335) are reported apart in `backup`: they never change
+the color, because update orders depend on it.
+
 The primary's backend also rewrites `ha_beacon` (row 1) every few seconds;
 replication carries it to the replicas, which compute their lag from it.
 """
@@ -31,6 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import HaBeacon, NodeHeartbeat
+from app.services.node_backup import backup_info
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +145,7 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
                     if report_id is not None and report_state
                     else None
                 ),
+                "backup": backup_info(row, now),
             }
         )
     nodes.sort(key=lambda n: (n["node_role"] != "primary", n["node_name"]))

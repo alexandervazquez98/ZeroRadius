@@ -12,8 +12,9 @@ to any minute those copies cover. How backups fit with replicas and failover:
 | Binary logs (every change since) | `BACKUP_DIR/binlogs/` | every `BACKUP_BINLOG_INTERVAL` seconds |
 | Result of the last runs | panel header, **Backup** indicator | after every run |
 
-The service runs only on the primary. A replica promoted with `promote.sh`
-starts it with `./scripts/start.sh up -d --no-recreate` (see [ha-runbook.md](ha-runbook.md)).
+The service runs on the primary and, when you enable it, on each replica
+("Backups on a replica" below). A replica promoted with `promote.sh` starts it
+with `./scripts/start.sh up -d --no-recreate` (see [ha-runbook.md](ha-runbook.md)).
 
 ## Set it up
 
@@ -50,6 +51,51 @@ point-in-time restores have a gap, which is why the panel alerts after
 `BACKUP_BINLOG_MAX_AGE_MINUTES`. Archived binlogs are deleted from `BACKUP_DIR`
 together with the full backups they belong to.
 
+A full backup does not start when the directory has no room for one like the
+last: the database may be on the same disk. It fails with `not enough free
+space`, and the panel warns earlier, below twice the size of the last one.
+
+## Backups on a replica
+
+A replica has the whole database, so it can take its own backups on its own
+disk (#335). Nothing is copied between the servers: losing the primary, or
+its backups, leaves those of the replica untouched, and the other way round.
+
+1. Update the primary first, then the replica, as with any release.
+2. In the replica's `.env`, add the profile (with a comma after any other one)
+   and, if you want, its own time and retention from the table above. Never
+   point two nodes at the same `BACKUP_DIR`: the second one refuses to run:
+
+   ```bash
+   COMPOSE_PROFILES=replica-backup
+   BACKUP_TIME=04:30
+   BACKUP_RETENTION_DAYS=7
+   ```
+
+3. Run `./scripts/start.sh up -d` on the replica. It recreates `radius`, so
+   the site's NAS need another RADIUS server for about a minute. The first
+   full backup starts right away.
+4. The **Backup** column of the **Nodes** page shows its last full backup.
+
+Plan the disk: one full backup per day of retention, plus the binlogs, plus
+the database itself.
+
+To stop, remove the profile, run `./scripts/start.sh up -d` again and
+`docker rm -f radius-backup`. The files stay in `BACKUP_DIR`.
+
+**What it does not cover.** The backups of a replica are as current as its
+replication: the panel alerts when it falls more than
+`BACKUP_BINLOG_MAX_AGE_MINUTES` behind. They hold the database only, not
+`.env`: without its keys the encrypted credentials cannot be read, so keep a
+copy of `.env` somewhere safe. Someone with access to both servers can delete
+both sets: a third copy elsewhere is still a good idea.
+
+**After a reseed** (`join-replica.sh --reseed`) the database starts a new
+binlog sequence. The earlier backups move to
+`BACKUP_DIR/before-reseed-<time>/`, a new full backup starts, and that folder
+is deleted after `BACKUP_RETENTION_DAYS`. Until then you can restore from it
+with `--backup-dir`.
+
 ## Check it
 
 - The **Backup** indicator in the panel header is green when the last full
@@ -77,6 +123,11 @@ together with the full backups they belong to.
   the ETA comes from the average rate so far, so both are estimates. The
   panel ignores a progress file not updated for 10 minutes (left by a
   stopped service); binlog copies have no progress.
+- The **Nodes** page (#335) shows for each node that takes backups the age and
+  size of the last full one, and in its details the last binlog copy and the
+  free space. A problem adds one `warning` "Backup alert on `<node>`". It does
+  not change the node's status color. The detail of an error is in
+  `docker logs radius-backup` on that node.
 - Run a backup now: `docker exec radius-backup bash /usr/local/bin/zr-backup.sh full`
   (or `binlogs`). A run started while the service is busy waits for it.
 
@@ -135,6 +186,21 @@ from the old timeline, e.g. to undo the restore:
 
 Retention does not touch that folder: delete it once you no longer need it.
 
+### Restore from a replica when the primary is lost
+
+A replica refuses to restore, because a restored database cannot go on
+replicating. Promote it first:
+
+```bash
+./scripts/ha/promote.sh                                        # docs/ha-runbook.md, "Fail over"
+./scripts/backup/restore.sh --to "2026-12-05 14:31"            # the plan
+./scripts/backup/restore.sh --to "2026-12-05 14:31" --yes
+./scripts/start.sh up -d --no-recreate                         # panel, backend and backups
+```
+
+Restore only to go back in time or when its data is damaged: a promoted
+replica already has the latest data it received.
+
 ### Restore on a new server
 
 Install ZeroRadius on the new server with the same `.env` (same database
@@ -150,6 +216,10 @@ directory, then run the restore as above.
 | Panel: `last successful full backup is older than 26 h` | no nightly backup succeeded recently (service stopped, or failing) | `docker logs radius-backup` |
 | Panel: `binlog copy failed: …` | binlogs are not being archived | check the mount; until fixed, point-in-time restores stop at the last copy |
 | Panel: `binlogs not copied for more than 30 min` | the service is not running or stuck | `docker ps`, `docker logs radius-backup` |
+| Panel: `last full backup failed: not enough free space …` | no room for one more full backup | free space or lower `BACKUP_RETENTION_DAYS`, then run a backup now |
+| Nodes: `replication is … behind`, `replication state unknown` | the replica's backups hold old data | `./scripts/ha/replication-status.sh` on that node |
+| `this node is a replica: a restored database cannot go on replicating` | the node was not promoted | promote it first, or restore on the primary |
+| `the backup directory holds the backups of another node` | two nodes share `BACKUP_DIR`, or this server replaced that node | give each node its own directory; only if it replaced the node, delete `.sequence` in the directory |
 | `no full backup finished before …` | the time is older than every kept backup | pick a later time |
 | `the archive has a gap` | a binlog the restore needs is missing | restore without `--to`, or to a time before the gap from an older backup |
 | `did not become healthy` | the database did not start on the restored files | `docker logs radius-db`; run the restore again |

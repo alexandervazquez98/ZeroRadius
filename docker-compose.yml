@@ -78,6 +78,8 @@ services:
       # Node heartbeat (#158): seconds between heartbeats, local listener port
       HEARTBEAT_INTERVAL: "${HEARTBEAT_INTERVAL:-60}"
       HEARTBEAT_PORT: "${HEARTBEAT_PORT:-18122}"
+      # The heartbeat carries the state of this node's backups (#335)
+      BACKUP_REPORT: "yes"
       TZ: UTC
     volumes:
       - /etc/localtime:/etc/localtime:ro
@@ -91,6 +93,8 @@ services:
       - radius_certs:/etc/freeradius/certs
       # Store-and-forward queue (#152): records waiting for SQL survive restarts
       - radius_buffer:/var/log/freeradius/radacct/buffer
+      # Report of the last backups, sent in the heartbeat (#335)
+      - backup_state:/var/lib/zr-backup:ro
     depends_on:
       db:
         condition: service_healthy

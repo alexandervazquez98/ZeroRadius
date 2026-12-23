@@ -22,6 +22,9 @@
 # down meanwhile.
 # After restoring a primary, run ./scripts/ha/join-replica.sh --reseed on
 # every replica.
+# On a replica it refuses until the node is promoted (scripts/ha/promote.sh):
+# a restored database cannot go on replicating. A promoted replica restores
+# from its own backups (#335).
 #
 # Exit codes: 0 restored, 1 refused or failed, 2 docker or the database
 # container cannot be reached.
@@ -145,6 +148,19 @@ else
     echo "WARNING: $DB is not part of a compose project: stop the services that write to it yourself." >&2
 fi
 
+# A container still created with NODE_ROLE=replica is writable only with the
+# promotion marker of promote.sh, a file next to the data this script replaces.
+PROMOTED=""
+ROLE="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$DB" 2>/dev/null | sed -n 's/^NODE_ROLE=//p' | tail -n 1)"
+if [[ "$ROLE" == replica ]]; then
+    marker="$(docker run --rm -e ZR_STEP=promoted -v "$VOLUME:/var/lib/mysql:ro" --entrypoint bash "$IMAGE" \
+        -c 'if [ -e /var/lib/mysql/zr-promoted-primary ]; then echo promoted; fi')" \
+        || die 2 "cannot read the volume $VOLUME; nothing was changed."
+    [[ "$marker" == promoted ]] \
+        || die 1 "this node is a replica: a restored database cannot go on replicating. To make it the primary run ./scripts/ha/promote.sh first (docs/ha-runbook.md); nothing was changed."
+    PROMOTED=1
+fi
+
 SCRATCH="zr-restore-$$"
 docker volume create "$SCRATCH" >/dev/null || die 2 "cannot create the docker volume $SCRATCH."
 trap 'docker volume rm -f "$SCRATCH" >/dev/null 2>&1' EXIT
@@ -220,11 +236,13 @@ fi
 echo "Replacing the database files of $DB..."
 helper copy-back '
 set -e
+# On any exit: after a failed copy the restore must be possible again.
+if [ -n "$ZR_PROMOTED" ]; then trap "touch /var/lib/mysql/zr-promoted-primary" EXIT; fi
 find /var/lib/mysql -mindepth 1 -delete
 mariadb-backup --copy-back --target-dir=/restore/full --datadir=/var/lib/mysql >/restore/copy.log 2>&1 \
     || { tail -n 5 /restore/copy.log >&2; exit 1; }
 chown -R mysql:mysql /var/lib/mysql
-' -v "$VOLUME:/var/lib/mysql" \
+' -v "$VOLUME:/var/lib/mysql" -e "ZR_PROMOTED=$PROMOTED" \
     || die 1 "copying $FULL into $VOLUME failed: the database files are incomplete. Fix the error and run the restore again."
 
 docker start "$DB" >/dev/null || die 2 "cannot start $DB."

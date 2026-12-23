@@ -318,7 +318,8 @@ CREATE TABLE IF NOT EXISTS node_heartbeats (
     status_server VARCHAR(16) NOT NULL,     -- ok | failed | disabled
     app_version VARCHAR(32) NULL,           -- node image version X.Y.Z (#249)
     update_order_id INT NULL,               -- update agent report (#252): order id
-    update_state VARCHAR(16) NULL           -- claim | succeeded | rolled_back | failed
+    update_state VARCHAR(16) NULL,          -- claim | succeeded | rolled_back | failed
+    backup_report VARCHAR(128) NULL         -- backups of the node (#335), see app/services/node_backup.py
 ) ENGINE=InnoDB;
 
 -- The primary's backend rewrites row 1 every 10 s; replication carries it to

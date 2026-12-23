@@ -157,6 +157,8 @@ def test_retention_drops_old_fulls_and_binlogs_but_keeps_the_newest(node: Node):
         f.write_bytes(b"x")
     os.utime(before, (NOON - 5 * DAY, NOON - 5 * DAY))  # before 2026-12-01 02:30
     os.utime(after, (NOON - 4 * DAY, NOON - 4 * DAY))
+    # The server is already past them (#335: else it is a new sequence).
+    node.set_binlogs(["mysql-bin.000003"], position=400)
 
     assert node.run("full").returncode == 0
 
@@ -351,4 +353,5 @@ def test_backup_service_runs_the_job_on_the_primary():
 def test_replicas_do_not_run_the_backup_service():
     services = _compose("docker-compose.replica.yml")["services"]
 
-    assert services["backup"]["profiles"] == ["primary-only"]
+    # Since #335 only when COMPOSE_PROFILES enables it.
+    assert services["backup"]["profiles"] == ["replica-backup"]

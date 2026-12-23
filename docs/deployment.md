@@ -675,7 +675,7 @@ describes only that node; there is no central list of sites.
 | FreeRADIUS writes | queue → local database | queue → `DB_PRIMARY_HOST` |
 | Admin panel, backend | yes | no: configuration changes are made on the primary |
 | Syslog | received and stored (hash chain) | received and forwarded to the primary; queued on disk while it is unreachable |
-| Backups (§6.4) | nightly full backup + binlog copies to `BACKUP_DIR` | no: a promoted replica starts them |
+| Backups (§6.4) | nightly full backup + binlog copies to `BACKUP_DIR` | optional, its own (`COMPOSE_PROFILES=replica-backup`, [backup-runbook.md](backup-runbook.md)); a promoted replica starts them |
 
 Both roles keep a binary log with `log_slave_updates`, so a replica can be
 promoted. `server_id` is derived from `NODE_NAME`, which must therefore be

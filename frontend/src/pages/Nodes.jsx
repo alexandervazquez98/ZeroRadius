@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import api from '../api';
 import { parseServerTime } from '../utils/serverTime';
+import { size } from '../utils/backupFormat';
 import LatestBackupCard from '../components/LatestBackupCard';
 import NodeDetails from '../components/NodeDetails';
 import UpdateOrderModal from '../components/UpdateOrderModal';
@@ -18,6 +19,7 @@ dayjs.extend(relativeTime);
 // #251: update state per replica; a superadmin authorizes updating one replica
 // to the primary's release (password-confirmed) or cancels a pending order.
 // The server enforces every rule; the page only shows its answer.
+// #335: last backup of each node that takes them, with its alerts.
 const STATUS = {
     green: { label: 'Healthy', dot: '#16A34A', fg: 'text-green-700' },
     yellow: { label: 'Degraded', dot: '#D97706', fg: 'text-amber-700' },
@@ -99,6 +101,7 @@ const NodesPage = () => {
                                 <th className={TH}>Replication lag</th>
                                 <th className={TH}>Queue backlog</th>
                                 <th className={TH}>Status-Server</th>
+                                <th className={TH}>Backup</th>
                                 <th className={TH}>First seen</th>
                             </tr>
                         </thead>
@@ -209,6 +212,24 @@ const NodesPage = () => {
                                             {n.queue_backlog == null ? '—' : n.queue_backlog}
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-gray-500 align-top">{n.status_server}</td>
+                                        <td data-testid="node-backup" className="px-6 py-4 text-sm text-gray-500 align-top">
+                                            {n.backup ? (
+                                                <>
+                                                    <div className={`whitespace-nowrap font-medium ${n.backup.alert ? 'text-amber-700' : 'text-green-700'}`}>
+                                                        {n.backup.last_full_at
+                                                            ? `${when(n.backup.last_full_at).fromNow()}, ${size(n.backup.last_full_size_bytes)}`
+                                                            : 'No backup'}
+                                                    </div>
+                                                    {n.backup.reasons.length > 0 && (
+                                                        <ul className="mt-1 text-xs text-slate-500 list-disc list-inside">
+                                                            {n.backup.reasons.map((r) => (
+                                                                <li key={r}>{r}</li>
+                                                            ))}
+                                                        </ul>
+                                                    )}
+                                                </>
+                                            ) : '—'}
+                                        </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-gray-500 text-xs align-top">
                                             {first ? first.format('YYYY-MM-DD HH:mm') : '—'}
                                         </td>

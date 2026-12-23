@@ -16,15 +16,19 @@ services:
     profiles: ["primary-only"]
   frontend:
     profiles: ["primary-only"]
-  # Backups are taken on the primary (#157); a promoted replica starts it.
+  # Optional (#335): with COMPOSE_PROFILES=replica-backup in .env this node also
+  # takes its own backups, from its local database to its own BACKUP_DIR. A
+  # promoted replica runs it in any case.
   backup:
-    profiles: ["primary-only"]
+    profiles: ["replica-backup"]
   # Config backups (#266) run where the backend runs.
+  # !override: Compose adds up profiles, and COMPOSE_PROFILES=netdevops would
+  # start them here without the backend (#335).
   oxidized:
-    profiles: ["primary-only"]
+    profiles: !override ["primary-only"]
   # Automation runs (#274) also start on the primary only.
   ansible:
-    profiles: ["primary-only"]
+    profiles: !override ["primary-only"]
   syslog:
     # No local backend to wait for.
     depends_on: !reset {}
@@ -39,6 +43,9 @@ services:
     volumes:
       - ./certs:/etc/zr-certs:ro
   radius:
+    environment:
+      # The heartbeat reports the backups of this node only when it takes them.
+      BACKUP_REPORT: "${COMPOSE_PROFILES:-}"
     volumes:
       # Report of the host's update agent (#252), sent in the heartbeat. The
       # installer scripts/deploy/install-update-agent.sh creates the directory.

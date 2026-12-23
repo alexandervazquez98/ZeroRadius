@@ -34,7 +34,7 @@ runbooks it links to for each operation.
 | Authentication | from its database | from its local replica, also when the primary is down |
 | Accounting, access log | written locally | queued, written to the primary (waits while it is unreachable) |
 | Syslog | stored and hashed | forwarded to the primary (disk queue while unreachable) |
-| Backups | yes | no (a promoted replica starts them) |
+| Backups | yes | optional, its own ([backup-runbook.md](backup-runbook.md) "Backups on a replica"); a promoted replica starts them |
 
 Each node's `.env` describes only that node. There is no central list of
 sites: a replica finds the primary through a **stable DNS name**, so a failover
@@ -121,6 +121,10 @@ Then start it and copy the database from the primary:
 ./scripts/ha/join-replica.sh           # Replica joined: replicating from db-primary.example.net …
 ./scripts/ha/replication-status.sh     # Status: OK, Lag 0 s
 ```
+
+Recommended on at least one replica: let it take its own backups, so losing the
+primary does not lose them too. Add `COMPOSE_PROFILES=replica-backup` to its
+`.env` ([backup-runbook.md](backup-runbook.md) "Backups on a replica").
 
 ### Step 4: point each site's NAS at its local node
 
