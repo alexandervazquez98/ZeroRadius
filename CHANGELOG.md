@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Change Control page** ([#272](https://github.com/alexandervazquez98/ZeroRadius/issues/272)): create and cancel change records, see the configuration changes without a record and link them by hand, and follow the weekly share of changes with a record against the 90% target. Each change without a record also adds a warning to the notification bell. Auditors have read access.
 - **Change records in the API** ([#272](https://github.com/alexandervazquez98/ZeroRadius/issues/272)): with the **Change control** module on, each configuration change stored by Config Backup is linked to the change record of its NAS that covers the time of the change; the rest are listed as unregistered. Migration `a0123f2` adds three tables and one nullable column to `nas_backup_status`.
 
 ### Changed

@@ -29,6 +29,7 @@ import ConfigBackup from './pages/ConfigBackup';
 import Automation from './pages/Automation';
 import CredentialRotation from './pages/CredentialRotation';
 import ConfigHistory from './pages/ConfigHistory';
+import ChangeControl from './pages/ChangeControl';
 import ModuleGuard from './components/ModuleGuard';
 
 /** Simple page shown when a user lacks permissions to access a route */
@@ -179,6 +180,20 @@ function App() {
                                     <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
                                         <ModuleGuard module="config_backup">
                                             <ConfigHistory />
+                                        </ModuleGuard>
+                                    </RoleGuard>
+                                </ErrorBoundary>
+                            }
+                        />
+
+                        {/* Change control (#272) */}
+                        <Route
+                            path="changes"
+                            element={
+                                <ErrorBoundary>
+                                    <RoleGuard allowedRoles={['superadmin', 'admin', 'auditor']} fallback={<Unauthorized />}>
+                                        <ModuleGuard module="change_control">
+                                            <ChangeControl />
                                         </ModuleGuard>
                                     </RoleGuard>
                                 </ErrorBoundary>

@@ -1,0 +1,167 @@
+/**
+ * Change control page (#272).
+ */
+import React from 'react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { http, HttpResponse } from 'msw'
+import dayjs from 'dayjs'
+import { server } from './mocks/server'
+import ChangeControl from '../pages/ChangeControl'
+import { recordState } from '../components/change-control/RecordsTable'
+
+const auth = vi.hoisted(() => ({ role: 'admin' }))
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({ role: auth.role, hasRole: (roles) => roles.includes(auth.role) }),
+}))
+
+const commit = {
+  id: 7, nas_id: 1, nas_name: 'sw-core', commit: 'abcdef1234567890', committed_at: '2026-12-20T10:00:00',
+  first_change_at: '2026-12-20T09:10:00', last_change_at: '2026-12-20T10:00:00', time_source: 'interval',
+  change_id: null, linked_by: null,
+}
+const record = {
+  id: 3, type: 'emergency', reason: 'Replace uplink', ticket: 'CHG-9', window_start: '2026-12-20T09:00:00',
+  window_end: '2026-12-20T10:00:00', created_by: 'alex', created_at: '2026-12-20T11:00:00', cancelled_by: null,
+  cancelled_at: null, late: true, devices: [{ nas_id: 1, nas_name: 'sw-core' }], commit_count: 2,
+}
+
+let commitQueries, recordQueries, posted
+beforeEach(() => {
+  auth.role = 'admin'
+  commitQueries = []; recordQueries = []; posted = []
+  const save = (answer, status = 200) => async ({ request }) => {
+    const text = await request.text()
+    posted.push([new URL(request.url).pathname, text ? JSON.parse(text) : null])
+    return HttpResponse.json(answer, { status })
+  }
+  server.use(
+    http.get('/api/changes/commits', ({ request }) => {
+      commitQueries.push(new URL(request.url).searchParams)
+      return HttpResponse.json({ items: [commit], total: 1 })
+    }),
+    http.get('/api/changes/report', () => HttpResponse.json({
+      target_percent: 90,
+      weeks: [
+        { week_start: '2026-12-21', total: 0, registered: 0, percent: null },
+        { week_start: '2026-12-14', total: 10, registered: 9, percent: 90 },
+        { week_start: '2026-12-07', total: 3, registered: 2, percent: 66.7 },
+      ],
+    })),
+    http.get('/api/changes', ({ request }) => {
+      recordQueries.push(new URL(request.url).searchParams)
+      return HttpResponse.json({ items: [record], total: 1 })
+    }),
+    http.get('/api/nas', () => HttpResponse.json([
+      { id: 1, nasname: '10.0.0.1', shortname: 'sw-core' }, { id: 2, nasname: '10.0.0.2', shortname: 'sw-edge' },
+    ])),
+    http.post('/api/changes', save(record, 201)),
+    http.post('/api/changes/3/cancel', save(record)),
+    http.post('/api/changes/commits/7/link', save(commit)),
+  )
+})
+
+const open = async () => {
+  render(<MemoryRouter><ChangeControl /></MemoryRouter>)
+  await screen.findByTestId('commit-7')
+}
+
+describe('ChangeControl', () => {
+  it('opens on the unregistered changes', async () => {
+    await open()
+    expect(commitQueries[0].get('registered')).toBe('false')
+    const row = within(screen.getByTestId('commit-7'))
+    expect(row.getByText('Unregistered')).toBeInTheDocument()
+    expect(row.getByText(/^Between/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'All changes' }))
+    await waitFor(() => expect(commitQueries.at(-1).has('registered')).toBe(false))
+  })
+
+  it('shows the weekly share against the target', async () => {
+    await open()
+    const report = within(screen.getByRole('region', { name: 'Weekly report' }))
+    expect(report.getByText('No changes')).toBeInTheDocument()
+    expect(report.getByText('90%')).toBeInTheDocument()
+    expect(report.getByText('66.7% · below target')).toBeInTheDocument()
+  })
+
+  it('creates a record with the window in UTC', async () => {
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'New change' }))
+    const form = within(screen.getByRole('dialog', { name: 'New change record' }))
+    fireEvent.change(form.getByLabelText('Reason'), { target: { value: 'Add VLAN' } })
+    fireEvent.change(form.getByLabelText('Start (local time)'), { target: { value: '2027-01-01T10:00' } })
+    fireEvent.change(form.getByLabelText('End (local time)'), { target: { value: '2027-01-01T09:00' } })
+    fireEvent.click(form.getByRole('button', { name: 'Create' }))
+    expect(form.getByRole('alert')).toHaveTextContent('Select at least one NAS')
+    await form.findByText('sw-edge')
+    fireEvent.change(form.getByLabelText('Filter NAS'), { target: { value: 'edge' } })
+    expect(form.queryByText('sw-core')).toBeNull()
+    fireEvent.click(form.getByRole('checkbox'))
+    fireEvent.click(form.getByRole('button', { name: 'Create' }))
+    expect(form.getByRole('alert')).toHaveTextContent('The window must end after it starts')
+    fireEvent.change(form.getByLabelText('End (local time)'), { target: { value: '2027-01-01T11:00' } })
+    fireEvent.click(form.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posted).toEqual([['/api/changes', {
+      type: 'normal', reason: 'Add VLAN', ticket: null, nas_ids: [2],
+      window_start: dayjs('2027-01-01T10:00').toISOString(), window_end: dayjs('2027-01-01T11:00').toISOString(),
+    }]])
+  })
+
+  it('shows why the server rejects a record', async () => {
+    const detail = 'Only an emergency change can be recorded after it started'
+    server.use(http.post('/api/changes', () => HttpResponse.json({ detail }, { status: 422 })))
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'New change' }))
+    const form = within(screen.getByRole('dialog'))
+    fireEvent.change(form.getByLabelText('Reason'), { target: { value: 'x' } })
+    fireEvent.click((await form.findAllByRole('checkbox'))[0])
+    fireEvent.click(form.getByRole('button', { name: 'Create' }))
+    expect(await form.findByText(detail)).toBeInTheDocument()
+  })
+
+  it('lists, searches and cancels records after a confirmation', async () => {
+    await open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Change records' }))
+    const row = within(await screen.findByTestId('record-3'))
+    expect(row.getByText('Late')).toBeInTheDocument()
+    expect(row.getByText('CHG-9')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Search changes'), { target: { value: 'uplink' } })
+    await waitFor(() => expect(recordQueries.at(-1).get('q')).toBe('uplink'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel change 3' }))
+    expect(posted).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel change' }))
+    await waitFor(() => expect(posted).toEqual([['/api/changes/3/cancel', null]]))
+  })
+
+  it('links a commit to a record of its NAS', async () => {
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'Link abcdef12' }))
+    const modal = within(screen.getByRole('dialog'))
+    fireEvent.change(await modal.findByLabelText('Change record'), { target: { value: '3' } })
+    expect(recordQueries.at(-1).get('nas_id')).toBe('1')
+    expect(recordQueries.at(-1).get('active')).toBe('true')
+    fireEvent.click(modal.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(posted).toEqual([['/api/changes/commits/7/link', { change_id: 3 }]]))
+  })
+
+  it('is read-only for auditors', async () => {
+    auth.role = 'auditor'
+    await open()
+    expect(screen.queryByRole('button', { name: 'New change' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Link abcdef12' })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Change records' }))
+    await screen.findByTestId('record-3')
+    expect(screen.queryByRole('button', { name: 'Cancel change 3' })).toBeNull()
+  })
+
+  it('derives the state of a record from its window', () => {
+    const at = (t) => recordState(record, dayjs(t))
+    expect(at('2026-12-20T08:59:00Z')).toBe('Scheduled')
+    expect(at('2026-12-20T09:30:00Z')).toBe('In progress')
+    expect(at('2026-12-20T10:01:00Z')).toBe('Ended')
+    expect(recordState({ ...record, cancelled_at: '2026-12-20T09:00:00' })).toBe('Cancelled')
+  })
+})

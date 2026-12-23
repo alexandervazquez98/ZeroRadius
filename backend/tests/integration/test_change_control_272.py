@@ -46,7 +46,7 @@ async def maker(test_engine):
         async with m() as db:
             for model in (ConfigCommit, ChangeRecordNas, ChangeRecord, NasBackupStatus, NasManagement, Module):
                 await db.execute(delete(model))
-            await db.execute(delete(Notification).where(Notification.source == "config_backup"))
+            await db.execute(delete(Notification).where(Notification.source.in_(("config_backup", "change_control"))))
             await db.execute(text("DELETE FROM syslog_events WHERE device_ip LIKE '192.0.2.%'"))
             await db.execute(delete(Nas).where(Nas.nasname.like("192.0.2.%")))
             await db.commit()
@@ -364,3 +364,71 @@ async def test_module_requires_config_backup(async_client, superadmin_token, mak
     resp = await async_client.put("/modules/change_control", json={"enabled": True}, headers=auth(superadmin_token))
     assert resp.status_code == 409
     assert "Enable Config backup first" in resp.text
+
+
+# ── list filters, notification and weekly report ──────────────────────────────
+
+
+async def test_records_filter_by_nas_and_active(async_client, auditor_token, maker, on):
+    nas_id = await add_nas(maker)
+    other = await add_nas(maker, "192.0.2.41", "other")
+    active = await add_record(maker, [nas_id], now(), now() + HOUR)
+    await add_record(maker, [nas_id], now(), now() + HOUR, cancelled_at=now(), cancelled_by="t")
+    await add_record(maker, [other], now(), now() + HOUR)
+
+    async def ids(query):
+        body = (await async_client.get(f"/changes?{query}", headers=auth(auditor_token))).json()
+        return [r["id"] for r in body["items"]]
+
+    assert await ids(f"nas_id={nas_id}&active=true") == [active]
+    assert len(await ids(f"nas_id={nas_id}")) == 2
+    assert len(await ids("active=false")) == 1
+
+
+async def notifications(maker) -> list[Notification]:
+    async with maker() as db:
+        return list((await db.execute(
+            select(Notification).where(Notification.source == "change_control")
+        )).scalars())
+
+
+async def test_unregistered_commit_is_notified_once(async_client, maker, on):
+    nas_id = await add_nas(maker)
+    await store(async_client, nas_id)
+    await store(async_client, nas_id)
+    [n] = await notifications(maker)
+    assert n.level == "warning"
+    assert n.title == "Change without a record: sw-core"
+    assert C1[:8] in n.message
+
+
+async def test_registered_commit_is_not_notified(async_client, maker, on):
+    nas_id = await add_nas(maker)
+    await add_record(maker, [nas_id], now() - 25 * MIN, now() + HOUR)
+    await store(async_client, nas_id)
+    assert await notifications(maker) == []
+
+
+async def test_weekly_report(async_client, auditor_token, maker, on):
+    nas_id = await add_nas(maker)
+    rec = await add_record(maker, [nas_id], now(), now() + HOUR)
+    today = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    monday = today - datetime.timedelta(days=today.weekday())
+    week = datetime.timedelta(weeks=1)
+    # Last instant of the week before, first of this one: they go to different weeks.
+    rows = [(monday - datetime.timedelta(microseconds=1), rec), (monday - week, None), (monday - week, rec),
+            (monday, None), (monday - 5 * week, None)]
+    async with maker() as db:
+        for n, (when, change_id) in enumerate(rows):
+            db.add(ConfigCommit(nas_id=nas_id, nas_name="n", commit=str(n), committed_at=when, first_change_at=when,
+                                last_change_at=when, time_source="interval", change_id=change_id))
+        await db.commit()
+    resp = await async_client.get("/changes/report?weeks=3", headers=auth(auditor_token))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["target_percent"] == 90
+    assert body["weeks"] == [
+        {"week_start": monday.date().isoformat(), "total": 1, "registered": 0, "percent": 0.0},
+        {"week_start": (monday - week).date().isoformat(), "total": 3, "registered": 2, "percent": 66.7},
+        {"week_start": (monday - 2 * week).date().isoformat(), "total": 0, "registered": 0, "percent": None},
+    ]

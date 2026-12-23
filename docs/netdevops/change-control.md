@@ -1,6 +1,6 @@
 # Change control
 
-> **Status:** in progress (#272). Records and reconciliation are available in the API; the page, the weekly report and the alerts are pending.
+> **Status:** documented (#272).
 
 Module `change_control`: reconcile every configuration commit with a change
 record. It requires **Config backup**, which stores the commits.
@@ -46,10 +46,27 @@ change made inside the window can be stored after it closes.
 - Changes in secrets make no commit, because they are removed before the
   configuration is stored.
 
-## 3. Reports and alerts
+## 3. The Change Control page
 
-_Pending (#272)._ Weekly share of changes with a record, and notifications of
-unregistered changes.
+| Tab | Content |
+|---|---|
+| Unregistered changes | Configuration changes with no record. **Link** assigns one to an active record of that NAS; **History** opens its versions |
+| Change records | Every record with its state (scheduled, in progress, ended, cancelled) and its number of commits. **Cancel** asks for confirmation |
+| All changes | Registered and unregistered |
+
+**New change** creates a record. Dates are typed in the browser's local time and
+stored in UTC. Auditors see the page without these actions.
+
+## 4. Report and alerts
+
+- **Changes with a record per week** shows the last 12 weeks against the target
+  of at least 90%. A change belongs to the week in which it was stored; weeks
+  start on Monday at 00:00 UTC. A week without changes has no share.
+- The report uses the current links: recording a late emergency or linking a
+  change by hand raises the share of its week.
+- An unregistered change adds the warning **Change without a record: `<NAS>`** to
+  the notification bell, once per commit. It is not withdrawn if the change is
+  registered later.
 
 ---
 

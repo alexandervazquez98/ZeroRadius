@@ -29,13 +29,16 @@ from app.models.models import (
     NasBackupStatus,
     NasManagement,
 )
-from app.services.config_history import changes_by_version, device_ips, nas_label
+from app.services.config_history import add_notification, changes_by_version, device_ips, nas_label
 
 # A success this recent belongs to the run that made the commit: Oxidized
 # sends both events at the same time and in any order.
 SAME_RUN = datetime.timedelta(seconds=30)
 # Clock and typing margin before a record counts as late.
 LATE_AFTER = datetime.timedelta(minutes=5)
+SOURCE = "change_control"
+# Share of changes that must have a record.
+TARGET_PERCENT = 90
 
 
 def is_late(created_at: datetime.datetime, window_start: datetime.datetime) -> bool:
@@ -123,6 +126,25 @@ async def reconcile(db: AsyncSession, commits: Iterable[ConfigCommit]) -> None:
     await _reconcile(db, ConfigCommit.id.in_([c.id for c in commits]))
 
 
+async def reconcile_new_commit(db: AsyncSession, nas: Nas, commit: ConfigCommit) -> None:
+    """Reconcile a commit just stored and notify it when no record covers it."""
+    await reconcile(db, [commit])
+    await db.refresh(commit)
+    if commit.change_id is None:
+        await add_notification(
+            db,
+            source=SOURCE,
+            level="warning",
+            title=f"Change without a record: {commit.nas_name}",
+            message=(
+                f"{commit.nas_name} ({nas.nasname}): the configuration changed and no change record "
+                f"covers it, commit {commit.commit[:8]}. See Change Control."
+            ),
+            dedup_key=f"{SOURCE}:unregistered:{nas.id}:{commit.commit}",
+        )
+        await db.commit()
+
+
 async def reconcile_record(db: AsyncSession, record_id: int) -> None:
     """Link the unregistered commits a new record covers."""
     await _reconcile(db, ChangeRecord.id == record_id)
@@ -143,3 +165,28 @@ async def release_commits(db: AsyncSession, record_id: int) -> list[ConfigCommit
         commit.change_id = None
         commit.linked_by = None
     return commits
+
+
+async def weekly_report(db: AsyncSession, weeks: int, now: datetime.datetime) -> list[dict]:
+    """Commits per week (Monday 00:00 UTC), current week first."""
+    monday = (now - datetime.timedelta(days=now.weekday())).date()
+    starts = [monday - datetime.timedelta(weeks=n) for n in range(weeks)]
+    counts = {start: [0, 0] for start in starts}
+    rows = await db.execute(
+        select(ConfigCommit.committed_at, ConfigCommit.change_id).where(
+            ConfigCommit.committed_at >= datetime.datetime.combine(starts[-1], datetime.time())
+        )
+    )
+    for committed_at, change_id in rows:
+        week = counts[committed_at.date() - datetime.timedelta(days=committed_at.weekday())]
+        week[0] += 1
+        week[1] += change_id is not None
+    return [
+        {
+            "week_start": start,
+            "total": total,
+            "registered": registered,
+            "percent": round(100 * registered / total, 1) if total else None,
+        }
+        for start, (total, registered) in counts.items()
+    ]
