@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, RefreshCw } from 'lucide-react';
 import ConfigBackupService, { errorDetail } from '../services/configBackup';
+import { useAuth } from '../context/AuthContext';
 import useDebouncedSearch from '../hooks/useDebouncedSearch';
 import SummaryCards from '../components/config-backup/SummaryCards';
 import StatusTable from '../components/config-backup/StatusTable';
 
 const PAGE_SIZE = 25;
+const POLL_MS = 5000; // while a requested backup has no result
 const inputCls = 'border border-slate-300 rounded-lg px-3 py-2 text-sm';
 
 /**
  * Config backup status (#266): last Oxidized backup per NAS.
  * Mounted behind ModuleGuard module="config_backup".
  */
-function ConfigBackup() {
+function ConfigBackup({ pollMs = POLL_MS }) {
+    const { hasRole } = useAuth();
     const [data, setData] = useState(null);
     const [categories, setCategories] = useState([]);
     const [categoryId, setCategoryId] = useState('');
@@ -44,16 +47,27 @@ function ConfigBackup() {
         ConfigBackupService.listCategories().then(setCategories).catch(() => setCategories([]));
     }, []);
 
-    const acknowledge = async (row) => {
+    const pending = Boolean(data?.items.some((r) => r.backup_requested_at));
+    useEffect(() => {
+        if (!pending) return undefined;
+        const timer = setInterval(load, pollMs); // keeps going after a failed load
+        return () => clearInterval(timer);
+    }, [pending, load, pollMs]);
+
+    const run = async (action, fallback) => {
         let failure = null;
         try {
-            await ConfigBackupService.acknowledge(row.nas_id, row.last_commit);
+            await action();
         } catch (err) {
-            failure = errorDetail(err, 'Could not acknowledge the configuration');
+            failure = errorDetail(err, fallback);
         }
         await load(); // clears the error, so it is set after
         if (failure) setError(failure);
     };
+    const acknowledge = (row) => run(
+        () => ConfigBackupService.acknowledge(row.nas_id, row.last_commit), 'Could not acknowledge the configuration');
+    const backUpNow = (row) => run(
+        () => ConfigBackupService.backUpNow(row.nas_id), 'Could not request the backup');
 
     const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
@@ -90,7 +104,8 @@ function ConfigBackup() {
                 </button>
             </div>
 
-            {data && <StatusTable items={data.items} onAcknowledge={acknowledge} emptyText={query ? 'No matches.' : undefined} />}
+            {data && <StatusTable items={data.items} onAcknowledge={acknowledge}
+                onBackUpNow={hasRole(['superadmin', 'admin']) ? backUpNow : undefined} emptyText={query ? 'No matches.' : undefined} />}
 
             {data && (
                 <div className="flex items-center gap-3 text-sm text-slate-600">

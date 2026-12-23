@@ -5,6 +5,8 @@ const ConfigBackupService = {
   listCategories: async () => (await api.get('/nas-categories')).data,
   // Stops showing `commit` as new, for everyone.
   acknowledge: async (nasId, commit) => { await api.post(`/config-backup/nas/${nasId}/ack`, { commit }); },
+  // Only queues it: the result shows in the status (backup_requested_at is null again).
+  backUpNow: async (nasId) => (await api.post(`/config-backup/nas/${nasId}/backup`)).data,
   getVersions: async (nasId, limit = 50) =>
     (await api.get(`/config-backup/nas/${nasId}/versions`, { params: { limit } })).data,
   getVersion: async (nasId, oid) =>
