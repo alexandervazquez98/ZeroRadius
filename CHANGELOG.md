@@ -16,7 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **New configurations stand out in Config Backup** ([#342](https://github.com/alexandervazquez98/ZeroRadius/issues/342)): a NAS whose configuration changed has a green glow on the edge of its row and a **New** label with the time. It stays until someone selects **ACK** or reads that version, and then turns off for everyone.
+- **New configurations stand out in Config Backup** ([#342](https://github.com/alexandervazquez98/ZeroRadius/issues/342)): a NAS whose configuration changed has a green glow around its row and a **New** label with the time. It stays until someone selects **ACK** or reads that version, and then turns off for everyone.
 
 ---
 

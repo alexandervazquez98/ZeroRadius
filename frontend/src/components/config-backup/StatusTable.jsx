@@ -13,8 +13,13 @@ const BADGE = {
     none: 'bg-slate-100 text-slate-600',
 };
 
-// On the first cell: Safari does not paint a shadow on a table row.
-const NEW_GLOW = 'shadow-[inset_4px_0_0_#10b981,inset_18px_0_14px_-10px_rgba(16,185,129,0.65)]';
+// Green glow around the whole row, drawn cell by cell: not every browser paints
+// a shadow on a table row. The first and last cells also close the sides.
+const NEW_GLOW = [
+    '[&>td]:shadow-[inset_0_2px_0_#10b981,inset_0_-2px_0_#10b981,inset_0_24px_12px_-24px_rgba(16,185,129,0.8),inset_0_-24px_12px_-24px_rgba(16,185,129,0.8)]',
+    '[&>td:first-child]:shadow-[inset_0_2px_0_#10b981,inset_0_-2px_0_#10b981,inset_0_24px_12px_-24px_rgba(16,185,129,0.8),inset_0_-24px_12px_-24px_rgba(16,185,129,0.8),inset_2px_0_0_#10b981,inset_24px_0_12px_-24px_rgba(16,185,129,0.8)]',
+    '[&>td:last-child]:shadow-[inset_0_2px_0_#10b981,inset_0_-2px_0_#10b981,inset_0_24px_12px_-24px_rgba(16,185,129,0.8),inset_0_-24px_12px_-24px_rgba(16,185,129,0.8),inset_-2px_0_0_#10b981,inset_-24px_0_12px_-24px_rgba(16,185,129,0.8)]',
+].join(' ');
 
 const truncate = (s, n = 60) => (s && s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -35,8 +40,8 @@ function StatusTable({ items, onAcknowledge, emptyText = 'No NAS to show.' }) {
                     {items.map((r) => {
                         const kind = r.last_status === 'ok' || r.last_status === 'failed' ? r.last_status : 'none';
                         return (
-                            <tr key={r.nas_id} data-new={r.is_new || undefined} className={`border-t border-slate-100 ${r.stale ? 'bg-amber-50' : ''}`}>
-                                <td className={`px-4 py-3 ${r.is_new ? NEW_GLOW : ''}`}>
+                            <tr key={r.nas_id} data-new={r.is_new || undefined} className={`border-t border-slate-100 ${r.stale ? 'bg-amber-50' : ''} ${r.is_new ? NEW_GLOW : ''}`}>
+                                <td className="px-4 py-3">
                                     <span className="font-medium text-slate-800">{r.shortname}</span>
                                     <span className="block text-xs text-slate-500">{r.nasname}</span>
                                     {!r.has_credentials && <span className="block text-xs text-amber-700">No credentials</span>}
