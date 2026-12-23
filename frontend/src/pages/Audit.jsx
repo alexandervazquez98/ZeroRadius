@@ -10,6 +10,9 @@ import { useAuth } from '../context/AuthContext';
 
 dayjs.extend(relativeTime);
 
+// Recorded by FreeRADIUS (radius/policy.d/empty_password): still a rejection, but nobody mistyped (#334).
+const isEmptyPassword = (log) => log.reply === 'Access-Reject' && log.event_source === 'empty-password';
+
 const AuditPage = () => {
     const [tab, setTab] = useState('access'); // 'access' (people), 'service' (service accounts) or 'admin'
     const isAccess = tab !== 'admin';
@@ -310,9 +313,12 @@ const AuditPage = () => {
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm font-black text-slate-800">{log.username}</td>
                                                     <td className="px-6 py-4 whitespace-nowrap">
-                                                        <span className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-tighter shadow-sm border ${log.reply === 'Access-Accept' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : 'bg-rose-50 text-rose-700 border-rose-100'}`}>
+                                                        <span
+                                                            title={isEmptyPassword(log) ? 'Rejected: the password was empty. MikroTik devices send one before the real password.' : undefined}
+                                                            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-tighter shadow-sm border ${log.reply === 'Access-Accept' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : isEmptyPassword(log) ? 'bg-slate-50 text-slate-500 border-slate-200' : 'bg-rose-50 text-rose-700 border-rose-100'}`}
+                                                        >
                                                             {log.reply === 'Access-Accept' ? <ShieldCheck size={12} /> : <ShieldAlert size={12} />}
-                                                            {log.reply}
+                                                            {isEmptyPassword(log) ? 'Empty password' : log.reply}
                                                         </span>
                                                     </td>
                                                     {/* T28 — NAS IP column */}
@@ -476,6 +482,9 @@ const AuditPage = () => {
                                         </div>
                                         <div>
                                             <div className="text-3xl font-black text-slate-800 tracking-tight uppercase leading-none">Access Attempt {selectedLog.reply?.split('-')[1]}ed</div>
+                                            {isEmptyPassword(selectedLog) && (
+                                                <p className="text-sm text-slate-600 font-bold max-w-sm mx-auto mt-4">The access was rejected because the password was empty. MikroTik devices send an empty password before the real one on each SSH login.</p>
+                                            )}
                                             <p className="text-sm text-slate-400 font-medium max-w-sm mx-auto mt-4 leading-relaxed">The authentication protocol analyzed the credentials and properties for identity <span className="text-slate-800 font-bold">{selectedLog.username}</span>, resulting in this immutable terminal state.</p>
                                         </div>
                                     </div>

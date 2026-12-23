@@ -103,6 +103,7 @@
       "id": 3,
       "type": "timeseries",
       "title": "Access-Reject rate",
+      "description": "Counted by FreeRADIUS. Includes the empty password that MikroTik devices send before the real one on each SSH login; System Audit shows those apart.",
       "datasource": {
         "type": "prometheus",
         "uid": "zr-prometheus"

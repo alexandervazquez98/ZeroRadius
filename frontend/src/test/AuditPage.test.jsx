@@ -160,3 +160,23 @@ describe('AuditPage search', () => {
     expect(await screen.findByText('The records could not be loaded.')).toBeInTheDocument()
   })
 })
+
+describe('AuditPage empty password', () => {
+  const PROBE = { ...ACCESS_LOG, reply: 'Access-Reject', event_source: 'empty-password' }
+
+  it('labels a login with an empty password apart from a rejection', async () => {
+    renderPage([PROBE, { ...ACCESS_LOG, id: 9, username: 'typo', reply: 'Access-Reject' }])
+    const probe = (await screen.findByText('netadmin')).closest('tr')
+    expect(within(probe).getByText('Empty password')).toBeInTheDocument()
+    expect(within(probe).queryByText('Access-Reject')).toBeNull()
+    const typo = screen.getByText('typo').closest('tr')
+    expect(within(typo).getByText('Access-Reject')).toBeInTheDocument()
+  })
+
+  it('explains it in the details', async () => {
+    renderPage([PROBE])
+    const row = (await screen.findByText('netadmin')).closest('tr')
+    await userEvent.click(within(row).getByRole('button'))
+    expect(screen.getByText(/access was rejected because the password was empty/i)).toBeInTheDocument()
+  })
+})
