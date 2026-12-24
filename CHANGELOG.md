@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Moxa switches are backed up after a configuration change** (#329). A syslog
+  message `Configuration change activated`, with or without the `by [...]` suffix,
+  requests a backup about a minute later and is listed in the version history, so
+  a change made in the web interface or over SSH no longer waits for the next
+  scheduled run. The switch must send its syslog to ZeroRadius with
+  configuration-change events included. The message was observed on EDS-G516E
+  V6.4 and V6.7; other versions were not verified, and the same firmware on all
+  switches is recommended.
+
 ### Fixed
 
 - **`deploy.sh` stops before recreating services with other compose files (#384).**

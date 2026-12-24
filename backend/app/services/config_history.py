@@ -128,6 +128,7 @@ async def changes_by_version(
                     SyslogEvent.program.like("%CONFIG_I%"),
                     SyslogEvent.message.like("%CONFIG_I%"),
                     SyslogEvent.message.like("% by %"),
+                    SyslogEvent.message.like("%Configuration change activated%"),
                 )
             )
             .order_by(SyslogEvent.received_at)

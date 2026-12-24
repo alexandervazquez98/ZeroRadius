@@ -32,6 +32,9 @@ CHANGE_PATTERNS = (
     re.compile(r"%VSHD-5-VSHD_SYSLOG_CONFIG_I\b"),
     # MikroTik RouterOS, topic "system": "filter rule added by admin".
     re.compile(r"^system(?:,[a-z]+)* .*\b(?:added|changed|removed|moved) by \S+$"),
+    # Moxa: "Configuration change activated by [WEB VLAN]"; older firmware sends
+    # no suffix. The optional first word is the program, when the message has one.
+    re.compile(r"^(?:\S+ )?Configuration change activated\b"),
 )
 
 

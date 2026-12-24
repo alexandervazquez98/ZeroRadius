@@ -148,6 +148,19 @@ async def test_versions_list_changes_between_commits(async_client, auditor_token
     assert by_oid[OLD] == []
 
 
+async def test_versions_list_moxa_changes_with_and_without_suffix(async_client, auditor_token, maker, on, repo):
+    nas_id = await add_nas(maker)
+    await add_syslog(maker, "192.0.2.40", utc(2026, 12, 20, 11, 58), None, "Configuration change activated")
+    await add_syslog(maker, "192.0.2.40", utc(2026, 12, 20, 13, 59), None, "Configuration change activated by [WEB VLAN]")
+
+    resp = await async_client.get(f"/config-backup/nas/{nas_id}/versions", headers=auth(auditor_token))
+
+    assert resp.status_code == 200
+    by_oid = {v["oid"]: [c["message"] for c in v["changes"]] for v in resp.json()["versions"]}
+    assert by_oid[NEW] == ["Configuration change activated by [WEB VLAN]"]
+    assert by_oid[MID] == ["Configuration change activated"]
+
+
 async def test_versions_limit(async_client, admin_token, maker, on, repo):
     nas_id = await add_nas(maker)
 
