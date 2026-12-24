@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`deploy.sh` stops before recreating services with other compose files (#384).**
+  Before changing anything, also in `--dry-run`, it compares the compose files of
+  its command with those of the running containers. When they differ it stops and
+  prints both lists and the `DEPLOY_COMPOSE` value to use;
+  `DEPLOY_ALLOW_COMPOSE_CHANGE=1` deploys a deliberate change. When the containers
+  have different lists, an explicit `DEPLOY_COMPOSE` that matches one of them
+  continues with a warning. The replica update
+  agent makes the same check and refuses the order. After a rollback the health
+  gate runs again: if a check still fails, the result is
+  `RESULT: rolled_back_unhealthy` (exit 1) and names it, instead of `rolled_back`.
+
 ---
 
 ## [v1.26.0] - 2026-12-24

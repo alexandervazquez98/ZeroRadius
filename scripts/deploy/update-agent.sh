@@ -15,7 +15,8 @@
 #      node's clock): it is ignored.
 #   2. pending: validates the order (tag like vX.Y.Z, version equal to the tag
 #      without v, the tag exists in origin and resolves to the recorded commit
-#      SHA, clean worktree) and reports `claim`. A refused order is reported
+#      SHA, clean worktree, and the compose command uses the same compose files
+#      as the running containers, #384) and reports `claim`. A refused order is reported
 #      `failed`, logged, and nothing else changes. The agent never starts on
 #      `pending`: it waits until the replicated order shows `running`, which
 #      the primary sets after the next heartbeat carries the claim.
@@ -51,6 +52,8 @@
 #   UPDATE_AGENT_COMPOSE           compose command of this server, as the stack
 #                                  was started (default "bash scripts/start.sh",
 #                                  which applies the replica overlay)
+#   DEPLOY_ALLOW_COMPOSE_CHANGE    1 = update although the compose files differ
+#                                  from those of the running stack
 #   UPDATE_AGENT_HEALTH_TIMEOUT    seconds the gate waits (default 300); at
 #                                  least HEARTBEAT_INTERVAL (.env, default 60)
 #                                  + UPDATE_AGENT_HEARTBEAT_MARGIN (default 60)
@@ -222,6 +225,10 @@ validate_order() {
     fi
     if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
         REASON="the checkout has uncommitted changes"
+        return 1
+    fi
+    if ! compose_files_check UPDATE_AGENT_COMPOSE; then
+        REASON="the compose files differ from those of the running stack (see above)"
         return 1
     fi
     return 0
