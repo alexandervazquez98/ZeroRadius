@@ -51,14 +51,10 @@ BASELINE_PROBE_USERLEVEL = os.getenv("RADIUS_BASELINE_PROBE_USERLEVEL", "1")
 CIR_VENDOR_KEY_ALIASES = {
     (161, 50): "Motorola-Cambium-Canopy-UserLevel",
     (161, 51): "Motorola-Cambium-Canopy-UserMode",
-    (161, 200): "Cambium-Canopy-UserLevel",
-    (161, 201): "Cambium-Canopy-UserMode",
-    (161, 22): "Cambium-Canopy-HPDLCIR",
-    (161, 23): "Cambium-Canopy-HPULCIR",
-    (161, 220): "Cambium-Canopy-LPDLCIR",
-    (161, 221): "Cambium-Canopy-LPULCIR",
-    (161, 222): "Cambium-Canopy-HPDLCIR",
-    (161, 223): "Cambium-Canopy-HPULCIR",
+    (161, 1): "Cambium-Canopy-LPULCIR",
+    (161, 2): "Cambium-Canopy-LPDLCIR",
+    (161, 3): "Cambium-Canopy-HPULCIR",
+    (161, 4): "Cambium-Canopy-HPDLCIR",
 }
 
 # Path al diccionario RADIUS estándar (instalado junto con pyrad)

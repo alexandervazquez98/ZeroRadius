@@ -110,6 +110,8 @@ def _assert_winner_marker(reply, expected_marker: str) -> None:
             expected_cir_attrs={
                 "Cambium-Canopy-HPDLCIR": "5000",
                 "Cambium-Canopy-HPULCIR": "2000",
+                "Cambium-Canopy-LPDLCIR": "3000",
+                "Cambium-Canopy-LPULCIR": "1000",
             },
         ),
         RadiusScenario(
@@ -257,6 +259,8 @@ def test_regression_authorization_range_boundaries(
             expected_cir_attrs={
                 "Cambium-Canopy-HPDLCIR": "5000",
                 "Cambium-Canopy-HPULCIR": "2000",
+                "Cambium-Canopy-LPDLCIR": "3000",
+                "Cambium-Canopy-LPULCIR": "1000",
             },
         ),
         RadiusScenario(

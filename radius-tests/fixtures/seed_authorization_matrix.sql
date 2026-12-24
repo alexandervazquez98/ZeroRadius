@@ -59,6 +59,8 @@ INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES
 ('grp_matrix_exact_a', 'Reply-Message', ':=', 'MATRIX-EXACT-A'),
 ('grp_matrix_exact_a', 'Cambium-Canopy-HPDLCIR', ':=', '5000'),
 ('grp_matrix_exact_a', 'Cambium-Canopy-HPULCIR', ':=', '2000'),
+('grp_matrix_exact_a', 'Motorola-Cambium-Canopy-LPDLCIR', ':=', '3000'),
+('grp_matrix_exact_a', 'Motorola-Cambium-Canopy-LPULCIR', ':=', '1000'),
 
 ('grp_matrix_range_a', 'Reply-Message', ':=', 'MATRIX-RANGE-A'),
 ('grp_matrix_range_a', 'Cambium-Canopy-HPDLCIR', ':=', '4500'),

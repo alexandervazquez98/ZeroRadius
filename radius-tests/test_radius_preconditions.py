@@ -56,8 +56,8 @@ def test_regression_reply_parser_decodes_vendor_tuple_cir_values():
         packet.AccessAccept,
         {
             "Reply-Message": ["MATRIX-EXACT-A"],
-            (161, 22): [b"\x00\x00\x13\x88"],
-            (161, 23): [b"\x00\x00\x07\xd0"],
+            (161, 4): [b"\x00\x00\x13\x88"],
+            (161, 3): [b"\x00\x00\x07\xd0"],
         },
     )
 
