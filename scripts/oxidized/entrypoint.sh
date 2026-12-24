@@ -125,7 +125,7 @@ hooks:
     timeout: 30${REMOTE_HOOK}
 YAML
 
-# Custom models shipped with ZeroRadius (Moxa, #268), copied at every start
+# Custom models shipped with ZeroRadius (Moxa #268, Cambium ePMP #370), copied at every start
 # so an upgrade replaces them.
 rm -rf "$DIR/model"
 mkdir -p "$DIR/model"

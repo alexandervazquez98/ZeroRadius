@@ -17,7 +17,9 @@ change made by an engineer, with the file downloaded from the panel.
    the device's own export) before the version was stored. Never paste a line
    that holds `<secret hidden>`: it would set that literal text as the secret.
    Remove those lines and set the secrets again from your password manager or
-   the credential vault.
+   the credential vault. Models with
+   [encrypted originals](config-backup.md#encrypted-originals) are the
+   exception: use the original.
 4. Keep a console or out-of-band path open: a wrong management or AAA line can
    lock you out of the device.
 5. Prefer restoring **only the sections that changed** (from the diff) over a
@@ -66,6 +68,18 @@ output of `show running-config`.
 - **Full restore:** use the switch's configuration import (see the Moxa user
   manual for your series). Remove the comment and `<secret hidden>` lines
   first.
+
+### Cambium ePMP (`cambiumepmp`)
+
+Use the encrypted original, not the version from Git: it is the only one with
+the secrets.
+
+> **Not verified on a radio yet.** Try it on a lab radio first.
+
+1. **Config Backup → History → Original configurations → Download original**,
+   with the reason.
+2. On the radio, open **Tools → Backup/Restore** and restore the `.json` file.
+3. Delete the file from your computer.
 
 ### Other vendors
 

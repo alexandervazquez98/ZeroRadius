@@ -1,5 +1,11 @@
 import api from '../api';
 
+// { blob, filename }; filename comes from Content-Disposition when present.
+const fileOf = (res) => {
+  const match = /filename="?([^";]+)"?/.exec(res.headers?.['content-disposition'] || '');
+  return { blob: res.data, filename: match ? match[1] : null };
+};
+
 const ConfigBackupService = {
   status: async (params = {}) => (await api.get('/config-backup/status', { params })).data,
   listCategories: async () => (await api.get('/nas-categories')).data,
@@ -14,12 +20,12 @@ const ConfigBackupService = {
   // full: also the unchanged lines.
   getDiff: async (nasId, from, to, full = false) =>
     (await api.get(`/config-backup/nas/${nasId}/diff`, { params: full ? { from, to, full } : { from, to } })).data,
-  // Returns { blob, filename }; filename comes from Content-Disposition when present.
-  downloadVersion: async (nasId, oid) => {
-    const res = await api.get(`/config-backup/nas/${nasId}/versions/${oid}/download`, { responseType: 'blob' });
-    const match = /filename="?([^";]+)"?/.exec(res.headers?.['content-disposition'] || '');
-    return { blob: res.data, filename: match ? match[1] : null };
-  },
+  downloadVersion: async (nasId, oid) =>
+    fileOf(await api.get(`/config-backup/nas/${nasId}/versions/${oid}/download`, { responseType: 'blob' })),
+  // Encrypted originals, with their secrets (admins only).
+  getOriginals: async (nasId) => (await api.get(`/config-backup/nas/${nasId}/originals`)).data,
+  downloadOriginal: async (nasId, id, reason) =>
+    fileOf(await api.post(`/config-backup/nas/${nasId}/originals/${id}/download`, { reason }, { responseType: 'blob' })),
 };
 
 export const errorDetail = (err, fallback) => {

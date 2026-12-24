@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download, Eye, GitCompare } from 'lucide-react';
-import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc';
+import { useAuth } from '../context/AuthContext';
 import ConfigBackupService, { errorDetail } from '../services/configBackup';
 import ConfigView from '../components/config-backup/ConfigView';
 import DiffView from '../components/config-backup/DiffView';
-import { utcTime } from '../utils/backupFormat';
+import OriginalsSection from '../components/config-backup/OriginalsSection';
+import { localTime, utcTime } from '../utils/backupFormat';
+import { saveBlob } from '../utils/saveBlob';
 
-dayjs.extend(utc);
-
-const localTime = (value) => dayjs.utc(value).local().format('YYYY-MM-DD HH:mm:ss');
+const ADMINS = ['admin', 'superadmin'];
 
 const actionCls = 'flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs whitespace-nowrap';
 
@@ -21,6 +20,7 @@ const actionCls = 'flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:
  */
 function ConfigHistory() {
     const { nasId } = useParams();
+    const { hasRole } = useAuth();
     const [data, setData] = useState(null);
     const [from, setFrom] = useState(null);
     const [to, setTo] = useState(null);
@@ -99,14 +99,10 @@ function ConfigHistory() {
     const download = async (oid) => {
         try {
             const { blob, filename } = await ConfigBackupService.downloadVersion(nasId, oid);
-            const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/plain;charset=utf-8;' }));
-            const link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', filename || `${data?.shortname || `nas-${nasId}`}-${oid.slice(0, 8)}.cfg`);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            window.URL.revokeObjectURL(url);
+            saveBlob(
+                new Blob([blob], { type: 'text/plain;charset=utf-8;' }),
+                filename || `${data?.shortname || `nas-${nasId}`}-${oid.slice(0, 8)}.cfg`,
+            );
         } catch (err) {
             setError(errorDetail(err, 'Download failed'));
         }
@@ -228,6 +224,8 @@ function ConfigHistory() {
                     )}
                 </>
             )}
+
+            {hasRole(ADMINS) && <OriginalsSection nasId={nasId} />}
         </div>
     );
 }

@@ -94,7 +94,11 @@ all decrypt.
 
 1. Generate a new key and set `ZR_VAULT_KEY=<new>,<old>`; recreate the backend.
 2. Save each credential profile again with its password (new values use the new key).
-3. Remove the old key: `ZR_VAULT_KEY=<new>`.
+3. The [original configurations](config-backup.md#encrypted-originals) are encrypted
+   again when the backend starts with the `config_backup` module enabled. Wait for
+   `Original configurations: <n> encrypted again with the first key.` in its log, and
+   check that no line says that some cannot be read.
+4. Remove the old key: `ZR_VAULT_KEY=<new>`.
 
 ## 3. Credential profiles
 

@@ -1103,6 +1103,22 @@ class ChangeCheckpoint(Base):
     run: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
 
+# Configuration exactly as the device exported it, secrets included (#370).
+class ConfigOriginal(Base):
+    __tablename__ = "config_originals"
+    __table_args__ = (Index("idx_config_originals_nas", "nas_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nas_id: Mapped[int] = mapped_column(Integer, ForeignKey("nas.id", ondelete="CASCADE"), nullable=False)
+    # Encrypted with ZR_VAULT_KEY.
+    content_enc: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"), nullable=False)
+    # Size of the file, not of the encrypted text.
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    # UTC. First and last backup that brought this version.
+    stored_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    last_seen_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
 # One configuration change stored by Oxidized while change control is enabled.
 # The first configuration of a NAS is its baseline and is not listed here.
 class ConfigCommit(Base):

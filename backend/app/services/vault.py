@@ -46,18 +46,37 @@ def vault_key_problem() -> Optional[str]:
 
 class Vault:
     def __init__(self, keys: list[str]) -> None:
+        self._first = Fernet(keys[0].encode())
         self._fernet = MultiFernet([Fernet(k.encode()) for k in keys])
 
     def encrypt(self, plaintext: str) -> str:
         return self._fernet.encrypt(plaintext.encode()).decode()
 
     def decrypt(self, token: str) -> str:
+        return self.decrypt_bytes(token).decode()
+
+    def encrypt_bytes(self, content: bytes) -> str:
+        return self._fernet.encrypt(content).decode()
+
+    def decrypt_bytes(self, token: str) -> bytes:
         try:
-            return self._fernet.decrypt(token.encode()).decode()
+            return self._fernet.decrypt(token.encode())
         except InvalidToken:
             raise VaultKeyError(
                 f"Stored credential cannot be decrypted with {ENV_VAR}"
             ) from None
+
+    def is_current(self, token: str) -> bool:
+        """Whether the first key encrypted ``token``."""
+        try:
+            self._first.decrypt(token.encode())
+        except InvalidToken:
+            return False
+        return True
+
+    def rotate(self, token: str) -> str:
+        """The same secret encrypted with the first key."""
+        return self.encrypt_bytes(self.decrypt_bytes(token))
 
 
 def get_vault() -> Vault:

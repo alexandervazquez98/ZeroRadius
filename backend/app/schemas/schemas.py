@@ -1262,6 +1262,33 @@ class ConfigAckRequest(BaseModel):
     commit: str = Field(min_length=1, max_length=64)
 
 
+class ConfigOriginalOut(BaseModel):
+    id: int
+    size_bytes: int
+    stored_at: datetime
+    last_seen_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ConfigOriginalList(BaseModel):
+    # Whether the NAS's Oxidized model sends the original.
+    supported: bool
+    items: List[ConfigOriginalOut]
+
+
+class ConfigOriginalDownload(BaseModel):
+    reason: str = Field(max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_required(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("reason is required")
+        return value
+
+
 class BackupRequestOut(BaseModel):
     requested_at: datetime
 

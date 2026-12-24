@@ -508,6 +508,18 @@ CREATE TABLE IF NOT EXISTS change_checkpoints (
     CONSTRAINT fk_change_checkpoints_nas FOREIGN KEY (change_nas_id) REFERENCES change_record_nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- Configuration as the device exported it, encrypted with ZR_VAULT_KEY (#370).
+CREATE TABLE IF NOT EXISTS config_originals (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nas_id INT NOT NULL,
+    content_enc MEDIUMTEXT NOT NULL,
+    size_bytes INT NOT NULL,                -- of the file, not of the encrypted text
+    stored_at DATETIME(6) NOT NULL,         -- UTC, first backup with this version
+    last_seen_at DATETIME(6) NOT NULL,      -- UTC, last backup with this version
+    INDEX idx_config_originals_nas (nas_id, id),
+    CONSTRAINT fk_config_originals_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- One configuration change stored by Oxidized (#272); change_id NULL: unregistered.
 CREATE TABLE IF NOT EXISTS config_commits (
     id INT AUTO_INCREMENT PRIMARY KEY,

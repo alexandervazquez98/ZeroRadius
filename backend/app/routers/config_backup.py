@@ -25,6 +25,7 @@ from app.core.rbac import Role, require_roles
 from app.db.session import get_db
 from app.models.models import (
     AdminUser,
+    ConfigOriginal,
     CredentialProfile,
     Nas,
     NasBackupStatus,
@@ -32,8 +33,15 @@ from app.models.models import (
     NasManagement,
 )
 from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
-from app.schemas.schemas import BackupRequestOut, BackupStatusList, BackupStatusOut, ConfigAckRequest
-from app.services import change_control, checkpoints, config_history, oxidized
+from app.schemas.schemas import (
+    BackupRequestOut,
+    BackupStatusList,
+    BackupStatusOut,
+    ConfigAckRequest,
+    ConfigOriginalDownload,
+    ConfigOriginalList,
+)
+from app.services import change_control, checkpoints, config_history, config_originals, oxidized
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -45,6 +53,7 @@ from app.services.device_access import (
 )
 from app.services.modules import is_enabled, require_module
 from app.services.update_orders import naive_utc
+from app.services.vault import VaultKeyError
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +210,29 @@ async def oxidized_event(
         await change_control.reconcile_new_commit(db, nas, stored)
     if ask_again:
         await checkpoints.ask_again(nas_id)
+    return Response(status_code=204)
+
+
+@internal.post("/originals", status_code=204)
+async def oxidized_original(request: Request, node: str = Query(...), db: AsyncSession = Depends(get_db)):
+    """The configuration of one node as the device exported it (#370), sent by
+    the Oxidized model before it removes the secrets."""
+    nas_id = oxidized.nas_id_of(node)
+    if nas_id is None or await db.get(Nas, nas_id) is None:
+        raise HTTPException(status_code=404, detail="Unknown node")
+    content = bytearray()
+    async for chunk in request.stream():
+        content += chunk
+        if len(content) > config_originals.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Configuration too large")
+    if not content:
+        raise HTTPException(status_code=422, detail="Empty configuration")
+    try:
+        await config_originals.store(db, nas_id, bytes(content))
+    except VaultKeyError as exc:
+        logger.error("Config backup: original of %s not stored: %s", node, exc)
+        raise HTTPException(status_code=503, detail="Vault key not available")
+    await db.commit()
     return Response(status_code=204)
 
 
@@ -519,4 +551,57 @@ async def config_download(
         content=content,
         media_type="text/plain",
         headers={"Content-Disposition": f'attachment; filename="{label}-{stamp}-{oid[:8]}.cfg"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Encrypted originals (#370)
+# ---------------------------------------------------------------------------
+
+
+@panel.get("/nas/{nas_id}/originals", response_model=ConfigOriginalList)
+async def config_original_list(
+    nas_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """Stored originals of one NAS, newest first, without their content."""
+    _, mgmt = await _backed_up_nas(db, nas_id)
+    rows = await db.execute(
+        select(
+            ConfigOriginal.id, ConfigOriginal.size_bytes, ConfigOriginal.stored_at, ConfigOriginal.last_seen_at
+        )
+        .where(ConfigOriginal.nas_id == nas_id)
+        .order_by(ConfigOriginal.id.desc())
+    )
+    return {"supported": (mgmt.model or "").lower() in config_originals.MODELS, "items": rows.all()}
+
+
+@panel.post("/nas/{nas_id}/originals/{original_id}/download")
+async def config_original_download(
+    nas_id: int,
+    original_id: int,
+    body: ConfigOriginalDownload,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """One original as the device exported it, with its secrets."""
+    nas, mgmt = await _backed_up_nas(db, nas_id)
+    row = await db.get(ConfigOriginal, original_id)
+    if row is None or row.nas_id != nas_id:
+        raise HTTPException(status_code=404, detail="Version not found")
+    try:
+        content = config_originals.decrypt(row)
+    except VaultKeyError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    label = re.sub(r"[^A-Za-z0-9._-]", "_", nas.shortname or oxidized.node_name(nas_id))
+    extension = config_originals.MODELS.get((mgmt.model or "").lower(), "cfg")
+    filename = f"{label}-{row.stored_at:%Y%m%d-%H%M%S}-original.{extension}"
+    await _audit_read(
+        db, current_user, nas, "config_original_download", {"original_id": original_id, "reason": body.reason}
+    )
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
