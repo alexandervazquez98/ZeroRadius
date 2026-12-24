@@ -1142,6 +1142,28 @@ class ConfigOriginal(Base):
     last_seen_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
 
 
+# One restart of a device, detected on syslog ingestion (#362).
+class DeviceRestart(Base):
+    __tablename__ = "device_restarts"
+    __table_args__ = (Index("idx_device_restarts_restarted_at", "restarted_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # NULL: the address is not a registered NAS, or the NAS was deleted.
+    nas_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="SET NULL"), nullable=True
+    )
+    # Name when detected; the address for an unregistered device.
+    nas_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    nas_ip: Mapped[str] = mapped_column(String(45), nullable=False)
+    # UTC, when the first message of the restart was received.
+    restarted_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    # command | cold_start
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    username: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # The syslog message that set the type.
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 # One configuration change stored by Oxidized while change control is enabled.
 # The first configuration of a NAS is its baseline and is not listed here.
 class ConfigCommit(Base):

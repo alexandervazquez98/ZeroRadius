@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu, Network, Puzzle, KeyRound, Archive, Play, RotateCw, ClipboardCheck } from 'lucide-react';
+import { LayoutDashboard, Users, Server, Radio, Activity, Shield, Layers, BookOpen, LogOut, UserCog, Map, Clock, ScrollText, FileText, Gauge, Cpu, Network, Puzzle, KeyRound, Archive, Play, RotateCw, ClipboardCheck, Power } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useModules } from '../context/ModulesContext';
 import NTPIndicator from './NTPIndicator';
@@ -52,6 +52,7 @@ const Layout = () => {
         { name: 'Dictionaries', path: '/dictionaries', icon: BookOpen },
         { name: 'Audit Logs', path: '/audit', icon: Shield },
         { name: 'Syslog', path: '/syslog', icon: FileText },
+        { name: 'Device Restarts', path: '/device-restarts', icon: Power },
         { name: 'System Users', path: '/admin-users', icon: UserCog, allowedRoles: ['superadmin'] },
         { name: 'Modules', path: '/modules', icon: Puzzle, allowedRoles: ['superadmin'] },
     ];

@@ -1436,3 +1436,50 @@ class ChangeReportWeek(BaseModel):
 class ChangeReport(BaseModel):
     target_percent: int
     weeks: list[ChangeReportWeek]
+
+
+# --- Device restarts (#362) ---
+
+
+class DeviceRestartOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    # None: unregistered address, or the NAS was deleted.
+    nas_id: Optional[int]
+    nas_name: str
+    nas_ip: str
+    # UTC.
+    restarted_at: datetime
+    type: Literal["command", "cold_start"]
+    username: Optional[str]
+    message: str
+
+
+class DeviceRestartList(BaseModel):
+    items: list[DeviceRestartOut]
+    total: int
+
+
+class DeviceRestartCount(BaseModel):
+    # None: restarts without a user (by_user).
+    name: Optional[str]
+    count: int
+
+
+class DeviceRestartTypes(BaseModel):
+    command: int
+    cold_start: int
+
+
+class DeviceRestartPeriod(BaseModel):
+    # Monday or first day of the month, UTC.
+    period_start: date
+    total: int
+    by_type: DeviceRestartTypes
+    by_user: list[DeviceRestartCount]
+    by_nas: list[DeviceRestartCount]
+
+
+class DeviceRestartReport(BaseModel):
+    periods: list[DeviceRestartPeriod]

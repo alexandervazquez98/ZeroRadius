@@ -312,4 +312,10 @@ export const handlers = [
       builtin: true,
     })
   }),
+
+  // -------------------------------------------------------------------------
+  // Device restarts (#362)
+  // -------------------------------------------------------------------------
+  http.get('/api/device-restarts', () => HttpResponse.json({ items: [], total: 0 })),
+  http.get('/api/device-restarts/report', () => HttpResponse.json({ periods: [] })),
 ]
