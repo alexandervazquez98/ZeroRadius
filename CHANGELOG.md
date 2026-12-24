@@ -11,6 +11,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.27.0] - 2026-12-24
+
+A report of device restarts, the author of each configuration change, backups of Moxa
+switches right after a change, and a safer `deploy.sh`.
+
+> **Before updating:**
+>
+> - **Set `DEPLOY_COMPOSE` as in your last deploy.** This update still runs the
+>   `deploy.sh` of the installed version, which does not compare the compose files.
+>   The new check protects the next one.
+> - **Cold starts are notified every time**, with no limit per device. A device that
+>   keeps restarting raises one notification per restart.
+>
+> **Upgrade note:** migrations `f0123f7` (column `config_commits.authors`) and
+> `g0123f8` (table `device_restarts`). The backend, the panel and `radius-server` are
+> rebuilt. Primary first, then replicas: `scripts/deploy/deploy.sh v1.27.0`. Restarts
+> and authors are recorded from the update on; earlier ones are not filled in.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade e0123f6`, which deletes the recorded restarts and authors.
+
 ### Added
 
 - **Device Restarts** page: restarts detected in syslog as they arrive, by
