@@ -50,7 +50,7 @@ _COMMAND_PATTERNS = tuple(re.compile(p) for p in (
     # ArubaOS-Switch.
     _PREFIXED + r"Operator (?:cold reboot|warm reload)\b",
     # Moxa: a restart without loss of power.
-    _PREFIXED + r"(?:System )?[Ww]arm [Ss]tart\.?$",
+    _PREFIXED + r"(?:System )?[Ww]arm [Ss]tart(?: by .+)?\.?$",
     # Cambium PMP / PTP and cnPilot.
     r"\bReboot from Webpage$",
     _PREFIXED + r"Administrator initiated system reboot",
@@ -72,6 +72,8 @@ _START_PATTERNS = tuple(re.compile(p) for p in (
     # Cambium PMP / PTP and cnPilot.
     _PREFIXED + r"System Reset Exception\b",
     _PREFIXED + r"SYSTEM STARTUP\b",
+    # Cambium PTP 700: it restarts on its own, the reason follows.
+    r"^(?:\S+ )?event; (?:sys_reboot|cold_start); ",
     _PREFIXED + r"System rebooted due to watchdog reset",
     _PREFIXED + r"Restarting system, free memory .*lower than threshold",
 ))

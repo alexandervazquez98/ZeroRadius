@@ -37,7 +37,8 @@ never fails the ingest. Restarts received before the upgrade are not recorded.
 ## Notifications
 
 Each cold start raises one warning notification (source `device_restarts`)
-asking to investigate the cause. No email is sent and no ticket is opened.
+asking to investigate the cause. There is no limit per device: one that keeps
+restarting is notified every time, because it can be a real fault. No email is sent and no ticket is opened.
 
 If the command message arrives later, inside the window, the record changes to
 *By command* and the notification is rewritten in place: level `info`, title
@@ -46,7 +47,8 @@ read state: if someone already marked it as read, it stays read.
 
 ## Recognized messages
 
-No device was available. **Every message below is not verified on a device.**
+Except where the source says *seen on a device*, **the messages below are not
+verified on a device.**
 The text is matched against the syslog program and message. Check the log of
 your own devices and firmware, and that they forward these messages by syslog.
 
@@ -89,10 +91,12 @@ The device must send the `system` topic, including `critical`, to syslog.
 |---|---|---|
 | `Cold start`, `System Cold Start` | Start | [EDS-408A manual, third-party copy](https://auto.manualsonline.com/manuals/mfg/moxa_technologies/eds408a.html?p=71); [NPort 5000 manual](https://www.moxa.com/getmedia/6fab69f4-4522-469e-bac4-234ab63a1ebf/moxa-nport-5000-series-manual-v5.3.pdf) |
 | `Warm start`, `System Warm Start` | By command, no user | Same manuals |
+| `Warm start by Firmware Upgrade`, `Warm start by System Restart` | By command, no user | Seen on a device |
 
 A warm start is a restart without loss of power, for example after a settings
 change. It is not a cold start and raises no notification. The manuals name the
-events but do not show the syslog line, so the text must end with these words.
+events but do not show the syslog line, so the text must end with these words, or
+with `by <cause>` after a warm start. `Cold start` was seen on a device too.
 
 ### Cambium
 
@@ -101,6 +105,7 @@ events but do not show the syslog line, so the text must end with these words.
 | `Reboot from Webpage` (PMP / PTP event log) | By command, no user | [Cambium Community](https://community.cambiumnetworks.com/t/event-message-file-httpd-c-line-5057-reboot-from-webpage/34507) |
 | `System Reset Exception ...` (PMP / PTP event log) | Start | Same article |
 | `SYSTEM STARTUP` (PMP 450 event log) | Start | [Cambium Community](https://community.cambiumnetworks.com/t/new-450i-system-reset-exception-special-reset-code/63832) (search excerpt) |
+| `event; sys_reboot; System Reboot, reason=<reason>;` and `event; cold_start; ...` (PTP 700) | Start | Seen on a device, with the reason `Registration Timeout` |
 | `Administrator initiated system reboot` (cnPilot) | By command, no user | [cnPilot syslog list](https://community.cambiumnetworks.com/t/list-of-syslogs-supported-on-cnpilot-aps/51363) |
 | `System rebooted due to watchdog reset` (cnPilot) | Start | Same list |
 | `Restarting system, free memory ... lower than threshold` (cnPilot) | Start | Same list |
@@ -118,7 +123,7 @@ not confirmed.
 | Aruba | ArubaOS-Switch names no user. ArubaOS-CX is not detected |
 | MikroTik | A restart logged only as `router rebooted`, with no `by`, is a cold start even if someone ordered it |
 | Moxa | No user. A warm start is shown as by command although the message does not say who or what caused it |
-| Cambium | No user. A PMP / PTP logs `System Reset Exception` after any reset: without the `Reboot from Webpage` line, or after a reboot ordered some other way, it is a cold start. ePMP is not detected |
+| Cambium | No user. A PMP / PTP logs `System Reset Exception` after any reset: without the `Reboot from Webpage` line, or after a reboot ordered some other way, it is a cold start. A PTP 700 gives a reason, kept in the message, but every restart is a cold start: the text of a reboot ordered by a person was not seen. ePMP is not detected |
 
 ## API
 
