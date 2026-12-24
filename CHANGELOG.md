@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.26.0] - 2026-12-24
+
 > **Upgrade note:** migration `e0123f6` adds the table `radius_dictionaries` and the
 > column `node_heartbeats.dictionary_report`. The dictionaries uploaded before are
 > stored in the database at the first start of the backend. If you edited or deleted
