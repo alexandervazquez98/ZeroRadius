@@ -7,28 +7,39 @@ Admins write; auditors only read.
 
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 from typing import Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import Role, require_roles
 from app.db.session import get_db
-from app.models.models import AdminUser, ChangeRecord, ChangeRecordNas, ConfigCommit, Nas
+from app.models.models import (
+    AdminUser,
+    ChangeCheckpoint,
+    ChangeRecord,
+    ChangeRecordNas,
+    ConfigCommit,
+    Nas,
+    NasManagement,
+)
 from app.routers.device_access import ADMINS, contains
 from app.schemas.schemas import (
+    ChangeCheckpointOut,
     ChangeDeviceOut,
     ChangeRecordCreate,
     ChangeRecordList,
     ChangeRecordOut,
     ChangeReport,
+    CheckpointRequest,
     CommitLinkRequest,
     ConfigCommitList,
     ConfigCommitOut,
 )
-from app.services import change_control
+from app.services import change_control, checkpoints, oxidized
 from app.services.audit import log_audit
 from app.services.config_history import nas_label
 from app.services.modules import require_module
@@ -45,13 +56,34 @@ router = APIRouter(
 
 async def _records_out(db: AsyncSession, records: Sequence[ChangeRecord]) -> list[ChangeRecordOut]:
     ids = [r.id for r in records]
+    starts = {r.id: r.window_start for r in records}
+    taken: dict[int, dict[str, ChangeCheckpointOut]] = defaultdict(dict)
+    for point, change_id in (
+        await db.execute(
+            select(ChangeCheckpoint, ChangeRecordNas.change_id)
+            .join(ChangeRecordNas, ChangeRecordNas.id == ChangeCheckpoint.change_nas_id)
+            .where(ChangeRecordNas.change_id.in_(ids))
+        )
+    ).tuples():
+        taken[point.change_nas_id][point.phase] = ChangeCheckpointOut(
+            state=point.state,
+            requested_by=point.requested_by,
+            requested_at=point.requested_at,
+            finished_at=point.finished_at,
+            commit=point.commit,
+            error=point.error,
+            late=point.phase == "before"
+            and change_control.is_late(point.finished_at or point.requested_at, starts[change_id]),
+        )
     devices: dict[int, list[ChangeDeviceOut]] = defaultdict(list)
     for row in (
         await db.execute(
             select(ChangeRecordNas).where(ChangeRecordNas.change_id.in_(ids)).order_by(ChangeRecordNas.nas_name)
         )
     ).scalars():
-        devices[row.change_id].append(ChangeDeviceOut(nas_id=row.nas_id, nas_name=row.nas_name))
+        devices[row.change_id].append(
+            ChangeDeviceOut(nas_id=row.nas_id, nas_name=row.nas_name, **taken[row.id])
+        )
     counts = dict(
         (
             await db.execute(
@@ -180,6 +212,91 @@ async def cancel_change(
     await db.commit()
     await change_control.reconcile(db, released)
     await db.refresh(record)
+    return (await _records_out(db, [record]))[0]
+
+
+@router.post("/{change_id}/checkpoints", response_model=ChangeRecordOut, status_code=202)
+async def take_checkpoints(
+    change_id: int,
+    body: CheckpointRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """Back up the NAS of a record now and keep the version each one has (#357).
+
+    The answer only says what was asked; the result arrives with the run. A NAS
+    that cannot be backed up gets a failed checkpoint with the reason."""
+    # One request at a time per record: each NAS has one checkpoint per phase.
+    record = await db.get(ChangeRecord, change_id, with_for_update=True)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Change record not found")
+    if record.cancelled_at is not None:
+        raise HTTPException(status_code=409, detail="The change record is cancelled")
+    rows = (
+        await db.execute(
+            select(ChangeRecordNas, NasManagement, ChangeCheckpoint)
+            .outerjoin(NasManagement, NasManagement.nas_id == ChangeRecordNas.nas_id)
+            .outerjoin(
+                ChangeCheckpoint,
+                and_(ChangeCheckpoint.change_nas_id == ChangeRecordNas.id, ChangeCheckpoint.phase == body.phase),
+            )
+            .where(ChangeRecordNas.change_id == change_id, ChangeRecordNas.nas_id.is_not(None))
+            .order_by(ChangeRecordNas.nas_name)
+        )
+    ).tuples().all()
+    if body.nas_ids is None:
+        rows = [r for r in rows if r[2] is None or r[2].state == "failed"]
+    else:
+        wanted = set(body.nas_ids)
+        rows = [r for r in rows if r[0].nas_id in wanted]
+        if len(rows) != len(wanted):
+            raise HTTPException(status_code=422, detail="The change record does not include this NAS")
+        if body.phase == "before" and any(r[2] is not None and r[2].state == "ok" for r in rows):
+            raise HTTPException(status_code=409, detail="The checkpoint before the change is already taken")
+    if await asyncio.to_thread(oxidized.container_state) != "running":
+        raise HTTPException(status_code=503, detail=oxidized.NOT_RUNNING)
+    now = naive_utc()
+    pending: dict[int, ChangeCheckpoint] = {}
+    for device, mgmt, point in rows:
+        if point is None:
+            point = ChangeCheckpoint(change_nas_id=device.id, phase=body.phase)
+            db.add(point)
+        refusal = oxidized.backup_refusal(mgmt)
+        point.state = "failed" if refusal else "pending"
+        point.error = refusal
+        point.requested_by = current_user.username
+        point.requested_at = now
+        point.finished_at = now if refusal else None
+        point.commit = point.run = None
+        if not refusal:
+            pending[device.nas_id] = point
+    await log_audit(
+        db,
+        admin_user=current_user.username,
+        action="change_checkpoint",
+        table_affected="change_checkpoints",
+        target_user=str(change_id),
+        new_value={"phase": body.phase, "nas": [device.nas_name for device, _, _ in rows]},
+        commit=False,
+    )
+    # Stored before asking: the result may arrive before the answer.
+    await db.commit()
+    refused = await asyncio.to_thread(checkpoints.ask_all, list(pending))
+    for nas_id, reason in refused.items():
+        await db.execute(
+            update(ChangeCheckpoint)
+            .where(
+                ChangeCheckpoint.id == pending[nas_id].id,
+                ChangeCheckpoint.state == "pending",
+                ChangeCheckpoint.requested_at == now,
+            )
+            .values(state="failed", error=reason, finished_at=naive_utc())
+            .execution_options(synchronize_session=False)
+        )
+    if refused:
+        await db.commit()
+    db.expire_all()
+    record = await db.get(ChangeRecord, change_id)
     return (await _records_out(db, [record]))[0]
 
 

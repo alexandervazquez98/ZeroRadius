@@ -255,7 +255,7 @@ async def test_create_and_list_record(async_client, admin_token, auditor_token, 
     body = resp.json()
     assert body["created_by"] == "test_admin"
     assert body["late"] is False
-    assert body["devices"] == [{"nas_id": nas_id, "nas_name": "sw-core"}]
+    assert body["devices"] == [{"nas_id": nas_id, "nas_name": "sw-core", "before": None, "after": None}]
     listed = (await async_client.get("/changes?q=CHG-1", headers=auth(auditor_token))).json()
     assert listed["total"] == 1
     assert listed["items"][0]["id"] == body["id"]

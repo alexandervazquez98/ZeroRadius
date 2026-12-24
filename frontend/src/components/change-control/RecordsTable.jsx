@@ -17,6 +17,9 @@ export const recordState = (r, now = dayjs()) => {
     return now.isAfter(dayjs.utc(r.window_end)) ? 'Ended' : 'In progress';
 };
 
+/** NAS of a record without the version they had before the change (#357). */
+export const missingBefore = (r) => r.devices.filter((d) => d.before?.state !== 'ok').length;
+
 const MAX_NAMES = 3;
 
 function Devices({ devices }) {
@@ -25,8 +28,8 @@ function Devices({ devices }) {
     return <span title={names.join(', ')}>{names.slice(0, MAX_NAMES).join(', ')}{more > 0 && ` +${more}`}</span>;
 }
 
-export default function RecordsTable({ items, canWrite, onCancel, emptyText = 'No change records yet.' }) {
-    const heads = ['#', 'State', 'Type', 'Reason', 'NAS', 'Window', 'Author', 'Commits', ''];
+export default function RecordsTable({ items, canWrite, onCancel, onCheckpoints, emptyText = 'No change records yet.' }) {
+    const heads = ['#', 'State', 'Type', 'Reason', 'NAS', 'Window', 'Author', 'Commits', 'Checkpoints', ''];
     return (
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full text-sm">
@@ -36,6 +39,7 @@ export default function RecordsTable({ items, canWrite, onCancel, emptyText = 'N
                 <tbody>
                     {items.map((r) => {
                         const state = recordState(r);
+                        const missing = r.cancelled_at ? 0 : missingBefore(r);
                         return (
                             <tr key={r.id} data-testid={`record-${r.id}`} className="border-t border-slate-100 align-top">
                                 <td className="px-4 py-3">{r.id}</td>
@@ -55,6 +59,17 @@ export default function RecordsTable({ items, canWrite, onCancel, emptyText = 'N
                                 <td className="px-4 py-3"><LocalTime value={r.window_start} /> → <LocalTime value={r.window_end} /></td>
                                 <td className="px-4 py-3">{r.created_by}</td>
                                 <td className="px-4 py-3">{r.commit_count}</td>
+                                <td className="px-4 py-3">
+                                    {missing > 0 && (
+                                        <span title={`${missing} of ${r.devices.length} NAS have no checkpoint before the change`}
+                                            className="inline-block mb-1 rounded-full px-2 py-0.5 text-xs whitespace-nowrap bg-amber-200 text-amber-800">
+                                            Without checkpoint
+                                        </span>
+                                    )}
+                                    <button type="button" onClick={() => onCheckpoints(r)} aria-label={`Checkpoints of change ${r.id}`} className="block text-blue-600 hover:underline">
+                                        {canWrite && !r.cancelled_at ? 'Manage' : 'View'}
+                                    </button>
+                                </td>
                                 <td className="px-4 py-3">
                                     {canWrite && !r.cancelled_at && (
                                         <button type="button" onClick={() => onCancel(r)} aria-label={`Cancel change ${r.id}`} className="text-rose-600 hover:underline">Cancel</button>

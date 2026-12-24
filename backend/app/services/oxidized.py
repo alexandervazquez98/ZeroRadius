@@ -18,6 +18,7 @@ import hmac
 import logging
 import os
 import socket
+import urllib.error
 import urllib.request
 from typing import Awaitable, Callable, Optional
 
@@ -150,6 +151,25 @@ def request_backup(nas_id: int) -> None:
     url = NEXT_URL.format(name=node_name(nas_id))
     with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310 (fixed host)
         resp.read()
+
+
+NOT_RUNNING = "Oxidized is not running"
+NO_ANSWER = "Oxidized does not answer"
+NOT_LOADED = "Oxidized has not loaded this NAS yet. Try again in a minute"
+
+
+def request_error(exc: OSError) -> str:
+    """Why ``request_backup`` failed: an HTTP error means an unknown node."""
+    return NOT_LOADED if isinstance(exc, urllib.error.HTTPError) else NO_ANSWER
+
+
+def backup_refusal(mgmt: Optional[NasManagement]) -> Optional[str]:
+    """Why this NAS cannot be backed up, or None."""
+    if mgmt is None or not mgmt.backup_enabled:
+        return "Backup is off for this NAS"
+    if mgmt.credential_profile_id is None:
+        return "This NAS has no credential profile"
+    return None
 
 
 # ---------------------------------------------------------------------------

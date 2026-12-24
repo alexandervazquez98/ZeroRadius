@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **Back up a NAS on demand** ([#357](https://github.com/alexandervazquez98/ZeroRadius/issues/357)): admins and superadmins can select **Back up now** on the Config Backup page. The row shows the request until its result arrives. Each request is audited.
+- **Checkpoints before and after a change** ([#357](https://github.com/alexandervazquez98/ZeroRadius/issues/357)): a change record keeps the configuration version each NAS had before and after the change, even when it did not change, and links to the diff. Only a backup started after the request counts. A record without a checkpoint before is marked **Without checkpoint**; nothing is blocked. Migration `c0123f4` adds one table, and `radius-oxidized` is recreated by the update.
 
 ---
 

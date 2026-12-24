@@ -243,6 +243,9 @@ services:
       OXIDIZED_GIT_REMOTE: ${OXIDIZED_GIT_REMOTE:-}
       # Re-read the node list hourly even if no reload arrives.
       CONFIG_RELOAD_INTERVAL: "3600"
+      # Increase it when a mounted script changes: compose then recreates the
+      # container, which would keep the old file otherwise.
+      ZR_SCRIPTS_VERSION: "2"
     volumes:
       - ./scripts/oxidized/entrypoint.sh:/usr/local/bin/zr-oxidized-entrypoint.sh:ro
       - ./scripts/oxidized/report.sh:/usr/local/bin/zr-oxidized-report.sh:ro

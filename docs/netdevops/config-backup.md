@@ -111,7 +111,8 @@ then **ok** or **failed** with the error; the page updates by itself.
 - The request goes to the front of the Oxidized queue. If that NAS is already
   being backed up, Oxidized does not queue it again and the result of that run
   ends the request: to be sure that a change just made is stored, wait for it
-  and request another.
+  and request another. The [checkpoints](change-control.md#3-checkpoints) of a
+  change record do this by themselves.
 - No new version is stored when the configuration did not change.
 - It needs Backup on, a credential profile and Oxidized running; otherwise the
   page says what is missing. A NAS just added can take a minute to be accepted.

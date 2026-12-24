@@ -1080,6 +1080,29 @@ class ChangeRecordNas(Base):
     nas_name: Mapped[str] = mapped_column(String(128), nullable=False)
 
 
+# Version a NAS of a change record had before or after the change (#357).
+class ChangeCheckpoint(Base):
+    __tablename__ = "change_checkpoints"
+    __table_args__ = (UniqueConstraint("change_nas_id", "phase", name="uq_change_checkpoints_nas_phase"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    change_nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("change_record_nas.id", ondelete="CASCADE"), nullable=False
+    )
+    # before | after
+    phase: Mapped[str] = mapped_column(String(8), nullable=False)
+    # pending | ok | failed
+    state: Mapped[str] = mapped_column(String(8), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    # UTC.
+    requested_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(MySQLDATETIME(fsp=6), nullable=True)
+    commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Duration Oxidized reported for the run: joins its success and its commit.
+    run: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+
 # One configuration change stored by Oxidized while change control is enabled.
 # The first configuration of a NAS is its baseline and is not listed here.
 class ConfigCommit(Base):
