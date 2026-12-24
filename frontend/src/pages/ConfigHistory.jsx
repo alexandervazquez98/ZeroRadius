@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download, Eye, GitCompare } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import ConfigBackupService, { errorDetail } from '../services/configBackup';
+import Authors from '../components/change-control/Authors';
 import ConfigView from '../components/config-backup/ConfigView';
 import DiffView from '../components/config-backup/DiffView';
 import OriginalsSection from '../components/config-backup/OriginalsSection';
@@ -133,6 +134,7 @@ function ConfigHistory() {
                                     <th className="px-4 py-3">Date</th>
                                     <th className="px-4 py-3">Commit</th>
                                     <th className="px-4 py-3">Changes</th>
+                                    <th className="px-4 py-3">Author</th>
                                     <th className="px-4 py-3"></th>
                                 </tr>
                             </thead>
@@ -163,6 +165,7 @@ function ConfigHistory() {
                                                 </ul>
                                             )}
                                         </td>
+                                        <td className="px-4 py-3"><Authors authors={v.authors} /></td>
                                         <td className="px-4 py-3">
                                             <div className="flex flex-wrap gap-2">
                                                 <button type="button" onClick={() => openVersion(v.oid)} className={actionCls}>
@@ -181,7 +184,7 @@ function ConfigHistory() {
                                     </tr>
                                 ))}
                                 {data.versions.length === 0 && (
-                                    <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">No versions yet.</td></tr>
+                                    <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">No versions yet.</td></tr>
                                 )}
                             </tbody>
                         </table>

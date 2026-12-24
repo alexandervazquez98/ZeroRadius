@@ -1170,3 +1170,5 @@ class ConfigCommit(Base):
     )
     # NULL: linked by the reconciliation.
     linked_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    # JSON list of who made the changes (#359); NULL: stored before it was recorded.
+    authors: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

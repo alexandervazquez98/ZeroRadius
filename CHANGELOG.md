@@ -11,6 +11,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The configuration history and Change Control show who made each change:
+  **Automatic** (a service account), the RADIUS user, **Local account** or
+  **Unknown**. Change Control can be filtered by automatic or user changes.
+  Migration `f0123f7` adds the column `config_commits.authors`; changes stored
+  before are not backfilled. (#359)
+
 ---
 
 ## [v1.26.0] - 2026-12-24

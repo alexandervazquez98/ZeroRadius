@@ -26,9 +26,9 @@ const OID_OLD = 'aaaaaaaa11111111111111111111111111111111'
 const versions = {
   nas_id: 7, nasname: '10.0.0.7', shortname: 'sw-hist',
   versions: [
-    { oid: OID_NEW, date: '2026-12-20T10:00:00', changes: [{ received_at: '2026-12-20T09:59:00', message: 'user admin changed vlan 10' }] },
-    { oid: OID_MID, date: '2026-12-19T10:00:00', changes: [] },
-    { oid: OID_OLD, date: '2026-12-18T10:00:00', changes: [] },
+    { oid: OID_NEW, date: '2026-12-20T10:00:00', changes: [{ received_at: '2026-12-20T09:59:00', message: 'user admin changed vlan 10' }], authors: [{ type: 'automatic', name: null }, { type: 'user', name: 'alex' }] },
+    { oid: OID_MID, date: '2026-12-19T10:00:00', changes: [], authors: [{ type: 'unknown', name: null }] },
+    { oid: OID_OLD, date: '2026-12-18T10:00:00', changes: [], authors: [{ type: 'local', name: null }] },
   ],
 }
 
@@ -84,6 +84,13 @@ const renderPage = (path = '/config-backup/nas/7') => render(
 )
 
 describe('ConfigHistory', () => {
+  it('shows who made the changes of each version', async () => {
+    renderPage()
+    const rows = await screen.findAllByTestId('version-row')
+    const labels = rows.map((r) => [...within(r).getByTestId('authors').children].map((c) => c.textContent))
+    expect(labels).toEqual([['Automatic', 'alex'], ['Unknown'], ['Local account']])
+  })
+
   it('lists versions newest first with date, short commit and change messages', async () => {
     renderPage()
     await screen.findByText('sw-hist')
