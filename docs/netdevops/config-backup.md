@@ -155,8 +155,8 @@ Set the Oxidized model of each NAS on **Device Access → NAS**:
 
 The model must be one of Oxidized's
 [supported models](https://github.com/ytti/oxidized/blob/master/docs/Supported-OS-Types.md);
-Only models that log in over SSH or Telnet work: the Oxidized `cambium` model
-(PMP web interface) is not supported. An unknown model fails that NAS's backup and the error appears in the panel.
+Only models that log in over SSH or Telnet work, plus `cambiumepmp` over HTTPS:
+the Oxidized `cambium` model (PMP web interface) is not supported. An unknown model fails that NAS's backup and the error appears in the panel.
 ### Moxa
 
 Stock Oxidized has no Moxa model, so ZeroRadius ships one:
@@ -184,21 +184,36 @@ Stock Oxidized has no Moxa model, so ZeroRadius ships one:
 
 ZeroRadius ships its own `cambiumepmp` model
 (`scripts/oxidized/model/cambiumepmp.rb`), which replaces the stock one: the
-stock model removes no secret. It runs `config show json` over SSH.
+stock model removes no secret. Choose how it logs in with **Protocol** in
+Device Access → NAS management:
 
-- **SSH Access** must be enabled on the radio. RADIUS logins over SSH are not
-  reliable on ePMP, so use a local account in the credential profile.
+| Protocol | How | Account |
+|---|---|---|
+| **HTTPS** (recommended) | The export of the web interface (**Tools → Backup/Restore**, text format) | RADIUS or local, administrator level |
+| SSH | `config show json`; **SSH Access** must be enabled on the radio | Local only |
+
+- For RADIUS, the access policy must return `Cambium-ePMP-UserLevel = 3`. Over
+  SSH the radio asks ZeroRadius, gets an Access-Accept and still refuses the
+  login (`Authentication failed`), so a RADIUS account needs HTTPS.
+- The radio's certificate is not checked, because it is self-signed: use HTTPS
+  only on the management network, as with SSH host keys.
 - In Git the configuration is stored as indented JSON. The value of every field
   whose name contains `pass`, `pwd`, `secret`, `communit`, `psk`, `token`,
-  `key` or `cred`, or ends in `pw` or `Pin`, is replaced by `<secret hidden>`,
+  `key`, `cred` or `hash`, or ends in `pw`, `pem` or `Pin`, is replaced by `<secret hidden>`,
   and so is any private key. It hides some settings that are not secret; the
   original has them. A secret in a field with any other name is not recognized:
   check the first version of each firmware.
 - The original, with its secrets, is stored encrypted: see
   [Encrypted originals](#encrypted-originals).
 - An incomplete answer fails the backup instead of being stored.
-- **Not verified on a radio yet:** which firmware versions work, and whether a
-  field changes on its own, which would make a commit on every run.
+- No volatile fields: two exports without a change are identical, so an
+  unchanged radio makes no commit.
+
+| Radio | Protocol | Status |
+|---|---|---|
+| ePMP 4600 | HTTPS, RADIUS account | Verified |
+| ePMP 4600 | SSH, local account | Not verified |
+| Other ePMP | HTTPS or SSH | Expected to work, not verified |
 
 **Upgrading from a version with the stock model.** Two things to expect for
 each ePMP radio:

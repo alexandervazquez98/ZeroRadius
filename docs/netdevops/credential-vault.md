@@ -21,8 +21,8 @@ listed; a NAS without data shows *Not managed*.
 | Vendor | Chosen from the list: Cisco, Aruba, MikroTik, Moxa or Cambium; *Other…* lets you type another | required |
 | Model | Oxidized model, chosen from the ones of the vendor; *Other…* lets you type another; saved in lowercase. Automation and credential rotation only support `ios`, `nxos`, `aoscx`, `routeros` and `moxa` | required |
 | Management IP | Address used to log in | the NAS address (`nasname`); required when `nasname` is a subnet |
-| Protocol | `ssh` or `telnet` | `ssh` |
-| Port | TCP port | 22 for SSH, 23 for Telnet |
+| Protocol | `ssh`, `telnet` or `https`; `https` only for the model `cambiumepmp` | `ssh` |
+| Port | TCP port | 22 for SSH, 23 for Telnet, 443 for HTTPS |
 | Credential profile | Which credentials to use | none |
 | Backup enabled | Include the NAS in config backups (#266) | no |
 
