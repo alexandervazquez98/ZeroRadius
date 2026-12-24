@@ -340,6 +340,7 @@ enabled; nothing is notified while it is disabled.
 | A NAS never appears | It needs Backup on, a credential profile and a management address. A subnet `nasname` needs a management IP. |
 | `Timeout::Error` or `Errno::ECONNREFUSED` | The management IP or port is wrong, or a firewall blocks the primary. |
 | `Net::SSH::AuthenticationFailed` | Wrong username or password in the credential profile. |
+| `Logged in, but the prompt was not recognized` | The credentials are correct. The error ends with the last text the device sent: check that the NAS model is the right one and that the text ends with the device prompt. A Cisco IOS banner without a line break at its end is supported over SSH. |
 | A Cisco NAS fails after login | Missing or wrong enable secret. |
 | History answers `Oxidized is not running` | Enable the module; the backend starts the container within a minute. |
 | Every NAS fails at once | `docker logs radius-oxidized`; the node list fetch must answer `200`. A `401` means the token differs between `.env` and the running container: recreate both. |

@@ -252,11 +252,11 @@ services:
       CONFIG_RELOAD_INTERVAL: "3600"
       # Increase it when a mounted script changes: compose then recreates the
       # container, which would keep the old file otherwise.
-      ZR_SCRIPTS_VERSION: "3"
+      ZR_SCRIPTS_VERSION: "4"
     volumes:
       - ./scripts/oxidized/entrypoint.sh:/usr/local/bin/zr-oxidized-entrypoint.sh:ro
       - ./scripts/oxidized/report.sh:/usr/local/bin/zr-oxidized-report.sh:ro
-      # Custom Oxidized models shipped with ZeroRadius (Moxa #268, Cambium ePMP #370).
+      # Custom Oxidized models shipped with ZeroRadius (Moxa #268, Cambium ePMP #370, Cisco IOS).
       - ./scripts/oxidized/model:/usr/local/share/zr-oxidized/model:ro
       # Config, Git repository of the backups and state.
       - oxidized_data:/home/oxidized/.config/oxidized
