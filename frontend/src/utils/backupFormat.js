@@ -9,6 +9,9 @@ dayjs.extend(utc);
 export const utcTime = (value, format = 'YYYY-MM-DD HH:mm:ss') =>
     value ? `${dayjs.utc(value).format(format)} UTC` : '—';
 
+/** A UTC time in the browser's zone: "2026-12-05 02:30:00". */
+export const localTime = (value) => dayjs.utc(value).local().format('YYYY-MM-DD HH:mm:ss');
+
 /** "1 min 40 s", "40 s", or "—" when unknown. */
 export const duration = (seconds) => {
     if (seconds == null) return '—';

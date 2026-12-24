@@ -21,8 +21,8 @@ listed; a NAS without data shows *Not managed*.
 | Vendor | Chosen from the list: Cisco, Aruba, MikroTik, Moxa or Cambium; *Other…* lets you type another | required |
 | Model | Oxidized model, chosen from the ones of the vendor; *Other…* lets you type another; saved in lowercase. Automation and credential rotation only support `ios`, `nxos`, `aoscx`, `routeros` and `moxa` | required |
 | Management IP | Address used to log in | the NAS address (`nasname`); required when `nasname` is a subnet |
-| Protocol | `ssh` or `telnet` | `ssh` |
-| Port | TCP port | 22 for SSH, 23 for Telnet |
+| Protocol | `ssh`, `telnet` or `https`; `https` only for the model `cambiumepmp` | `ssh` |
+| Port | TCP port | 22 for SSH, 23 for Telnet, 443 for HTTPS |
 | Credential profile | Which credentials to use | none |
 | Backup enabled | Include the NAS in config backups (#266) | no |
 
@@ -94,7 +94,11 @@ all decrypt.
 
 1. Generate a new key and set `ZR_VAULT_KEY=<new>,<old>`; recreate the backend.
 2. Save each credential profile again with its password (new values use the new key).
-3. Remove the old key: `ZR_VAULT_KEY=<new>`.
+3. The [original configurations](config-backup.md#encrypted-originals) are encrypted
+   again when the backend starts with the `config_backup` module enabled. Wait for
+   `Original configurations: <n> encrypted again with the first key.` in its log, and
+   check that no line says that some cannot be read.
+4. Remove the old key: `ZR_VAULT_KEY=<new>`.
 
 ## 3. Credential profiles
 

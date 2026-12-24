@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+> **Upgrade note:** migration `d0123f5` adds the table `config_originals`, and
+> `radius-oxidized` is recreated to load the new model. Each Cambium ePMP radio
+> makes one commit with its whole file changed.
+
+### Added
+
+- **Encrypted originals of Cambium ePMP radios** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): the configuration is also kept as the radio exported it, encrypted with the vault key, to restore it. The last 10 versions per NAS are kept. Admins and superadmins download one from the configuration history with a reason, which is audited. They are encrypted again when the vault key is replaced. Migration `d0123f5` adds one table.
+- **Backups of Cambium ePMP radios over HTTPS** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): NAS management has the protocol `https` for the model `cambiumepmp`, which exports the configuration from the web interface. It is the way to use a RADIUS account: the radio does not accept one over SSH.
+
+### Security
+
+- **Secrets of Cambium ePMP radios are removed from the Git backups** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): the Oxidized model used until now stored them. Versions stored before still hold them: change those passwords, keys and communities on the radios. See [Cambium ePMP](docs/netdevops/config-backup.md#cambium-epmp).
+
 ---
 
 ## [v1.24.0] - 2026-12-24

@@ -274,6 +274,9 @@ async def _notify_stale() -> None:
 
 
 async def _run_worker() -> None:
+    from app.services.config_originals import reencrypt_at_start
+
+    await reencrypt_at_start()
     await oxidized_worker(fingerprint=_session_fingerprint(), housekeeping=_notify_stale)
 
 

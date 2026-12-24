@@ -438,7 +438,7 @@ CREATE TABLE IF NOT EXISTS nas_management (
     vendor VARCHAR(32) NOT NULL,
     model VARCHAR(32) NOT NULL,             -- Oxidized model
     mgmt_ip VARCHAR(45) NULL,               -- NULL: address in nas.nasname
-    protocol VARCHAR(8) NOT NULL DEFAULT 'ssh',  -- ssh | telnet
+    protocol VARCHAR(8) NOT NULL DEFAULT 'ssh',  -- ssh | telnet | https
     port INT NULL,                          -- NULL: protocol default
     credential_profile_id INT NULL,
     backup_enabled TINYINT(1) NOT NULL DEFAULT 0,
@@ -506,6 +506,18 @@ CREATE TABLE IF NOT EXISTS change_checkpoints (
     run VARCHAR(32) NULL,                   -- duration of the Oxidized run
     UNIQUE KEY uq_change_checkpoints_nas_phase (change_nas_id, phase),
     CONSTRAINT fk_change_checkpoints_nas FOREIGN KEY (change_nas_id) REFERENCES change_record_nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Configuration as the device exported it, encrypted with ZR_VAULT_KEY (#370).
+CREATE TABLE IF NOT EXISTS config_originals (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nas_id INT NOT NULL,
+    content_enc MEDIUMTEXT NOT NULL,
+    size_bytes INT NOT NULL,                -- of the file, not of the encrypted text
+    stored_at DATETIME(6) NOT NULL,         -- UTC, first backup with this version
+    last_seen_at DATETIME(6) NOT NULL,      -- UTC, last backup with this version
+    INDEX idx_config_originals_nas (nas_id, id),
+    CONSTRAINT fk_config_originals_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- One configuration change stored by Oxidized (#272); change_id NULL: unregistered.

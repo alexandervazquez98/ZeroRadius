@@ -307,6 +307,18 @@ describe('NAS management', () => {
     })
   })
 
+  it('saves HTTPS for a radio with a web export', async () => {
+    await openNasTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.2' }))
+    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'cambium' } })
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'cambiumepmp' } })
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'https' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(bodies.nasPut).toBeDefined())
+    expect(bodies.nasPut).toMatchObject({ model: 'cambiumepmp', protocol: 'https', port: null })
+  })
+
   const optionsOf = (label) => [...screen.getByLabelText(label).options].map((o) => o.value)
 
   it('offers the known vendors and only the models of the chosen one', async () => {
