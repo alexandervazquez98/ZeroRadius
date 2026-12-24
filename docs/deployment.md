@@ -51,6 +51,8 @@ override is added when `NODE_ROLE=replica`.
 | `NODE_NAME` | Name of this FreeRADIUS node, stored in `radacct.node_name` and `radpostauth.node_name` and shown in Sessions and the access log. Use a different name on every node. 1-64 letters, digits, `.`, `-` or `_`; the container refuses to start otherwise. Default `node-1`. | `radius/sql`, `radius/docker-entrypoint.sh` |
 | `HEARTBEAT_INTERVAL` | Seconds between the node heartbeats each RADIUS node sends to the primary for the Nodes page (§6.7). Default `60`. | `radius/heartbeat.sh` |
 | `HEARTBEAT_PORT` | Loopback UDP port of the local heartbeat listener inside `radius-server`. Change it only if `18122` is taken on the host (Linux host network). Default `18122`. | `radius/sites/heartbeat` |
+| `DICT_SYNC_INTERVAL` | Seconds between the checks of each RADIUS node for dictionary changes in its local database. Default `30`. | `radius/dictionaries.pl` |
+| `DICT_REPLICA_DELAY` | Seconds between the nodes when they apply a dictionary change: the first replica by `NODE_NAME` waits this long, the second one twice as long, and so on. Keep it above `DICT_SYNC_INTERVAL`. `0` applies it at once. Default `60`. | same |
 | `NODE_STALE_SECONDS` | Nodes page: a node whose last heartbeat is older is red (unreachable). Default `180`. | `app/services/node_status.py` |
 | `NODE_LAG_WARN_SECONDS` | Nodes page: yellow when a replica's replication lag is higher. Default `60`. | same |
 | `NODE_BACKLOG_WARN` | Nodes page: yellow when more records wait in a node's queue. Default `100`. | same |

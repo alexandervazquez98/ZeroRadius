@@ -319,7 +319,16 @@ CREATE TABLE IF NOT EXISTS node_heartbeats (
     app_version VARCHAR(32) NULL,           -- node image version X.Y.Z (#249)
     update_order_id INT NULL,               -- update agent report (#252): order id
     update_state VARCHAR(16) NULL,          -- claim | succeeded | rolled_back | failed
-    backup_report VARCHAR(128) NULL         -- backups of the node (#335), see app/services/node_backup.py
+    backup_report VARCHAR(128) NULL,        -- backups of the node (#335), see app/services/node_backup.py
+    dictionary_report VARCHAR(32) NULL      -- dictionaries in use (#378): <fingerprint>:<ok|kept|failed>
+) ENGINE=InnoDB;
+
+-- Dictionaries changed in the panel (#378). A row wins over the file of the
+-- release with the same name; content NULL removes it.
+CREATE TABLE IF NOT EXISTS radius_dictionaries (
+    filename VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+    content MEDIUMTEXT CHARACTER SET utf8mb4 NULL,
+    updated_at DATETIME(6) NOT NULL         -- UTC
 ) ENGINE=InnoDB;
 
 -- The primary's backend rewrites row 1 every 10 s; replication carries it to

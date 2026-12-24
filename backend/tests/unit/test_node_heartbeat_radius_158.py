@@ -87,6 +87,7 @@ class Sender:
             "HEARTBEAT_START_DELAY": "0",
             "NODE_NAME": "node-7",
             "HEARTBEAT_VERSION_FILE": str(self.fake / "VERSION"),
+            "HEARTBEAT_DICTIONARY_FILE": str(self.fake / "dictionaries"),
         }
         base.update(env)
         return subprocess.run(
@@ -194,6 +195,22 @@ def test_packet_has_no_version_when_the_file_is_not_x_y_z(sender: Sender, conten
     (sender.fake / "VERSION").write_text(content)
     assert sender.run().returncode == 0
     assert "Acct-Multi-Session-Id" not in sender.calls("acct")[0]
+
+
+@pytest.mark.parametrize("state", ["ok", "kept", "failed"])
+def test_packet_carries_the_dictionaries_in_use(sender: Sender, state: str):
+    # #378: written by radius/dictionaries.pl, stored in dictionary_report.
+    (sender.fake / "dictionaries").write_text(f"0123456789abcdef:{state}\n")
+    assert sender.run().returncode == 0
+    assert _attr(sender.calls("acct")[0], "Filter-Id") == f'"0123456789abcdef:{state}"'
+
+
+@pytest.mark.parametrize("content", [None, "", "0123456789abcdef", "xyz:ok", '0123456789abcdef:ok" , x'])
+def test_packet_has_no_dictionaries_without_a_valid_report(sender: Sender, content):
+    if content is not None:
+        (sender.fake / "dictionaries").write_text(content)
+    assert sender.run().returncode == 0
+    assert "Filter-Id" not in sender.calls("acct")[0]
 
 
 def test_port_is_configurable(sender: Sender):

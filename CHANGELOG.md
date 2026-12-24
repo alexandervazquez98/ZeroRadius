@@ -11,6 +11,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+> **Upgrade note:** migration `e0123f6` adds the table `radius_dictionaries` and the
+> column `node_heartbeats.dictionary_report`. The dictionaries uploaded before are
+> stored in the database at the first start of the backend. If you edited or deleted
+> a **shipped** dictionary (Cisco, MikroTik or Cambium 450) in the panel, restore the
+> file with Git before updating and repeat the change in the panel afterwards.
+
+### Added
+
+- **A dictionary change reaches every node** (#378). Uploading, editing, renaming or
+  deleting a dictionary in the panel is replicated, and every RADIUS node applies it
+  by itself. Before, only the primary changed, and a replica without the dictionary
+  rejected the users whose reply needed it. Replicas restart after the primary and
+  not together.
+- **A dictionary that does not load no longer stops RADIUS** (#378). The node keeps
+  the previous ones, and the **Nodes** page shows it. The page also shows a node
+  whose dictionaries differ from the primary.
+
+### Changed
+
+- **Dictionary changes no longer modify files tracked by Git** (#378). Editing a
+  shipped dictionary in the panel blocked `deploy.sh` and the update agent.
+- **Names of new dictionaries** (#378): letters, digits, `.`, `-` and `_`, up to 200
+  characters and not starting with `.`.
+
 ### Fixed
 
 - **RADIUS protocol tests run again:** two seeds wrote to a table renamed long ago, the basic users had no seed, and one test sent an old NAS address. Only the tests change. A unit test in CI now checks that the seeds match the schema.

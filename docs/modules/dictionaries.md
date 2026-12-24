@@ -2,20 +2,20 @@
 goal: Document the Dictionary Management module so an AI agent can CRUD RADIUS vendor/custom dictionary files, upload them, and fetch attributes/enums.
 audience: agent + human
 prerequisites:
-  - At least one custom dictionary file present in `backend/dictionaries/`
+  - None; ZeroRadius ships the Cisco, MikroTik and Cambium dictionaries
   - The `radius-server` container running (for built-in dictionaries)
 inputs:
   - JWT
 outputs:
-  - Files in `backend/dictionaries/` (surfaced to the radius-server volume)
-  - FreeRADIUS auto-restarted after each change
+  - Rows in `radius_dictionaries`, replicated to every node
+  - Every RADIUS node restarted with the new set, if it loads
 ---
 
 # Module — Dictionaries
 
 > **Scope:** `/dictionary/*` (router) + `frontend/src/pages/Dictionaries.jsx`
 > + `backend/app/services/dictionary_loader.py` +
-> the mounted volume `./backend/dictionaries/ → /etc/raddb/custom_dictionaries`.
+> `backend/app/services/dictionary_store.py` + `radius/dictionaries.pl`.
 
 ## 1. Purpose
 
@@ -26,6 +26,33 @@ attribute selector in the Groups UI consumes them.
 The module also exposes **read-only** access to the FreeRADIUS built-in
 dictionaries (`/dictionary/builtin/*`) and to recent FreeRADIUS log lines
 (`/dictionary/radius-logs`).
+
+### How a change reaches every node (#378)
+
+| Piece | What it holds |
+|---|---|
+| `backend/dictionaries/` | The files of the release (tracked in Git; the panel never changes them) and a copy of the uploaded ones, only for a rollback to v1.25.0 or older |
+| Table `radius_dictionaries` | What the panel uploaded, edited, renamed or deleted. A row wins over the file with the same name; a row without content removes it |
+| `backend/dictionaries_active/` | The resulting set, rebuilt by the backend; the panel reads from it |
+| Volume `radius_dictionaries` | The set in use by the RADIUS of the node, the last one that worked |
+
+1. The panel stores the change and restarts the RADIUS of the primary.
+2. Replication carries the row to every replica.
+3. `radius/dictionaries.pl` runs in every `radius-server`. It compares the set of
+   its **local** database with the one in use every `DICT_SYNC_INTERVAL` seconds.
+4. When it is different, the replicas take turns by name: the first one waits
+   `DICT_REPLICA_DELAY` seconds, the second one twice as long, and so on. The nodes
+   do not restart together.
+5. It checks that FreeRADIUS loads the new set and then restarts `radius-server`.
+   **A set that does not load restarts nothing:** the node keeps the previous one,
+   writes the cause in the `radius-server` log and turns yellow on the Nodes page.
+
+A replica that was offline applies the change when it returns, and a new or
+promoted replica builds the same set. With the default settings the first replica
+has the change in about two minutes, and each of the others one minute later.
+
+The restart of a node takes a few seconds; its devices use their other RADIUS
+server meanwhile.
 
 ## 2. URL surface
 
@@ -80,7 +107,8 @@ curl -sS -X POST http://localhost:8000/dictionary/upload \
 ```
 
 After every upload / rename / delete / content-update, the `radius-server`
-container is restarted (FreeRADIUS only loads dictionaries at startup).
+container of the primary is restarted (FreeRADIUS only loads dictionaries at
+startup). The other nodes follow by themselves (section 1).
 
 #### 3.1.1 Vendor-ID collision check (issue #76)
 
@@ -103,27 +131,18 @@ for the process lifetime) and rejects only collisions with that set.
 > Dockerfile stripped (Cisco 9, Mikrotik 14988, Ruckus 25053, …) are
 > now accepted.
 
-**Canonical fallback: drop-in path** — if a vendor dictionary is hard
-to upload (offline node, missing token, or the validator has a bug we
-have not caught yet), the supported fallback is to drop the file
-directly into the bind-mounted directory and restart the container:
+**Without the panel: drop-in path** — if the panel cannot be used, copy the file
+into the directory of the primary and restart the backend, which stores it in the
+database:
 
 ```bash
-# 1. Drop the file into the host directory
 sudo cp dictionary.acme /abs/path/to/repo/backend/dictionaries/
-
-# 2. Restart the container — the entrypoint regenerates $INCLUDE lines
-docker compose restart radius
-
-# 3. (optional) Verify the include was generated
-docker exec radius-server grep custom_dictionaries /etc/raddb/dictionary
+docker compose restart backend
 ```
 
-The `radius/docker-entrypoint.sh` already removes any stale
-`$INCLUDE custom_dictionaries/...` lines and re-emits them at startup,
-so renaming or deleting files on the host is sufficient.  This is the
-**canonical fallback** for environments where the upload endpoint is
-inaccessible (locked-down nodes, air-gapped management, …).
+Only a name that the panel has never had is stored: for an existing one, edit it
+in the panel. A file copied only on a replica makes that node differ from the
+primary, and the Nodes page shows it.
 
 **Shipped out of the box:** `backend/dictionaries/dictionary.cisco`
 ships in the repository so `shell:priv-lvl=15` (Cisco-AVPair) replies
@@ -172,6 +191,9 @@ Read-only introspection of FreeRADIUS built-in vendor dictionaries
 | `503 "Could not read built-in dictionaries from radius-server"` | `radius-server` container is down | `docker compose up -d radius` |
 | `413 "File too large"` | Upload > 1 MB | Split or compress |
 | `400 "Invalid built-in dictionary filename"` | Filename outside `dictionary\.[a-zA-Z0-9._-]+` | Use built-in naming |
+| Nodes page: `the current dictionaries do not load` | FreeRADIUS rejects the set; the node still uses the previous one | `docker logs radius-server 2>&1 \| grep dictionaries:` shows the cause; fix or delete the dictionary in the panel |
+| Nodes page: `dictionaries differ from the primary` | The change has not reached the replica, or it has a file of its own in `backend/dictionaries/` | Check the replication; remove the extra file and restart its `radius-server` |
+| A group replies with an attribute that no dictionary defines | FreeRADIUS answers **Access-Reject** and the log does not say why | Upload the dictionary before you use the attribute |
 | After upload the radius-server keeps using the old attribute | Restart may have failed | `docker compose logs radius`; `/dictionary/radius-logs?lines=200` for diagnosis |
 
 ## 7. Cross-references

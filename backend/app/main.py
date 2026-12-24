@@ -467,6 +467,17 @@ async def startup():
             await db.commit()
             print("Default admin user created.")
 
+    # Dictionaries (#378): store the uploaded files and build the set in use.
+    from app.services import dictionary_store
+
+    try:
+        async with SessionLocal() as db:  # type: ignore[attr-defined]
+            await dictionary_store.import_uploaded(db)
+            await dictionary_store.refresh(db)
+    except Exception:
+        # The panel still works, reading the files of the release.
+        logger.exception("Could not prepare the dictionaries")
+
 
 app.include_router(auth.router)
 app.include_router(users.router)
