@@ -74,7 +74,10 @@ output of `show running-config`.
 Use the encrypted original, not the version from Git: it is the only one with
 the secrets.
 
-> **Not verified on a radio yet.** Try it on a lab radio first.
+> **Verified on an ePMP 4600:** the radio accepts the original and keeps
+> working, without a restart, when its configuration has not changed. Going back
+> to an older configuration and restoring a replaced or factory-reset radio are
+> not verified: try them on a lab radio first.
 
 1. **Config Backup → History → Original configurations → Download original**,
    with the reason.
