@@ -103,7 +103,8 @@ docker exec radius-backend alembic history --verbose
 
 | Order (newest → oldest) | Commit | Migration filename | Purpose |
 |---|---|---|---|
-| - | #362 | `g0123f8_add_device_restarts.py` | Add `device_restarts` table |
+| — | `g0123f8` | `g0123f8_add_device_restarts.py` | Add `device_restarts`: restarts detected in syslog (#362) |
+| — | `f0123f7` | `f0123f7_add_config_commit_authors.py` | Add nullable `config_commits.authors`: who made each configuration change (#359); no backfill |
 | 1 | `e0123d6` | `e0123d6_add_name_to_device_registry.py` | Add `name` column to `device_registry` for bulk CSV display |
 | 2 | `d0123d5` | `d0123d5_remove_iam_module.py` | Remove obsolete IAM module tables (per `1ce0851 refactor`) |
 | 3 | `c0123d4` | `c0123d4_rename_user_nas_privilege_map.py` | Rename historical table → `access_policy_assignments` |

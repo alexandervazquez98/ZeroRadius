@@ -20,6 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   limits are in [`docs/device-restarts.md`](docs/device-restarts.md); none is
   verified on a device. Migration `g0123f8` adds the `device_restarts` table
   (#362).
+- The configuration history and Change Control show who made each change:
+  **Automatic** (a service account), the RADIUS user, **Local account** or
+  **Unknown**. Change Control can be filtered by automatic or user changes.
+  Migration `f0123f7` adds the column `config_commits.authors`; changes stored
+  before are not backfilled. (#359)
 
 ---
 

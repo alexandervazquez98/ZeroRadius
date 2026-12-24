@@ -41,7 +41,7 @@ from app.schemas.schemas import (
     ConfigOriginalDownload,
     ConfigOriginalList,
 )
-from app.services import change_control, checkpoints, config_history, config_originals, oxidized, service_logins
+from app.services import change_author, change_control, checkpoints, config_history, config_originals, oxidized, service_logins
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -460,7 +460,7 @@ async def config_versions(
     current_user: AdminUser = require_roles(*READERS),
 ):
     """Stored configurations of one NAS, newest first, with the configuration
-    changes its syslog reported before each one."""
+    changes its syslog reported before each one and who made them."""
     nas, mgmt = await _backed_up_nas(db, nas_id)
     node = oxidized.node_name(nas_id)
     listed = await _git(config_history.repo.log, node, limit + 1)
@@ -468,12 +468,19 @@ async def config_versions(
     changes = await config_history.changes_by_version(
         db, config_history.device_ips(nas, mgmt), versions, boundary
     )
+    authors = await change_author.version_authors(db, nas.id, changes)
     return {
         "nas_id": nas.id,
         "nasname": nas.nasname,
         "shortname": nas.shortname,
         "versions": [
-            {"oid": oid, "date": when, "changes": changes[oid]} for oid, when in versions
+            {
+                "oid": oid,
+                "date": when,
+                "changes": [{"received_at": c["received_at"], "message": c["message"]} for c in changes[oid]],
+                "authors": authors[oid],
+            }
+            for oid, when in versions
         ],
     }
 

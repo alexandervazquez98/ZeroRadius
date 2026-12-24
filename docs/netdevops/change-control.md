@@ -46,6 +46,26 @@ change made inside the window can be stored after it closes.
 - Changes in secrets make no commit, because they are removed before the
   configuration is stored.
 
+### Who made a change
+
+Each stored change keeps its author, shown on this page and in the
+[configuration history](config-backup.md#5-history-diffs-and-notifications):
+
+| Author | The user in the change message |
+|---|---|
+| **Automatic** | A service account (group `zr-service-accounts`). Changes made by the automation engine log in with one |
+| The user name | Any other RADIUS user (one with an entry in `radcheck`) |
+| **Local account** | Not in RADIUS |
+| **Unknown** | None: the device reported no user, or sent no message |
+
+- The user is read only from Cisco IOS / NX-OS and MikroTik change messages.
+  Who was logged in at the time is never used to guess it.
+- User names are compared without case, like the database does.
+- A commit with changes by several users shows each author once.
+- The author is stored with the commit, so removing or changing an account later
+  does not change it. Commits stored before this feature have none (**—**) and
+  match no author filter.
+
 ## 3. Checkpoints
 
 A checkpoint is the configuration version a NAS has at one moment of the change.
@@ -78,6 +98,9 @@ links to the diff between them, or says **No changes**.
 | Unregistered changes | Configuration changes with no record. **Link** assigns one to an active record of that NAS; **History** opens its versions |
 | Change records | Every record with its state (scheduled, in progress, ended, cancelled) and its number of commits. **Checkpoints** opens the versions before and after; **Cancel** asks for confirmation |
 | All changes | Registered and unregistered |
+
+The two change tabs can be filtered by **Author**: **Automatic** or **User** (a
+RADIUS user). A commit with both appears in both.
 
 **New change** creates a record. Dates are typed in the browser's local time and
 stored in UTC. Auditors see the page without these actions.

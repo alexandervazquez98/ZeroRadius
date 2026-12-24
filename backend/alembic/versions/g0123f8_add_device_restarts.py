@@ -1,7 +1,7 @@
 """add the device restarts detected on syslog ingestion (#362)
 
 Revision ID: g0123f8
-Revises: e0123f6
+Revises: f0123f7
 Create Date: 2026-12-24 00:00:00.000000
 
 """
@@ -16,7 +16,7 @@ from sqlalchemy.dialects import mysql
 
 # revision identifiers, used by Alembic.
 revision: str = "g0123f8"
-down_revision: Union[str, None] = "e0123f6"
+down_revision: Union[str, None] = "f0123f7"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

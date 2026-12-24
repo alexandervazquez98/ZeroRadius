@@ -25,6 +25,7 @@ function ChangeControl({ pollMs = POLL_MS }) {
     const canWrite = hasRole(['superadmin', 'admin']);
     const [tab, setTab] = useState('unregistered');
     const [page, setPage] = useState(0);
+    const [author, setAuthor] = useState(''); // '' | 'automatic' | 'user'
     const { search, setSearch, query } = useDebouncedSearch(setPage);
     const [data, setData] = useState(null); // { tab, items, total }
     const [report, setReport] = useState(null);
@@ -40,6 +41,7 @@ function ChangeControl({ pollMs = POLL_MS }) {
         const params = { skip: page * PAGE_SIZE, limit: PAGE_SIZE };
         if (tab === 'records' && query) params.q = query;
         if (tab === 'unregistered') params.registered = false;
+        if (tab !== 'records' && author) params.author = author;
         try {
             const [list, weekly] = await Promise.all([
                 tab === 'records' ? ChangesService.list(params) : ChangesService.listCommits(params),
@@ -52,7 +54,7 @@ function ChangeControl({ pollMs = POLL_MS }) {
         } catch (err) {
             if (request === lastRequest.current) setError(errorDetail(err, 'Could not load the changes'));
         }
-    }, [tab, page, query]);
+    }, [tab, page, query, author]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -130,6 +132,15 @@ function ChangeControl({ pollMs = POLL_MS }) {
             {tab === 'records' && (
                 <input type="search" aria-label="Search changes" maxLength={128} value={search} onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search reason, ticket, type, author, NAS…" className="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full max-w-md" />
+            )}
+
+            {tab !== 'records' && (
+                <select aria-label="Author" value={author} onChange={(e) => { setAuthor(e.target.value); setPage(0); }}
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                    <option value="">All authors</option>
+                    <option value="automatic">Automatic</option>
+                    <option value="user">User</option>
+                </select>
             )}
 
             {shown && (tab === 'records'
