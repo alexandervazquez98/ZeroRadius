@@ -141,17 +141,38 @@ def test_the_order_of_the_files_matters(tmp_path):
     _assert_stopped(node, proc)
 
 
-def test_containers_started_with_different_files_stop_and_are_listed(tmp_path):
+def _mixed_node(tmp_path) -> Node:
+    """Compose recreates only what changed: the others keep their old label."""
     node = _node(tmp_path)
-    labels = dict(node.cfg["labels"])
-    labels["radius-server"] = f"{node.repo / BASE},{node.repo / LINUX}"
-    node.cfg["labels"] = labels
+    node.cfg["labels"] = {**node.cfg["labels"], "radius-server": f"{node.repo / BASE},{node.repo / LINUX}"}
     (tmp_path / "cfg.json").write_text(json.dumps(node.cfg))
+    return node
 
-    proc = node.run("--yes", "v1.1.0", DEPLOY_COMPOSE=f"docker compose -f {BASE} -f {OVERRIDE}")
+
+@pytest.mark.parametrize("command", ["", f"docker compose -f {BASE}"])
+def test_a_mixed_stack_stops_a_default_or_unrelated_command(tmp_path, command):
+    node = _mixed_node(tmp_path)
+
+    proc = node.run("--yes", "v1.1.0", DEPLOY_COMPOSE=command)
 
     _assert_stopped(node, proc)
     assert f"radius-server: {BASE},{LINUX}" in proc.stderr
+    assert f"radius-db radius-backend radius-frontend radius-syslog: {BASE},{OVERRIDE}" in proc.stderr
+
+
+@pytest.mark.parametrize("other", [LINUX, OVERRIDE])
+def test_a_mixed_stack_continues_with_an_explicit_command_it_uses(tmp_path, other):
+    node = _mixed_node(tmp_path)
+    command = f"docker compose -f {BASE} -f {other}"
+    refused = node.run("--dry-run", "v1.1.0", DEPLOY_COMPOSE="")
+    assert f'DEPLOY_COMPOSE="{command}"' in refused.stderr
+
+    proc = node.run("--yes", "v1.1.0", DEPLOY_COMPOSE=command)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "WARNING: some running containers were started with other compose files" in proc.stderr
+    assert f"radius-server: {BASE},{LINUX}" in proc.stderr
+    assert node.head == node.new_commit
 
 
 @pytest.mark.parametrize("args", [["--yes", "v1.1.0"], ["--dry-run", "v1.1.0"]])

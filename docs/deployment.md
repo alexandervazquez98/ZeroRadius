@@ -371,8 +371,9 @@ containers (#384), because it would recreate them with a different
 configuration. The message shows both lists and the `DEPLOY_COMPOSE` value to
 use; `--dry-run` fails the same way. For a deliberate change, set
 `DEPLOY_ALLOW_COMPOSE_CHANGE=1`. A container that compose does not recreate
-keeps its old label, so the next deploy can report it again. Without a label it
-only warns. A wrapper command is run once with `docker` replaced by a function
+keeps its old label, so one stack can hold several lists: a command set
+explicitly in `DEPLOY_COMPOSE` that matches one of them continues with a
+warning, and the default command stops. Without a label it only warns. A wrapper command is run once with `docker` replaced by a function
 that prints its arguments; the check reads the current checkout, before the
 release is checked out. Otherwise:
 

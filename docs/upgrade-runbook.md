@@ -61,7 +61,9 @@ label of any running container, it stops before changing anything, also in
 order of the files counts. `DEPLOY_ALLOW_COMPOSE_CHANGE=1` deploys a deliberate
 change. A container that compose did not recreate keeps its old label (for
 example `radius-db` after a change of files, or after a promotion with
-`--no-recreate`): check the list shown for it before you set the override.
+`--no-recreate`), so the containers can show different lists. Choose the one your
+server should have and set it in `DEPLOY_COMPOSE`: it continues with a warning
+that names the other containers. The default command stops in that case.
 
 ## 2. Primary: plan and deploy
 

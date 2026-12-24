@@ -177,10 +177,12 @@ read_compose_command() {
 # compose_files_check SETTING: compares the compose files of the command in DC
 # (set by the SETTING environment variable) with the label of every running
 # container of the stack. Returns 1, printing both lists and the value to use,
-# when they differ, unless DEPLOY_ALLOW_COMPOSE_CHANGE=1. Without a running
+# when they differ, unless DEPLOY_ALLOW_COMPOSE_CHANGE=1. Containers can hold
+# different lists, because compose recreates only what changed: then a command
+# set on purpose in SETTING that matches one of them continues with a warning. Without a running
 # container or a label it only warns. Runs in the checkout.
 compose_files_check() {
-    local setting="$1" c out label file list i running=0 chosen="" differs=no
+    local setting="$1" c out label file list i running=0 chosen="" differs=no matches=no accepted=no verdict
     local lists=() owners=() files=()
     for c in "${STACK_CONTAINERS[@]}"; do
         out="$(t docker inspect -f '{{.State.Status}}|{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$c" 2>/dev/null)" || continue
@@ -212,22 +214,27 @@ compose_files_check() {
         chosen="$(compose_list "${COMPOSE_FILES[@]}")"
     fi
     for list in "${lists[@]}"; do
-        [[ "$list" == "$chosen" ]] || differs=yes
+        if [[ "$list" == "$chosen" ]]; then matches=yes; else differs=yes; fi
     done
     [[ "$differs" == yes ]] || return 0
+    if [[ "${DEPLOY_ALLOW_COMPOSE_CHANGE:-}" == 1 ]]; then
+        verdict="WARNING: the compose files differ from those of the running stack."
+    elif [[ "$matches" == yes && -n "${!setting:-}" ]]; then
+        accepted=yes
+        verdict="WARNING: some running containers were started with other compose files; they are recreated with those of $setting if their configuration changes."
+    else
+        verdict="ERROR: the compose files differ from those of the running stack."
+    fi
 
     {
-        if [[ "${DEPLOY_ALLOW_COMPOSE_CHANGE:-}" == 1 ]]; then
-            echo "WARNING: the compose files differ from those of the running stack."
-        else
-            echo "ERROR: the compose files differ from those of the running stack."
-        fi
+        echo "$verdict"
         echo "  running stack:"
         for ((i = 0; i < ${#lists[@]}; i++)); do
             echo "    ${owners[i]}: ${lists[i]}"
         done
         echo "  chosen command (${DC[*]}):"
         echo "    ${chosen:-cannot tell which compose files it uses}"
+        [[ "$accepted" == no ]] || return 0
         echo "  To keep the running configuration, use the command of the list your server should have:"
         for list in "${lists[@]}"; do
             IFS=, read -ra files <<<"$list"
