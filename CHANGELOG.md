@@ -25,6 +25,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   **Unknown**. Change Control can be filtered by automatic or user changes.
   Migration `f0123f7` adds the column `config_commits.authors`; changes stored
   before are not backfilled. (#359)
+- **Moxa switches are backed up after a configuration change** (#329). A syslog
+  message `Configuration change activated`, with or without the `by [...]` suffix,
+  requests a backup about a minute later and is listed in the version history, so
+  a change made in the web interface or over SSH no longer waits for the next
+  scheduled run. The switch must send its syslog to ZeroRadius with
+  configuration-change events included. The message was observed on EDS-G516E
+  V6.4 and V6.7; other versions were not verified, and the same firmware on all
+  switches is recommended.
+
+### Fixed
+
+- **`deploy.sh` stops before recreating services with other compose files (#384).**
+  Before changing anything, also in `--dry-run`, it compares the compose files of
+  its command with those of the running containers. When they differ it stops and
+  prints both lists and the `DEPLOY_COMPOSE` value to use;
+  `DEPLOY_ALLOW_COMPOSE_CHANGE=1` deploys a deliberate change. When the containers
+  have different lists, an explicit `DEPLOY_COMPOSE` that matches one of them
+  continues with a warning. The replica update
+  agent makes the same check and refuses the order. After a rollback the health
+  gate runs again: if a check still fails, the result is
+  `RESULT: rolled_back_unhealthy` (exit 1) and names it, instead of `rolled_back`.
 
 ---
 

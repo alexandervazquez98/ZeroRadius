@@ -7,7 +7,10 @@
 # checkout (~/zeroradius). Replicas are updated by their own update agent.
 #
 #   1. Checks: primary node, clean worktree, tag exists, newer than the
-#      running version, no other deploy running.
+#      running version, no other deploy running, and the compose command uses
+#      the same compose files as the running stack (label
+#      com.docker.compose.project.config_files of its containers, #384; also
+#      in --dry-run).
 #   2. Database dump when the release adds a migration (syslog_events left
 #      out unless DEPLOY_BACKUP_SYSLOG=yes).
 #   3. Tags the running images as rollback-v<running version>.
@@ -30,12 +33,16 @@
 #      images go back to :latest, the previous checkout is restored and the
 #      stack is started without building. The dump is never restored
 #      automatically: a failed downgrade stops and prints its path.
+#      The health gate then runs again on the restored release (#384).
 #      Ctrl-C, SIGTERM or SIGHUP (a dropped SSH session) after the images were
 #      tagged also rolls back; run it under tmux or nohup all the same.
 #
 # The last line of the output is the result:
 #   RESULT: deployed vX (was vY)        exit 0
 #   RESULT: rolled_back to vY: <why>    exit 3
+#   RESULT: rolled_back_unhealthy to vY: <why>; still failing: <what>
+#                                       exit 1  (vY is restored but a check
+#                                                still fails: fix it now)
 #   RESULT: failed: <why>               exit 1  (read the lines above it)
 # A refused run (bad argument or failed check) changes nothing and exits 2.
 #
@@ -43,6 +50,9 @@
 #   DEPLOY_COMPOSE         compose command of this server, as the stack was
 #                          started (default "bash scripts/start.sh"); e.g.
 #                          "docker compose -f docker-compose.yml -f docker-compose.linux.yml"
+#   DEPLOY_ALLOW_COMPOSE_CHANGE
+#                          1 = deploy although the compose files differ from
+#                          those of the running stack
 #   DEPLOY_HEALTH_TIMEOUT  seconds the health gate waits (default 300). It must
 #                          be at least HEARTBEAT_INTERVAL (.env, default 60)
 #                          + DEPLOY_HEARTBEAT_MARGIN (default 60), or the
@@ -179,6 +189,8 @@ gate_check() {
     containers_check "${GATE_CONTAINERS[@]}" || return 1
 
     out="$(backend_health)"
+    # A release before #250, restored by a rollback, has no version in /health.
+    [[ "$out" != "ok None" ]] || out="ok $(running_version)"
     if [[ "${out%% *}" != ok ]]; then
         echo "backend /health: ${out%% *}"
         [[ -n "$out" ]] || echo "backend /health: no answer"
@@ -197,7 +209,7 @@ gate_check() {
     fi
 
     if ! status_server_check; then
-        echo "Status-Server not answering"
+        echo "Status-Server not answering (radius-server)"
         return 1
     fi
 
@@ -221,6 +233,19 @@ health_gate() {
         fi
         sleep "${DEPLOY_POLL_INTERVAL:-5}"
     done
+}
+
+# Prints what is still failing after a rollback: every service that is down,
+# and the check the health gate stopped at.
+still_failing() {
+    local c line out=""
+    for c in "${GATE_CONTAINERS[@]}"; do
+        line="$(containers_check "$c")" || out+="${out:+, }${line#containers: }"
+    done
+    status_server_check || out+="${out:+, }Status-Server not answering (radius-server)"
+    line="${GATE_REASON#containers: }"
+    [[ -z "$line" || "$out" == *"$line"* ]] || out+="${out:+, }$line"
+    printf '%s' "$out"
 }
 
 # Records this deploy for the replica update orders (#251): the backend has no
@@ -257,9 +282,16 @@ rollback() {
     fi
     restore_latest || finish 1 "failed: $why; could not retag the rollback-v$CURRENT images"
     git checkout -q "$OLD_REF" || finish 1 "failed: $why; could not check out $OLD_REF again"
+    GATE_REASON=""
+    TARGET="$CURRENT"
+    STARTED_AT="$(date -u '+%Y-%m-%d %H:%M:%S')"
     if ! start_stack --no-build; then
-        finish 1 "failed: $why; the rollback images did not start"
+        local down
+        down="$(still_failing)"
+        finish 1 "failed: $why; the rollback images did not start${down:+; still failing: $down}"
     fi
+    log "health gate of the restored v$CURRENT (up to ${DEPLOY_HEALTH_TIMEOUT:-300} s)"
+    health_gate || finish 1 "rolled_back_unhealthy to v$CURRENT: $why; still failing: $(still_failing)"
     finish 3 "rolled_back to v$CURRENT: $why"
 }
 
@@ -344,6 +376,8 @@ main() {
     REPLICA_INCOMPATIBLE="$(replica_incompatible_reason "$TAG")"
     [[ -z "$REPLICA_INCOMPATIBLE" ]] || echo "  replicas: manual update required: $REPLICA_INCOMPATIBLE"
     echo "  compose:   ${DC[*]}"
+    compose_files_check DEPLOY_COMPOSE \
+        || refuse "the compose files differ from those of the running stack; nothing was changed"
     if [[ "$dry_run" == yes ]]; then
         echo "dry run: nothing was changed"
         exit 0

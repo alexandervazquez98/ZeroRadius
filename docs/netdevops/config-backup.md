@@ -240,6 +240,7 @@ the moment of the change. The NAS must send its syslog to ZeroRadius
 | Cisco IOS / IOS-XE | `%SYS-5-CONFIG_I` (leaving configuration mode) |
 | Cisco NX-OS | `%VSHD-5-VSHD_SYSLOG_CONFIG_I` |
 | MikroTik RouterOS | topic `system`: `... added by <user>`, `changed by`, `removed by`, `moved by` |
+| Moxa managed switches | `Configuration change activated`, followed by `by [<source>]` on newer firmware |
 
 Aruba and Cambium are backed up on the schedule only.
 
@@ -259,6 +260,40 @@ Aruba and Cambium are backed up on the schedule only.
 # .env on the primary (optional)
 OXIDIZED_CHANGE_DELAY_SECONDS=60
 ```
+
+The scheduled run is still the safety net: syslog travels over UDP and a
+message can be lost.
+
+### Moxa switches
+
+Requirements: the switch sends its syslog to ZeroRadius, with
+configuration-change events included, and has Backup on.
+
+The source between brackets names where the change was made: the web interface
+(for example `[WEB VLAN]`), SSH (`[by CLI]`, `[CLI Save]`) or a firmware
+upgrade (`[upgrade config]`). Logins (including the backup's own), link up/down,
+RSTP and `Warm start` messages do not request a backup.
+
+| Series | Firmware | Message observed |
+|---|---|---|
+| EDS-G516E | V6.4, V6.7 | With the `by [<source>]` suffix |
+| Older firmware (version not recorded) | | Without suffix |
+
+Use the same firmware on all switches. Other series and firmware versions were
+not verified.
+
+Not verified on a real switch:
+
+- That a change made in the web interface, and one made over SSH, each produce
+  a new version within about two minutes.
+- Whether every SSH change is reported when it is applied, or some only when
+  the configuration is saved.
+- Whether `show running-config` already holds a web interface change when the
+  message arrives.
+- What happens when an administrator still has an SSH session open when the
+  backup runs. The switch accepts one SSH session at a time, so that backup may
+  fail. ZeroRadius does not add a retry of its own for this case: the next
+  scheduled run is the safety net.
 
 ## 5. History, diffs and notifications
 
