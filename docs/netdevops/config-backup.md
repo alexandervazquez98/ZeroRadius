@@ -150,13 +150,13 @@ Set the Oxidized model of each NAS on **Device Access → NAS**:
 | ArubaOS-CX | `aoscx` |
 | ArubaOS (controllers) | `aosw` |
 | MikroTik RouterOS | `routeros` |
-| Cambium ePMP | `cambiumepmp` |
+| Cambium ePMP | `cambiumepmp` (shipped with ZeroRadius, see below) |
 | Moxa managed switches | `moxa` (shipped with ZeroRadius, see below) |
 
 The model must be one of Oxidized's
 [supported models](https://github.com/ytti/oxidized/blob/master/docs/Supported-OS-Types.md);
-Only models that log in over SSH or Telnet work: the Oxidized `cambium` model
-(PMP web interface) is not supported. An unknown model fails that NAS's backup and the error appears in the panel.
+Only models that log in over SSH or Telnet work, plus `cambiumepmp` over HTTPS:
+the Oxidized `cambium` model (PMP web interface) is not supported. An unknown model fails that NAS's backup and the error appears in the panel.
 ### Moxa
 
 Stock Oxidized has no Moxa model, so ZeroRadius ships one:
@@ -179,6 +179,51 @@ Stock Oxidized has no Moxa model, so ZeroRadius ships one:
 - The switch accepts one SSH session at a time and refuses logins for 15–30 s
   after a failed one: a wrong password in the credential profile shows as a
   connection failure for the next runs too.
+
+### Cambium ePMP
+
+ZeroRadius ships its own `cambiumepmp` model
+(`scripts/oxidized/model/cambiumepmp.rb`), which replaces the stock one: the
+stock model removes no secret. Choose how it logs in with **Protocol** in
+Device Access → NAS management:
+
+| Protocol | How | Account |
+|---|---|---|
+| **HTTPS** (recommended) | The export of the web interface (**Tools → Backup/Restore**, text format) | RADIUS or local, administrator level |
+| SSH | `config show json`; **SSH Access** must be enabled on the radio | Local only |
+
+- For RADIUS, the access policy must return `Cambium-ePMP-UserLevel = 3`. Over
+  SSH the radio asks ZeroRadius, gets an Access-Accept and still refuses the
+  login (`Authentication failed`), so a RADIUS account needs HTTPS.
+- The radio's certificate is not checked, because it is self-signed: use HTTPS
+  only on the management network, as with SSH host keys.
+- In Git the configuration is stored as indented JSON. The value of every field
+  whose name contains `pass`, `pwd`, `secret`, `communit`, `psk`, `token`,
+  `key`, `cred` or `hash`, or ends in `pw`, `pem` or `Pin`, is replaced by `<secret hidden>`,
+  and so is any private key. It hides some settings that are not secret; the
+  original has them. A secret in a field with any other name is not recognized:
+  check the first version of each firmware.
+- The original, with its secrets, is stored encrypted: see
+  [Encrypted originals](#encrypted-originals).
+- An incomplete answer fails the backup instead of being stored.
+- No volatile fields: two exports without a change are identical, so an
+  unchanged radio makes no commit.
+
+| Radio | Protocol | Status |
+|---|---|---|
+| ePMP 4600 | HTTPS, RADIUS account | Verified |
+| ePMP 4600 | SSH, local account | Not verified |
+| Other ePMP | HTTPS or SSH | Expected to work, not verified |
+
+**Upgrading from a version with the stock model.** Two things to expect for
+each ePMP radio:
+
+1. The first backup makes one commit with the whole file changed, because the
+   format is new. With change control enabled it can appear as an unregistered
+   change.
+2. Versions stored before still hold the radio's secrets in Git, and in
+   `OXIDIZED_GIT_REMOTE` if it is set. Anyone who can read the history can read
+   them: **change those passwords, keys and communities on the radios.**
 
 An enable secret in the credential profile is used as `enable` for models
 that need it (Cisco IOS, Aruba).
@@ -248,6 +293,28 @@ primary.
 - **Download** is written to the audit log (`config_download`, with the
   commit). Secrets were removed when the version was stored, so a downloaded
   file never holds them: see [config-restore.md](config-restore.md).
+
+### Encrypted originals
+
+A version in Git has no secrets, so it cannot restore a device by itself. For
+the models that support it (today `cambiumepmp`), ZeroRadius also keeps the
+configuration exactly as the device exported it.
+
+- It is encrypted with the vault key (`ZR_VAULT_KEY`) in the table
+  `config_originals`, never in Git. Without a valid key nothing is stored and
+  the Git backup continues.
+- A new one is stored only when the configuration changed. The last 10 of each
+  NAS are kept; deleting the NAS deletes them.
+- **Config Backup → History → Original configurations** lists them, for admins
+  and superadmins only. **Last seen on the device** is the last backup that
+  brought that same configuration: if it is older than the last backup, the
+  originals are not arriving. The reason is in the log of `radius-oxidized`
+  (`original configuration not stored`).
+- **Download original** asks for a reason and is written to the audit log
+  (`config_original_download`). The file holds the device's passwords and
+  keys: delete it after the restore.
+- **If the vault key is lost, the originals are lost.** Keep a copy of it away
+  from the server and from the database backups.
 
 ### Notifications
 

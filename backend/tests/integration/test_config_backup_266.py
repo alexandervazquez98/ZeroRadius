@@ -189,6 +189,16 @@ async def test_node_list_has_only_eligible_nas_with_credentials(async_client, ma
     assert "ssh_port" not in nodes[f"nas-{telnet}"]
 
 
+async def test_an_https_node_uses_the_http_input(async_client, maker, on):
+    default = await seed(maker, nasname="192.0.2.14", protocol="https")
+    other = await seed(maker, nasname="192.0.2.15", protocol="https", port=8443)
+
+    resp = await async_client.get("/internal/oxidized/nodes", headers=HDR)
+
+    nodes = {n["name"]: (n["input"], n["https_port"]) for n in resp.json()}
+    assert nodes == {f"nas-{default}": ("http", 443), f"nas-{other}": ("http", 8443)}
+
+
 async def test_node_without_enable_secret_has_no_enable(async_client, maker, on):
     nas_id = await seed(maker, enable_secret=None)
 

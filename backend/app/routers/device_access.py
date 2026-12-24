@@ -48,6 +48,7 @@ from app.schemas.schemas import (
     NasManagementOut,
     NasManagementRowWarning,
     ServiceAccountOut,
+    check_https_model,
 )
 from app.services import ansible_engine
 from app.services.audit import log_audit
@@ -413,6 +414,7 @@ MANAGEMENT_COLUMNS = (
         (NasManagement.port.is_not(None), cast(NasManagement.port, String(5))),
         (NasManagement.protocol == "telnet", "23"),
         (NasManagement.protocol == "ssh", "22"),
+        (NasManagement.protocol == "https", "443"),
     ),
     CredentialProfile.name,
 )
@@ -437,6 +439,13 @@ def _search(q: str):
 async def _one(db: AsyncSession, nas_id: int) -> NasManagementOut:
     row = (await db.execute(_joined().where(Nas.id == nas_id))).first()
     return _mgmt_out(*row)
+
+
+def _check_https(protocol: str, model: str) -> None:
+    try:
+        check_https_model(protocol, model)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 async def _check_profile(db: AsyncSession, profile_id: Optional[int]) -> None:
@@ -591,6 +600,10 @@ async def bulk_assign(
             status_code=422,
             detail=f"{len(missing)} {'NAS of the category' if body.nas_ids is None else 'of the NAS'} have no management data: vendor and model are required",
         )
+    for mgmt in existing.values():
+        _check_https(fields.get("protocol", mgmt.protocol), fields.get("model", mgmt.model))
+    if missing:
+        _check_https(fields.get("protocol", "ssh"), fields["model"])
     now = naive_utc()
     for nas_id in nas_ids:
         mgmt = existing.get(nas_id)
@@ -625,8 +638,8 @@ async def bulk_assign(
 def _csv_row(row: dict[str, str], profiles: dict[str, int]) -> dict:
     """Validated management fields of one CSV row; raises ValueError."""
     protocol = (row.get("protocol") or "ssh").lower()
-    if protocol not in ("ssh", "telnet"):
-        raise ValueError("protocol must be ssh or telnet")
+    if protocol not in ("ssh", "telnet", "https"):
+        raise ValueError("protocol must be ssh, telnet or https")
     port = row.get("port") or None
     if port is not None:
         if not port.isdigit():

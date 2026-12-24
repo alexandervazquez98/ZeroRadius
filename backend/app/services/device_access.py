@@ -19,7 +19,7 @@ from app.schemas.schemas import is_password_attribute
 from app.services.audit import log_audit
 from app.services.vault import get_vault
 
-DEFAULT_PORTS = {"ssh": 22, "telnet": 23}
+DEFAULT_PORTS = {"ssh": 22, "telnet": 23, "https": 443}
 SOURCE_RADIUS = "radius"
 # Only RADIUS users in this group can be used by a credential profile (#303).
 # Must match frontend/src/constants/serviceAccounts.js.
