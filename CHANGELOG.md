@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.25.0] - 2026-12-24
+
 > **Upgrade note:** migration `d0123f5` adds the table `config_originals`, and
 > `radius-oxidized` is recreated to load the new model. Each Cambium ePMP radio
 > makes one commit with its whole file changed.
