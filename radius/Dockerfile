@@ -44,7 +44,7 @@ COPY linelog /etc/raddb/mods-available/linelog
 RUN cd /etc/raddb/mods-enabled && \
     ln -sf ../mods-available/linelog linelog
 
-# Custom dictionaries (uploaded via API) are loaded at runtime by the entrypoint.
+# Custom dictionaries (panel and release files) are prepared at runtime by dictionaries.pl.
 # No hardcoded includes — all vendor dictionaries are removed below.
 
 # COMPLETELY REMOVE all vendor dictionary files from the image
@@ -192,6 +192,10 @@ COPY heartbeat.sh /usr/local/lib/zr/heartbeat.sh
 # Image version reported in the heartbeat (#249); bumped by the release script.
 COPY VERSION /usr/local/lib/zr/VERSION
 RUN sed -i 's/\r$//' /usr/local/lib/zr/heartbeat.sh && chmod +x /usr/local/lib/zr/heartbeat.sh
+
+# Dictionaries of the node, from its files and its local database (#378)
+COPY dictionaries.pl /usr/local/lib/zr/dictionaries.pl
+RUN sed -i 's/\r$//' /usr/local/lib/zr/dictionaries.pl && chmod +x /usr/local/lib/zr/dictionaries.pl
 
 # Database topology per node role (#154), sourced by the entrypoint
 COPY node-db.sh /usr/local/lib/zr/node-db.sh

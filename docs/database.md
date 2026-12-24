@@ -70,6 +70,7 @@ migrate via Alembic if extensions are needed.
 | `circuits` | `app/models/models.py` | CIR profile + assignment model; attributes `name`, `bandwidth_down`, `bandwidth_up`, `nas_ip`, `cir_id` | v1.3 (e614aec) |
 | `device_registry` | `app/models/models.py` | MAC-based device catalog; supports bulk CSV import; category_id derived | v1.2 / v1.3 |
 | `syslog_events` | `app/models/models.py` | Parsed syslog messages ingested by the `radius-syslog` container | v1.3 |
+| `radius_dictionaries` | `app/models/models.py` | Dictionaries changed in the panel, for every node; `content` NULL removes one ([dictionaries](modules/dictionaries.md)) | v1.26 |
 
 > **Naming note:** The historical name `user_nas_privilege_map` was renamed
 > via migration `c0123d4_rename_user_nas_privilege_map.py`. Documentation

@@ -20,7 +20,7 @@ from sqlalchemy import (
     text,
     event,
 )
-from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMBLOB, MEDIUMTEXT
+from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMBLOB, MEDIUMTEXT, VARCHAR as MYSQLVARCHAR
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import func
 from sqlalchemy.schema import FetchedValue
@@ -649,6 +649,29 @@ class NodeHeartbeat(Base):
     # Backups of the node (#335), parsed by services/node_backup.py; NULL when it
     # takes none or predates the report.
     backup_report: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # Dictionaries in use by the node (#378), "<fingerprint>:<ok|kept|failed>",
+    # read by services/node_status.py; NULL for nodes that predate it.
+    dictionary_report: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+
+# Dictionaries changed in the panel (#378). They win over the files of the
+# release; content NULL removes one. See services/dictionary_store.py.
+class RadiusDictionary(Base):
+    __tablename__ = "radius_dictionaries"
+
+    filename: Mapped[str] = mapped_column(
+        String(255).with_variant(
+            MYSQLVARCHAR(255, charset="utf8mb4", collation="utf8mb4_bin"), "mysql"
+        ),
+        primary_key=True,
+    )
+    content: Mapped[Optional[str]] = mapped_column(
+        Text().with_variant(MEDIUMTEXT(charset="utf8mb4"), "mysql"), nullable=True
+    )
+    # UTC
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
 
 
 # HA replication-lag beacon (#158): the primary's backend rewrites row 1 every

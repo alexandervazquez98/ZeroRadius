@@ -18,6 +18,9 @@
 #                       1:<full ok>:<last full>:<size>:<binlogs ok>:<last copy>:<free bytes>
 #                       All zeros after the 1 when no run was recorded; left out
 #                       on a node that takes no backups
+#   Filter-Id           dictionaries in use (#378), "<fingerprint>:<state>" with
+#                       state ok | kept | failed; left out when the report file is
+#                       missing or malformed
 #
 # Environment:
 #   HEARTBEAT_SECRET     shared secret of the local `heartbeat` client (required;
@@ -35,6 +38,8 @@
 #                        `replica-backup`: this node takes backups
 #   HEARTBEAT_BACKUP_FILE  backup report (default /var/lib/zr-backup/report,
 #                        written by scripts/backup/zr-backup.sh)
+#   HEARTBEAT_DICTIONARY_FILE  dictionary report (default
+#                        /var/lib/zr-dictionaries/report, from dictionaries.pl)
 # Test hooks: HEARTBEAT_BUFFER_DIR, HEARTBEAT_ITERATIONS (stop after N sends),
 # HEARTBEAT_START_DELAY (seconds before the first send, default 10).
 #
@@ -134,12 +139,21 @@ hb_backup() {
     fi
 }
 
+# Prints the report of dictionaries.pl when it is well formed, else nothing.
+hb_dictionaries() {
+    d=$(head -n 1 "${HEARTBEAT_DICTIONARY_FILE:-/var/lib/zr-dictionaries/report}" 2>/dev/null | tr -d '\r')
+    if printf '%s\n' "$d" | grep -Eq '^[0-9a-f]{16}:(ok|kept|failed)$'; then
+        echo "$d"
+    fi
+}
+
 hb_once() {
     backlog=$(hb_backlog)
     status=$(hb_status)
     version=$(hb_version)
     update=$(hb_update)
     backup=$(hb_backup)
+    dictionaries=$(hb_dictionaries)
     {
         printf 'Acct-Status-Type = Interim-Update\n'
         printf 'Acct-Session-Id = "heartbeat"\n'
@@ -150,6 +164,7 @@ hb_once() {
         [ -n "$version" ] && printf 'Acct-Multi-Session-Id = "%s"\n' "$version"
         [ -n "$update" ] && printf 'Called-Station-Id = "%s"\n' "$update"
         [ -n "$backup" ] && printf 'Calling-Station-Id = "%s"\n' "$backup"
+        [ -n "$dictionaries" ] && printf 'Filter-Id = "%s"\n' "$dictionaries"
         printf 'Message-Authenticator = 0x00\n'
     } | radclient -t 3 -r 1 "127.0.0.1:${HEARTBEAT_PORT:-18122}" acct "$HEARTBEAT_SECRET" >/dev/null 2>&1
 }

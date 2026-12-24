@@ -272,3 +272,58 @@ def test_no_drift_check_when_two_primaries_report():
     )
     assert nodes["radius-c"]["status"] == "green"
     assert not any("differs" in r for r in nodes["radius-b"]["reasons"])
+
+
+# ----------------------------------------------------------- dictionaries ---
+
+
+def _with_dictionaries(report, **kw):
+    r = row(**kw)
+    r.dictionary_report = report
+    return r
+
+
+def _pair(primary, replica, changed_at=None, versions=("1.26.0", "1.26.0")):
+    nodes = node_status.build_nodes(
+        [
+            _with_dictionaries(primary, version=versions[0]),
+            _with_dictionaries(replica, name="radius-b", role="replica", version=versions[1]),
+        ],
+        now=NOW,
+        dictionaries_changed_at=changed_at,
+    )
+    return nodes
+
+
+A, B = "a" * 16, "b" * 16
+DIFFER = ["dictionaries differ from the primary"]
+
+
+def test_replica_with_other_dictionaries_is_yellow():
+    primary, replica = _pair(f"{A}:ok", f"{B}:ok")
+    assert primary["status"] == "green"
+    assert (replica["status"], replica["reasons"]) == ("yellow", DIFFER)
+
+
+def test_same_or_unknown_dictionaries_are_not_flagged():
+    for reports in ((f"{A}:ok", f"{A}:ok"), (f"{A}:ok", None), (None, f"{B}:ok")):
+        assert [n["status"] for n in _pair(*reports)] == ["green", "green"]
+
+
+def test_a_recent_change_gives_the_replica_time_to_apply_it():
+    late = NOW - timedelta(minutes=6)
+    recent = NOW - timedelta(minutes=4)
+    assert _pair(f"{A}:ok", f"{B}:ok", changed_at=recent)[1]["status"] == "green"
+    assert _pair(f"{A}:ok", f"{B}:ok", changed_at=late)[1]["reasons"] == DIFFER
+
+
+def test_another_version_explains_other_dictionaries():
+    replica = _pair(f"{A}:ok", f"{B}:ok", versions=("1.27.0", "1.26.0"))[1]
+    assert replica["reasons"] == ["version 1.26.0 differs from primary 1.27.0"]
+
+
+@pytest.mark.parametrize("state", ["kept", "failed"])
+def test_dictionaries_that_do_not_load_are_yellow_on_any_node(state):
+    node = one(_with_dictionaries(f"{A}:{state}"))
+    assert node["status"] == "yellow"
+    assert node["reasons"] == ["the current dictionaries do not load: see the radius-server log"]

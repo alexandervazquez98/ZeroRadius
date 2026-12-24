@@ -213,13 +213,16 @@ class TestDictionaryWriteRoles:
 
     @pytest.fixture
     def fake_dicts(self, monkeypatch):
-        from unittest.mock import MagicMock
+        from unittest.mock import AsyncMock, MagicMock
         import app.routers.dictionary as router
 
         svc = MagicMock()
         svc.validate_and_save.return_value = {"filename": "dictionary.a", "conversions": 0}
         svc.write_content.return_value = {"conversions": 0}
         reload = MagicMock()
+        store = MagicMock()
+        store.refresh = store.save = store.remove = AsyncMock()
+        monkeypatch.setattr(router, "dictionary_store", store)
         monkeypatch.setattr(router, "dictionary_service", svc)
         monkeypatch.setattr(router, "_reload_radius", reload)
         return svc, reload

@@ -45,7 +45,7 @@ services:
       NODE_NAME: node-1
       RADIUS_STATUS_SECRET: status-test-secret
     volumes:
-      - ./backend/dictionaries:/etc/raddb/custom_dictionaries
+      - ./backend/dictionaries:/etc/raddb/custom_dictionaries:ro
       - ./radius/sql:/etc/raddb/mods-available/sql
       - ./radius/clients.conf:/etc/raddb/clients.conf
       - ./radius/default.conf:/etc/freeradius/sites-enabled/default
