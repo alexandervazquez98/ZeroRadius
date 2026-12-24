@@ -15,6 +15,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.24.0] - 2026-12-24
 
+Back up a NAS on demand, and keep the configuration each NAS had before and after
+a change, with a link to the diff.
+
+> **Upgrade note:** migration `c0123f4` adds the table `change_checkpoints`.
+> `radius-oxidized` is recreated to use the new report script; if it was not (the
+> `netdevops` profile is not in `.env`), checkpoints fail with a message that asks
+> to restart it. `radius-server` is recreated on every node because its image
+> carries the version. Primary first, then replicas:
+> `scripts/deploy/deploy.sh v1.24.0`. Existing change records show **Without
+> checkpoint**; nothing is blocked. Rollback: automatic by the script, or the
+> `rollback-v<previous>` images after `alembic downgrade a0123f2`, which deletes
+> the checkpoints.
+
 ### Added
 
 - **Back up a NAS on demand** ([#357](https://github.com/alexandervazquez98/ZeroRadius/issues/357)): admins and superadmins can select **Back up now** on the Config Backup page. The row shows the request until its result arrives. Each request is audited.
