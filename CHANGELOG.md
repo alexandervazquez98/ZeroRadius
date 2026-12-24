@@ -14,11 +14,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 > **Upgrade note:** migration `d0123f5` adds the table `config_originals`, and
 > `radius-oxidized` is recreated to load the new model. Each Cambium ePMP radio
 > makes one commit with its whole file changed.
+>
+> The dictionary `Cambium_450i` changes, and `radius-server` reads it when it
+> starts. **If you assign bandwidth limits to PMP 450 subscriber modules, review
+> those groups first:** limits that did not work until now start to apply. If you
+> uploaded another dictionary that defines `Cambium-Canopy-*` attributes, delete it
+> before the update: with a different number for the same name, `radius-server` may
+> not start.
 
 ### Added
 
 - **Encrypted originals of Cambium ePMP radios** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): the configuration is also kept as the radio exported it, encrypted with the vault key, to restore it. The last 10 versions per NAS are kept. Admins and superadmins download one from the configuration history with a reason, which is audited. They are encrypted again when the vault key is replaced. Migration `d0123f5` adds one table.
 - **Backups of Cambium ePMP radios over HTTPS** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): NAS management has the protocol `https` for the model `cambiumepmp`, which exports the configuration from the web interface. It is the way to use a RADIUS account: the radio does not accept one over SSH.
+
+### Fixed
+
+- **Numbers of the Cambium PMP 450 RADIUS attributes** ([#373](https://github.com/alexandervazquez98/ZeroRadius/issues/373)): 11 attributes of the dictionary had the number of another setting, so a bandwidth limit reached the subscriber module as a VLAN setting, such as the management VLAN. They now have the numbers of the manufacturer's guide. Administrator logins were not affected.
+- **Users with a bandwidth profile were rejected** ([#373](https://github.com/alexandervazquez98/ZeroRadius/issues/373)): the profiles use the names `Cambium-Canopy-*`, which the dictionary did not define. It now defines both names, so stored groups with either one work.
 
 ### Security
 
