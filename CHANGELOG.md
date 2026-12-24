@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Config backup errors:** a prompt that is not recognized no longer looks like a
   login failure. The error says that the login worked and shows the end of the
   text the device sent (#381).
+- **RADIUS protocol tests run again:** two seeds wrote to a table renamed long ago, the basic users had no seed, and one test sent an old NAS address. Only the tests change. A unit test in CI now checks that the seeds match the schema.
 
 ---
 

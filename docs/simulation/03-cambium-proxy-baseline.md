@@ -3,7 +3,6 @@ goal: Validate that the `Calling-Station-Id` (MAC) is the discriminator between 
 audience: agent + human
 prerequisites:
   - Stack healthy
-  - `radius-tests/fixtures/seed_mac_priority.sql` applied
   - Both `ap_admin` and `proxied_sm` users seeded, sharing the same NAS-IP
 inputs:
   - One NAS row with `nasname = 192.168.10.50`
@@ -20,23 +19,21 @@ backout: drops the seeded rows
 > README. Same NAS-IP for an admin's direct login and a downstream SM's
 > proxied login — the `Calling-Station-Id` (MAC) is the discriminator.
 
-## 1. Apply the seed
+> The automated version of this scenario is `radius-tests/test_radius_mac_priority.py`
+> with the seed `seed_cambium_proxy_baseline.sql`, which uses its own users.
+
+## 1. Create the users and groups
 
 ```bash
-docker exec -i radius-db mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" \
-    < radius-tests/fixtures/seed_mac_priority.sql
+docker exec -i radius-db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' <<'SQL'
+INSERT INTO radcheck (username, attribute, op, value) VALUES
+  ('ap_admin', 'Cleartext-Password', ':=', 'adminpass!'),
+  ('proxied_sm', 'Cleartext-Password', ':=', 'smpass!');
+INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES
+  ('DirectAdmin', 'Reply-Message', ':=', 'Admin'),
+  ('SMReader', 'Reply-Message', ':=', 'Reader');
+SQL
 ```
-
-Verify the fixture is in place:
-
-```bash
-docker exec radius-db mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" -e "
-  SELECT username, groupname FROM radusergroup
-  WHERE username IN ('ap_admin', 'proxied_sm');
-"
-```
-
-**Expected:** two rows.
 
 ## 2. NAS
 

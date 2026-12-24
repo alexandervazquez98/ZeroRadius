@@ -17,7 +17,7 @@ test controls the request signature and verifies the reply HMAC
 byte-for-byte, independent of pyrad's Message-Authenticator support.
 
 Seed: `radius-tests/fixtures/seed_huntgroup_enforcement.sql`
-(`juan.perez` / `testpassword`, accepted from NAS-IP 192.168.1.10).
+(`juan.perez` / `testpassword`, accepted from NAS-IP 192.0.2.10).
 """
 
 import hashlib
@@ -132,14 +132,14 @@ def _assert_valid_message_authenticator(reply: bytes, request_authenticator: byt
 
 class TestMessageAuthenticatorEcho:
     def test_signed_request_gets_signed_access_accept(self, skip_if_no_radius):
-        req_auth, reply = _send("juan.perez", "testpassword", "192.168.1.10", sign=True)
+        req_auth, reply = _send("juan.perez", "testpassword", "192.0.2.10", sign=True)
 
         assert reply[0] == ACCESS_ACCEPT, f"expected Access-Accept, got code {reply[0]}"
         _assert_response_authenticator(reply, req_auth)
         _assert_valid_message_authenticator(reply, req_auth)
 
     def test_signed_request_gets_signed_access_reject(self, skip_if_no_radius):
-        req_auth, reply = _send("juan.perez", "wrong-password", "192.168.1.10", sign=True)
+        req_auth, reply = _send("juan.perez", "wrong-password", "192.0.2.10", sign=True)
 
         assert reply[0] == ACCESS_REJECT, f"expected Access-Reject, got code {reply[0]}"
         _assert_response_authenticator(reply, req_auth)
@@ -147,7 +147,7 @@ class TestMessageAuthenticatorEcho:
 
     def test_unsigned_request_gets_unsigned_reply(self, skip_if_no_radius):
         """Previous behavior (Cisco IOS PAP): no Message-Authenticator added."""
-        req_auth, reply = _send("juan.perez", "testpassword", "192.168.1.10", sign=False)
+        req_auth, reply = _send("juan.perez", "testpassword", "192.0.2.10", sign=False)
 
         assert reply[0] == ACCESS_ACCEPT, f"expected Access-Accept, got code {reply[0]}"
         _assert_response_authenticator(reply, req_auth)
