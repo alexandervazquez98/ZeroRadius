@@ -138,7 +138,7 @@ def parse_reply_attributes(reply) -> dict[str, list[str]]:
         if isinstance(values, (list, tuple)):
             normalized_values: list[str] = []
             for value in values:
-                if normalized_key.startswith("Cambium-Canopy-") and isinstance(
+                if "Cambium-Canopy-" in normalized_key and isinstance(
                     value, (bytes, bytearray)
                 ):
                     normalized_values.append(
@@ -148,7 +148,7 @@ def parse_reply_attributes(reply) -> dict[str, list[str]]:
                     normalized_values.append(str(value))
             parsed[normalized_key] = normalized_values
         else:
-            if normalized_key.startswith("Cambium-Canopy-") and isinstance(
+            if "Cambium-Canopy-" in normalized_key and isinstance(
                 values, (bytes, bytearray)
             ):
                 parsed[normalized_key] = [

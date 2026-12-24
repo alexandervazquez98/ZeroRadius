@@ -204,6 +204,10 @@ python -m pytest -v -m radius
 This avoids false positives when FreeRADIUS responds but isn't running
 `nas_based_authorization`.
 
+**Seeds:** every file in `radius-tests/fixtures/` plus
+`seed_cambium_proxy_baseline.sql` (root). Load them before running the tests; see
+[`radius-tests/README.md`](../radius-tests/README.md#load-the-seeds).
+
 **Test files:**
 
 ```

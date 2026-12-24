@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **RADIUS protocol tests run again:** two seeds wrote to a table renamed long ago, the basic users had no seed, and one test sent an old NAS address. Only the tests change. A unit test in CI now checks that the seeds match the schema.
+
 ---
 
 ## [v1.25.0] - 2026-12-24
