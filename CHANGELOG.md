@@ -11,16 +11,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-> **Upgrade note:** migration `d0123f5` adds the table `config_originals`, and
-> `radius-oxidized` is recreated to load the new model. Each Cambium ePMP radio
+---
+
+## [v1.25.0] - 2026-12-24
+
+Complete, encrypted backups of Cambium ePMP radios, bandwidth limits that work on
+Cambium PMP 450, and a warning when a service account is used outside a job.
+
+> **Before updating:**
+>
+> - **Bandwidth limits on PMP 450 subscriber modules:** review the groups that
+>   have them. Limits that did not work until now start to apply.
+> - **Other Cambium dictionaries:** if you uploaded one that defines
+>   `Cambium-Canopy-*` attributes, delete it. With a different number for the same
+>   name, `radius-server` may not start.
+>
+> **Upgrade note:** migration `d0123f5` adds the table `config_originals`.
+> `radius-oxidized` is recreated to load the new ePMP model, and `radius-server` on
+> every node, which also loads the corrected dictionary. Primary first, then
+> replicas: `scripts/deploy/deploy.sh v1.25.0`. The first backup of each ePMP radio
 > makes one commit with its whole file changed.
 >
-> The dictionary `Cambium_450i` changes, and `radius-server` reads it when it
-> starts. **If you assign bandwidth limits to PMP 450 subscriber modules, review
-> those groups first:** limits that did not work until now start to apply. If you
-> uploaded another dictionary that defines `Cambium-Canopy-*` attributes, delete it
-> before the update: with a different number for the same name, `radius-server` may
-> not start.
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade c0123f4`, which deletes the encrypted originals. If you
+> already set a NAS to the protocol `https`, change it to `ssh` first: the previous
+> version does not know it, and the backups of every NAS would stop.
 
 ### Added
 
