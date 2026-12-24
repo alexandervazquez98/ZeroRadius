@@ -34,6 +34,11 @@ def assert_no_secret(resp) -> None:
         assert secret not in resp.text
 
 
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    limiter.reset()  # the bulk endpoints take 10 requests per minute
+
+
 @pytest.fixture
 async def maker(test_engine):
     m = async_sessionmaker(bind=test_engine, class_=AsyncSession, expire_on_commit=False)
@@ -406,6 +411,57 @@ async def test_put_validates_fields(async_client, admin_token, maker, enabled, b
     assert resp.status_code == 422
 
 
+HTTPS_ERROR = "https is only supported by the models: cambiumepmp"
+
+
+async def test_https_is_accepted_only_for_the_models_that_support_it(async_client, admin_token, maker, enabled):
+    nas_id = await make_nas(maker, "192.0.2.63")
+    body = {"vendor": "cambium", "model": "cambiumepmp", "protocol": "https", "backup_enabled": False}
+
+    ok = await async_client.put(f"/device-access/nas/{nas_id}", json=body, headers=auth(admin_token))
+    refused = await async_client.put(f"/device-access/nas/{nas_id}", json={**body, "model": "ios"},
+                                     headers=auth(admin_token))
+    found = await async_client.get("/device-access/nas", params={"q": "443"}, headers=auth(admin_token))
+
+    assert ok.status_code == 200, ok.text
+    assert (ok.json()["protocol"], ok.json()["effective_port"]) == ("https", 443)
+    assert refused.status_code == 422
+    assert HTTPS_ERROR in refused.text
+    assert found.json()["total"] == 1
+
+
+@pytest.mark.parametrize("change", [{"protocol": "https"}, {"model": "ios"}])
+async def test_bulk_never_leaves_https_on_another_model(async_client, admin_token, maker, enabled, change):
+    epmp, other = await make_nas(maker, "192.0.2.64"), await make_nas(maker, "192.0.2.65")
+    for nas_id, model, protocol in ((epmp, "cambiumepmp", "https"), (other, "routeros", "ssh")):
+        await async_client.put(f"/device-access/nas/{nas_id}", headers=auth(admin_token), json={
+            "vendor": "x", "model": model, "protocol": protocol, "backup_enabled": False})
+
+    resp = await async_client.post("/device-access/nas/bulk", json={"nas_ids": [epmp, other], **change},
+                                   headers=auth(admin_token))
+
+    assert resp.status_code == 422
+    assert HTTPS_ERROR in resp.json()["detail"]
+    async with maker() as db:
+        assert [(m.model, m.protocol) for m in (await db.get(NasManagement, epmp), await db.get(NasManagement, other))
+                ] == [("cambiumepmp", "https"), ("routeros", "ssh")]
+
+
+async def test_bulk_and_csv_accept_https(async_client, admin_token, maker, enabled):
+    a, b = await make_nas(maker, "192.0.2.66"), await make_nas(maker, "192.0.2.67")
+
+    bulk = await async_client.post("/device-access/nas/bulk", headers=auth(admin_token), json={
+        "nas_ids": [a], "vendor": "cambium", "model": "cambiumepmp", "protocol": "https"})
+    sheet = await post_csv(async_client, admin_token, "nasname;vendor;model;mgmt_ip;protocol;port;credential_profile;"
+                           "backup_enabled\n192.0.2.67;cambium;cambiumepmp;;https;;;no\n192.0.2.66;cisco;ios;;https;;;no\n")
+
+    assert bulk.status_code == 200, bulk.text
+    assert (sheet.json()["created"], sheet.json()["updated"]) == (1, 0)
+    assert [(e["row"], HTTPS_ERROR in e["error"]) for e in sheet.json()["errors"]] == [(2, True)]
+    async with maker() as db:
+        assert {(await db.get(NasManagement, i)).protocol for i in (a, b)} == {"https"}
+
+
 async def test_put_unknown_nas_or_profile(async_client, admin_token, maker, enabled):
     nas_id = await make_nas(maker, "192.0.2.64")
     body = {"vendor": "cisco", "model": "ios", "protocol": "ssh", "backup_enabled": False}
@@ -660,7 +716,7 @@ async def test_bulk_csv_dry_run_changes_nothing(async_client, admin_token, super
     assert [(e["row"], e["error"]) for e in body["errors"]] == [
         (3, "NAS not found"),
         (4, "duplicate nasname in file"),
-        (5, "protocol must be ssh or telnet"),
+        (5, "protocol must be ssh, telnet or https"),
         (6, "Unknown credential profile: nope"),
     ]
     async with maker() as db:

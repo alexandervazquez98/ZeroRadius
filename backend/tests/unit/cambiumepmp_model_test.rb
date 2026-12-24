@@ -23,10 +23,16 @@ module Oxidized
         what.is_a?(Symbol) ? blocks[what] << block : blocks[:cmd] << [what, block]
       end
 
-      def cfg(*); end
+      def cfgs
+        @cfgs ||= {}
+      end
+
+      def cfg(input, &block)
+        cfgs[input] = block
+      end
     end
 
-    Node = Struct.new(:name)
+    Node = Struct.new(:name, :ip, :auth, :model)
     Logger = Struct.new(:lines) do
       def warn(text)
         lines << text
@@ -135,6 +141,15 @@ class CambiumEPMPTest < Minitest::Test
     assert_equal '<secret hidden>', stored_props('userPin' => 1234)['userPin']
   end
 
+  # Names seen in a real ePMP export.
+  def test_the_local_accounts_and_the_web_certificate_are_hidden
+    accounts = [{ 'cambiumSysAccountsName' => 'admin', 'cambiumSysAccountsHash' => '$1$leak' }]
+    props = stored_props('cambiumSysAccountsTable' => accounts, 'uhttpdMainPem' => 'leak')
+    assert_equal [{ 'cambiumSysAccountsName' => 'admin', 'cambiumSysAccountsHash' => '<secret hidden>' }],
+                 props['cambiumSysAccountsTable']
+    assert_equal '<secret hidden>', props['uhttpdMainPem']
+  end
+
   def test_other_settings_are_kept
     props = { 'watchdogPingInterval' => '5', 'snmpv3UserAuthMethod' => 'md5', 'systemName' => 'x', 'txPower' => '20' }
     assert_equal props, stored_props(props)
@@ -149,7 +164,7 @@ class CambiumEPMPTest < Minitest::Test
   end
 
   def test_invalid_text_does_not_stop_the_backup
-    stored = CambiumEPMP.new.run(session('{"name": "x\\udc00y", "a\\udc00": 1, "psk": "leak"}'))
+    stored = CambiumEPMP.new.run(session('{"device_props": {"name": "x\\udc00y", "a\\udc00": 1, "psk": "leak"}}'))
     refute_includes stored, 'leak'
   end
 
@@ -187,12 +202,85 @@ class CambiumEPMPTest < Minitest::Test
   end
 
   def test_an_incomplete_configuration_fails_and_is_not_stored
-    ['', '{}', CONFIG[0..-40], 'Permission denied'].each do |bad|
+    ['', '{}', '{"error": "busy"}', CONFIG[0..-40], 'Permission denied'].each do |bad|
       error = assert_raises(RuntimeError) { CambiumEPMP.new.run(session(bad)) }
       SECRETS.each { |s| refute_includes error.full_message(highlight: false), s }
       assert_nil error.cause
     end
     assert_empty @requests
+  end
+
+  # The web interface of the radio, over plain HTTP.
+  def with_radio(login: '{"stok": "abc123", "userRole": "admin"}', export: [200, CONFIG])
+    seen = []
+    server = TCPServer.new('127.0.0.1', 0)
+    thread = Thread.new do
+      loop do
+        client = server.accept
+        until client.eof?
+          head = +''
+          head << client.readline until head.end_with?("\r\n\r\n")
+          body = client.read(head[/^content-length: (\d+)/i, 1].to_i)
+          seen << [head, body]
+          status, answer = head =~ %r{\APOST /cgi-bin/luci } ? [200, login] : (head.include?('config_export') ? export : [200, ''])
+          cookies = "Set-Cookie: sysauth=c1; path=/\r\nSet-Cookie: other=c2; path=/\r\n"
+          client.write("HTTP/1.1 #{status} X\r\n#{cookies}Content-Length: #{answer.bytesize}\r\n\r\n#{answer}")
+        end
+        client.close
+      end
+    end
+    yield server.addr[1], seen
+  ensure
+    thread&.kill
+    server&.close
+  end
+
+  AUTH = { username: 'zr user', password: 'p&ss=1' }.freeze
+
+  def test_the_configuration_is_exported_over_https
+    with_radio do |port, seen|
+      assert_equal CONFIG.b, CambiumEPMP.new.web_export('127.0.0.1', port, AUTH, tls: false).b
+      login, export, logout = seen
+      assert_equal 'username=zr+user&password=p%26ss%3D1', login[1]
+      assert_match %r{\APOST /cgi-bin/luci/;stok=abc123/admin/config_export }, export[0]
+      assert_match(/^cookie: sysauth=c1; other=c2\r$/i, export[0])
+      assert_equal 'opts=json', export[1]
+      assert_match %r{\APOST /cgi-bin/luci/;stok=abc123/admin/logout }, logout[0]
+    end
+  end
+
+  def test_a_refused_web_login_fails_without_exporting
+    ['{"msg": "auth_failed"}', '<html>login p&ss=1</html>', '{"stok": "../x"}', '[]'].each do |answer|
+      with_radio(login: answer) do |port, seen|
+        error = assert_raises(RuntimeError) { CambiumEPMP.new.web_export('127.0.0.1', port, AUTH, tls: false) }
+        assert_equal 'The radio refused the web login', error.message
+        assert_nil error.cause
+        assert_equal 1, seen.size
+      end
+    end
+  end
+
+  def test_a_failed_export_fails_and_logs_out
+    with_radio(export: [500, 'secret-body']) do |port, seen|
+      error = assert_raises(RuntimeError) { CambiumEPMP.new.web_export('127.0.0.1', port, AUTH, tls: false) }
+      assert_equal 'The radio answered 500 to the configuration export', error.message
+      assert_includes seen.last[0], '/admin/logout'
+    end
+  end
+
+  # Oxidized runs the cfg block in its HTTP input, then input.cmd.
+  def test_the_http_input_uses_the_export
+    calls = []
+    model = CambiumEPMP.new
+    model.define_singleton_method(:web_export) { |*args| calls << args; 'exported' }
+    [[nil, 443], [8443, 8443]].each do |configured, used|
+      input = Object.new
+      input.instance_variable_set(:@node, Oxidized::Model::Node.new('nas-7', '192.0.2.7', AUTH, model))
+      input.define_singleton_method(:vars) { |name| name == :https_port ? configured : nil }
+      input.instance_exec(&CambiumEPMP.cfgs[:http])
+      assert_equal 'exported', input.cmd('config show json')
+      assert_equal ['192.0.2.7', used, AUTH], calls.last
+    end
   end
 
   def test_the_prompt_is_not_found_inside_the_configuration

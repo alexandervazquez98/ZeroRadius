@@ -108,7 +108,7 @@ async def oxidized_nodes(response: Response, db: AsyncSession = Depends(get_db))
             "name": oxidized.node_name(nas.id),
             "ip": ip,
             "model": mgmt.model,
-            "input": mgmt.protocol,
+            "input": "http" if mgmt.protocol == "https" else mgmt.protocol,
             "username": creds.username,
             "password": creds.password,
             f"{mgmt.protocol}_port": mgmt.port or DEFAULT_PORTS[mgmt.protocol],

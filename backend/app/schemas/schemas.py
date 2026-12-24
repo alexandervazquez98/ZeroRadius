@@ -1144,11 +1144,20 @@ def _normalize_model(v: object) -> object:
     return v.strip().lower() if isinstance(v, str) else v
 
 
+# Models whose backup can use the web interface of the device (#370).
+HTTPS_MODELS = ("cambiumepmp",)
+
+
+def check_https_model(protocol: str, model: str) -> None:
+    if protocol == "https" and model not in HTTPS_MODELS:
+        raise ValueError(f"https is only supported by the models: {', '.join(HTTPS_MODELS)}")
+
+
 class NasManagementIn(BaseModel):
     vendor: str = Field(..., min_length=1, max_length=32)
     model: str = Field(..., min_length=1, max_length=32)
     mgmt_ip: Optional[str] = None
-    protocol: Literal["ssh", "telnet"] = "ssh"
+    protocol: Literal["ssh", "telnet", "https"] = "ssh"
     port: Optional[int] = Field(None, ge=1, le=65535)
     credential_profile_id: Optional[int] = None
     backup_enabled: bool = False
@@ -1164,6 +1173,11 @@ class NasManagementIn(BaseModel):
             return str(ipaddress.ip_address(v.strip()))
         except ValueError:
             raise ValueError("mgmt_ip must be an IP address")
+
+    @model_validator(mode="after")
+    def _https_model(self):
+        check_https_model(self.protocol, self.model)
+        return self
 
 
 class NasManagementOut(BaseModel):
@@ -1202,7 +1216,7 @@ class NasManagementBulk(BaseModel):
     nas_ids: Optional[list[int]] = Field(None, min_length=1, max_length=5000)
     vendor: Optional[str] = Field(None, min_length=1, max_length=32)
     model: Optional[str] = Field(None, min_length=1, max_length=32)
-    protocol: Optional[Literal["ssh", "telnet"]] = None
+    protocol: Optional[Literal["ssh", "telnet", "https"]] = None
     port: Optional[int] = Field(None, ge=1, le=65535)
     credential_profile_id: Optional[int] = None
     backup_enabled: Optional[bool] = None

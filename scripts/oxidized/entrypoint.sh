@@ -114,6 +114,7 @@ source:
       enable: enable
       ssh_port: ssh_port
       telnet_port: telnet_port
+      https_port: https_port
     headers:
       X-ZR-Oxidized-Token: "${OXIDIZED_API_TOKEN}"
 hooks:

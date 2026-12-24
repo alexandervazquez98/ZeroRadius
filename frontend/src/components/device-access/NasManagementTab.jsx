@@ -65,7 +65,7 @@ function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
                     <Field id="na-ip" label="Management IP"><input id="na-ip" className={inputCls} placeholder={row.nasname} value={f.mgmt_ip} onChange={(e) => set('mgmt_ip', e.target.value)} /></Field>
                     <Field id="na-proto" label="Protocol">
                         <select id="na-proto" className={inputCls} value={f.protocol} onChange={(e) => set('protocol', e.target.value)}>
-                            <option value="ssh">SSH</option><option value="telnet">Telnet</option>
+                            <option value="ssh">SSH</option><option value="telnet">Telnet</option><option value="https">HTTPS (Cambium ePMP)</option>
                         </select>
                     </Field>
                     <Field id="na-port" label="Port"><input id="na-port" type="number" min="1" max="65535" className={inputCls} placeholder="Default" value={f.port} onChange={(e) => set('port', e.target.value)} /></Field>
@@ -168,7 +168,7 @@ function BulkPanel({ selected = [], categories, platforms, profiles, onDone, onE
                 <VendorModelFields idPrefix="bk" bulk vendor={b.vendor} model={b.model} platforms={platforms} onChange={(v) => setB((s) => ({ ...s, ...v }))} />
                 <Field id="bk-proto" label="Bulk protocol">
                     <select id="bk-proto" className={inputCls} value={b.protocol} onChange={(e) => set('protocol', e.target.value)}>
-                        <option value="">Unchanged</option><option value="ssh">SSH</option><option value="telnet">Telnet</option>
+                        <option value="">Unchanged</option><option value="ssh">SSH</option><option value="telnet">Telnet</option><option value="https">HTTPS (Cambium ePMP)</option>
                     </select>
                 </Field>
                 <Field id="bk-port" label="Bulk port"><input id="bk-port" type="number" className={inputCls} value={b.port} onChange={(e) => set('port', e.target.value)} /></Field>

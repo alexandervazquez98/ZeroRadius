@@ -861,7 +861,7 @@ class NasManagement(Base):
     model: Mapped[str] = mapped_column(String(32), nullable=False)
     # NULL: the address in nas.nasname.
     mgmt_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
-    # ssh | telnet
+    # ssh | telnet | https
     protocol: Mapped[str] = mapped_column(String(8), nullable=False, default="ssh")
     # NULL: the protocol's default port.
     port: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

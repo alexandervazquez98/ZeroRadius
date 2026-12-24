@@ -438,7 +438,7 @@ CREATE TABLE IF NOT EXISTS nas_management (
     vendor VARCHAR(32) NOT NULL,
     model VARCHAR(32) NOT NULL,             -- Oxidized model
     mgmt_ip VARCHAR(45) NULL,               -- NULL: address in nas.nasname
-    protocol VARCHAR(8) NOT NULL DEFAULT 'ssh',  -- ssh | telnet
+    protocol VARCHAR(8) NOT NULL DEFAULT 'ssh',  -- ssh | telnet | https
     port INT NULL,                          -- NULL: protocol default
     credential_profile_id INT NULL,
     backup_enabled TINYINT(1) NOT NULL DEFAULT 0,
