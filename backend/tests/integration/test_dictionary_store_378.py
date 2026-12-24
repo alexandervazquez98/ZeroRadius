@@ -3,6 +3,7 @@
 import pytest
 from sqlalchemy import delete, select
 
+from app.core.limiter import limiter
 from app.models.models import RadiusDictionary
 from app.services import dictionary_store as store
 from app.services.dictionary_loader import dictionary_service
@@ -11,7 +12,9 @@ CONTENT = "VENDOR Zrtest 64999\nBEGIN-VENDOR Zrtest\nATTRIBUTE Zr-Level 1 intege
 
 
 @pytest.fixture(autouse=True)
-async def _no_rows(test_db):
+async def _no_rows(test_db, monkeypatch):
+    # The panel allows 10 changes per minute; these tests make more.
+    monkeypatch.setattr(limiter, "enabled", False)
     await test_db.execute(delete(RadiusDictionary))
     await test_db.commit()
     yield
