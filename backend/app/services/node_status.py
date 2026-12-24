@@ -19,7 +19,7 @@ default with a warning):
 - yellow: the last dictionaries did not load on the node, so it uses the
   previous ones, or a node on the version of the primary uses other dictionaries
   (#378). After a change in the panel the difference is expected for
-  DICTIONARY_GRACE, while the replicas apply it;
+  DICTIONARY_GRACE plus one DICTIONARY_TURN per replica;
 - green otherwise.
 
 The backups of a node (#335) are reported apart in `backup`: they never change
@@ -46,8 +46,10 @@ logger = logging.getLogger(__name__)
 DEFAULT_STALE_SECONDS = 180
 DEFAULT_LAG_WARN_SECONDS = 60
 DEFAULT_BACKLOG_WARN = 100
-# Replica delay, check interval, replication lag and one heartbeat, with room.
-DICTIONARY_GRACE = timedelta(minutes=5)
+# Check interval, replication lag, restart and one heartbeat, with room; plus the
+# turn of each replica (radius/dictionaries.pl).
+DICTIONARY_GRACE = timedelta(minutes=4)
+DICTIONARY_TURN = timedelta(minutes=1)
 
 
 def _positive_int(name: str, default: int) -> int:
@@ -131,7 +133,9 @@ def build_nodes(
         primary_dictionaries, _ = _dictionaries(primary)
     dictionaries_settled = (
         dictionaries_changed_at is None
-        or now - _utc(dictionaries_changed_at) > DICTIONARY_GRACE
+        or now - _utc(dictionaries_changed_at)
+        > DICTIONARY_GRACE
+        + DICTIONARY_TURN * sum(row.node_role == "replica" for row in rows)
     )
     nodes = []
     for row, status, reasons in evaluated:

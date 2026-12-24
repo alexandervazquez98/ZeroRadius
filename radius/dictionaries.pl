@@ -23,8 +23,8 @@
 #   attempted   fingerprint of the last set of the database that was checked
 #
 # Settings: DICT_SYNC_INTERVAL (seconds, default 30) and DICT_REPLICA_DELAY
-# (default 60): a replica waits this long, plus up to 59 s that depend on its
-# name, so the nodes do not restart together.
+# (default 60): the first replica by name waits this long, the second one twice as
+# long, and so on, so the nodes do not restart together.
 
 use strict;
 use warnings;
@@ -94,15 +94,20 @@ sub write_dir {
     spew("$dir/$_", $set->{$_}) for sort keys %$set;
 }
 
-# Rows of the local database, or undef when it cannot be read. A database that
-# predates the table has no rows: this node then uses its own files.
-sub rows {
+# The local database, or undef when it cannot be reached.
+sub database {
     require DBI;
     my $dsn = sprintf 'DBI:mysql:database=%s;host=%s;port=%s;mysql_connect_timeout=5',
         $ENV{DB_NAME} || 'radius', $ENV{DB_HOST} || 'db', $ENV{DB_PORT} || 3306;
     my $dbh = DBI->connect($dsn, $ENV{DB_USER}, $ENV{DB_PASS}, { RaiseError => 0, PrintError => 0 });
-    return undef unless $dbh;
-    $dbh->do('SET NAMES utf8mb4');
+    $dbh->do('SET NAMES utf8mb4') if $dbh;
+    return $dbh;
+}
+
+# Rows of the local database, or undef when it cannot be read. A database that
+# predates the table has no rows: this node then uses its own files.
+sub rows {
+    my $dbh = database() or return undef;
     my $rows = $dbh->selectall_arrayref('SELECT filename, content FROM radius_dictionaries');
     my $error = $dbh->err || 0;
     $dbh->disconnect;
@@ -120,6 +125,20 @@ sub database_set {
         else                  { delete $set->{$name} }
     }
     return $set;
+}
+
+# Seconds this node waits before it applies a change: the primary none, and the
+# replicas one after another, by their order in node_heartbeats.
+sub turn {
+    return 0 if ($ENV{NODE_ROLE} || 'primary') ne 'replica';
+    my $delay = setting('DICT_REPLICA_DELAY', 60, 0);
+    my $dbh = $delay ? database() : undef;
+    return $delay unless $dbh;
+    my ($before) = $dbh->selectrow_array(
+        "SELECT COUNT(*) FROM node_heartbeats WHERE node_role = 'replica' AND node_name < ?",
+        undef, $ENV{NODE_NAME} || '');
+    $dbh->disconnect;
+    return $delay * (1 + ($before || 0));
 }
 
 sub fingerprint {
@@ -205,12 +224,7 @@ sub start {
 
 sub watch {
     my $interval = setting('DICT_SYNC_INTERVAL', 30, 1);
-    my $delay = 0;
-    if (($ENV{NODE_ROLE} || 'primary') eq 'replica') {
-        $delay = setting('DICT_REPLICA_DELAY', 60, 0);
-        $delay += hex(substr sha256_hex($ENV{NODE_NAME} || ''), 0, 6) % 60 if $delay;
-    }
-    my ($checked_at, $pending, $since) = (time, '', 0);
+    my ($checked_at, $pending, $since, $delay) = (time, '', 0, 0);
     while (1) {
         sleep $interval;
         my $wanted = eval { database_set() } or next;
@@ -225,7 +239,7 @@ sub watch {
         }
         next if $print eq (slurp("$STATE/attempted") // '') && time - $checked_at < $RETRY;
         if ($print ne $pending) {
-            ($pending, $since) = ($print, time);
+            ($pending, $since, $delay) = ($print, time, turn());
             print "dictionaries: they changed, applying in $delay s\n" if $delay;
         }
         next if time - $since < $delay;

@@ -40,15 +40,16 @@ dictionaries (`/dictionary/builtin/*`) and to recent FreeRADIUS log lines
 2. Replication carries the row to every replica.
 3. `radius/dictionaries.pl` runs in every `radius-server`. It compares the set of
    its **local** database with the one in use every `DICT_SYNC_INTERVAL` seconds.
-4. When it is different, a replica waits `DICT_REPLICA_DELAY` seconds plus up to
-   59 s that depend on its name, so the nodes do not restart together.
+4. When it is different, the replicas take turns by name: the first one waits
+   `DICT_REPLICA_DELAY` seconds, the second one twice as long, and so on. The nodes
+   do not restart together.
 5. It checks that FreeRADIUS loads the new set and then restarts `radius-server`.
    **A set that does not load restarts nothing:** the node keeps the previous one,
    writes the cause in the `radius-server` log and turns yellow on the Nodes page.
 
 A replica that was offline applies the change when it returns, and a new or
-promoted replica builds the same set. With the default settings a replica has the
-change in about three minutes.
+promoted replica builds the same set. With the default settings the first replica
+has the change in about two minutes, and each of the others one minute later.
 
 The restart of a node takes a few seconds; its devices use their other RADIUS
 server meanwhile.

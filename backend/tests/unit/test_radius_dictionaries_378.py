@@ -34,6 +34,11 @@ sub connect { return -e "$ENV{FAKE_DIR}/db_down" ? undef : bless {}, 'FakeDb' }
 package FakeDb;
 sub do { 1 }
 sub disconnect { 1 }
+sub selectrow_array {
+    my ($self, $sql, $attr, $name) = @_;
+    open my $fh, '<', "$ENV{FAKE_DIR}/replicas" or return 0;
+    return scalar grep { chomp; $_ lt $name } <$fh>;
+}
 sub err { return -e "$ENV{FAKE_DIR}/no_table" ? 1146 : 0 }
 sub selectall_arrayref {
     return undef if -e "$ENV{FAKE_DIR}/no_table";
@@ -257,12 +262,14 @@ def test_a_change_that_does_not_load_restarts_nothing_until_it_is_undone(node, w
     assert server.poll() is None
 
 
-def test_a_replica_waits_before_applying_a_change(node, watching):
+@pytest.mark.parametrize("name,turn", [("node-b", 40), ("node-c", 80), ("node-d", 120)])
+def test_the_replicas_take_turns(node, watching, name, turn):
+    (node.tmp / "fake" / "replicas").write_text("node-b\nnode-c\nnode-d\n")
     node.start()
-    # 1 s plus up to 59 s that depend on the name; this name adds more than 5.
-    server, _ = watching(NODE_ROLE="replica", DICT_REPLICA_DELAY="1", NODE_NAME="node-1")
+    server, watcher = watching(NODE_ROLE="replica", DICT_REPLICA_DELAY="40", NODE_NAME=name)
     (node.rows / "dictionary.epmp").write_text("epmp\n")
-    time.sleep(4)
+    assert watcher.stdout.readline() == f"dictionaries: they changed, applying in {turn} s\n"
+    time.sleep(1.5)
     assert server.poll() is None
 
 

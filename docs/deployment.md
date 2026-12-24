@@ -52,7 +52,7 @@ override is added when `NODE_ROLE=replica`.
 | `HEARTBEAT_INTERVAL` | Seconds between the node heartbeats each RADIUS node sends to the primary for the Nodes page (§6.7). Default `60`. | `radius/heartbeat.sh` |
 | `HEARTBEAT_PORT` | Loopback UDP port of the local heartbeat listener inside `radius-server`. Change it only if `18122` is taken on the host (Linux host network). Default `18122`. | `radius/sites/heartbeat` |
 | `DICT_SYNC_INTERVAL` | Seconds between the checks of each RADIUS node for dictionary changes in its local database. Default `30`. | `radius/dictionaries.pl` |
-| `DICT_REPLICA_DELAY` | Seconds a replica waits before it applies a dictionary change, plus up to 59 s that depend on `NODE_NAME`. `0` applies it at once. Default `60`. | same |
+| `DICT_REPLICA_DELAY` | Seconds between the nodes when they apply a dictionary change: the first replica by `NODE_NAME` waits this long, the second one twice as long, and so on. Keep it above `DICT_SYNC_INTERVAL`. `0` applies it at once. Default `60`. | same |
 | `NODE_STALE_SECONDS` | Nodes page: a node whose last heartbeat is older is red (unreachable). Default `180`. | `app/services/node_status.py` |
 | `NODE_LAG_WARN_SECONDS` | Nodes page: yellow when a replica's replication lag is higher. Default `60`. | same |
 | `NODE_BACKLOG_WARN` | Nodes page: yellow when more records wait in a node's queue. Default `100`. | same |

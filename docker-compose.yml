@@ -78,8 +78,8 @@ services:
       # Node heartbeat (#158): seconds between heartbeats, local listener port
       HEARTBEAT_INTERVAL: "${HEARTBEAT_INTERVAL:-60}"
       HEARTBEAT_PORT: "${HEARTBEAT_PORT:-18122}"
-      # Dictionary changes (#378): seconds between checks, and how long a
-      # replica waits after the primary (plus up to 59 s that depend on its name)
+      # Dictionary changes (#378): seconds between checks, and how long each
+      # replica waits after the previous node
       DICT_SYNC_INTERVAL: "${DICT_SYNC_INTERVAL:-30}"
       DICT_REPLICA_DELAY: "${DICT_REPLICA_DELAY:-60}"
       # The heartbeat carries the state of this node's backups (#335)
