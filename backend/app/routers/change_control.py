@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from typing import Optional, Sequence
+from typing import Literal, Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, func, or_, select, update
@@ -39,7 +39,7 @@ from app.schemas.schemas import (
     ConfigCommitList,
     ConfigCommitOut,
 )
-from app.services import change_control, checkpoints, oxidized
+from app.services import change_author, change_control, checkpoints, oxidized
 from app.services.audit import log_audit
 from app.services.config_history import nas_label
 from app.services.modules import require_module
@@ -317,12 +317,14 @@ async def change_report(
 async def list_commits(
     registered: Optional[bool] = None,
     change_id: Optional[int] = None,
+    author: Optional[Literal["automatic", "user"]] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(*READERS),
 ):
-    """Configuration changes stored while the module is enabled, newest first."""
+    """Configuration changes stored while the module is enabled, newest first.
+    ``author`` keeps those with at least one author of that type."""
     base = select(ConfigCommit)
     if registered is not None:
         base = base.where(
@@ -330,6 +332,8 @@ async def list_commits(
         )
     if change_id is not None:
         base = base.where(ConfigCommit.change_id == change_id)
+    if author is not None:
+        base = base.where(change_author.has_type(author))
     total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
     rows = (
         await db.execute(

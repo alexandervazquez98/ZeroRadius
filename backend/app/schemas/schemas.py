@@ -1,4 +1,5 @@
 import ipaddress
+import json
 import re
 from datetime import date, datetime, timezone
 from typing import Any, List, Literal, Optional
@@ -1400,6 +1401,12 @@ class ChangeRecordList(BaseModel):
     total: int
 
 
+class ChangeAuthorOut(BaseModel):
+    type: Literal["automatic", "user", "local", "unknown"]
+    # Only for a RADIUS user.
+    name: Optional[str] = None
+
+
 class ConfigCommitOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1413,6 +1420,13 @@ class ConfigCommitOut(BaseModel):
     time_source: Literal["syslog", "interval"]
     change_id: Optional[int] = None
     linked_by: Optional[str] = None
+    # None: stored before authors were recorded (#359).
+    authors: Optional[list[ChangeAuthorOut]] = None
+
+    @field_validator("authors", mode="before")
+    @classmethod
+    def _stored_authors(cls, value):
+        return json.loads(value) if isinstance(value, str) else value
 
 
 class ConfigCommitList(BaseModel):

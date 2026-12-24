@@ -19,7 +19,7 @@ vi.mock('../context/AuthContext', () => ({
 const commit = {
   id: 7, nas_id: 1, nas_name: 'sw-core', commit: 'abcdef1234567890', committed_at: '2026-12-20T10:00:00',
   first_change_at: '2026-12-20T09:10:00', last_change_at: '2026-12-20T10:00:00', time_source: 'interval',
-  change_id: null, linked_by: null,
+  change_id: null, linked_by: null, authors: [{ type: 'unknown', name: null }],
 }
 const record = {
   id: 3, type: 'emergency', reason: 'Replace uplink', ticket: 'CHG-9', window_start: '2026-12-20T09:00:00',
@@ -76,6 +76,43 @@ describe('ChangeControl', () => {
     expect(row.getByText(/^Between/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'All changes' }))
     await waitFor(() => expect(commitQueries.at(-1).has('registered')).toBe(false))
+  })
+
+  it.each([
+    ['a service account', [{ type: 'automatic', name: null }], ['Automatic']],
+    ['a RADIUS user', [{ type: 'user', name: 'alex' }], ['alex']],
+    ['both', [{ type: 'automatic', name: null }, { type: 'user', name: 'alex' }], ['Automatic', 'alex']],
+    ['a local account', [{ type: 'local', name: null }], ['Local account']],
+    ['no reported user', [{ type: 'unknown', name: null }], ['Unknown']],
+    ['a row without stored authors', null, ['—']],
+  ])('shows the author of a change by %s', async (_, authors, labels) => {
+    server.use(http.get('/api/changes/commits', () => HttpResponse.json({ items: [{ ...commit, authors }], total: 1 })))
+    await open()
+    const cell = screen.getByTestId('commit-7').querySelector('[data-testid="authors"]')
+    expect([...cell.children].map((c) => c.textContent)).toEqual(labels)
+  })
+
+  it('filters the changes by author on the server, from the first page', async () => {
+    server.use(http.get('/api/changes/commits', ({ request }) => {
+      commitQueries.push(new URL(request.url).searchParams)
+      return HttpResponse.json({ items: [commit], total: 60 })
+    }))
+    await open()
+    expect(commitQueries[0].has('author')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Page 2 of 3')
+    fireEvent.change(screen.getByLabelText('Author'), { target: { value: 'automatic' } })
+    await waitFor(() => expect(commitQueries.at(-1).get('author')).toBe('automatic'))
+    expect(commitQueries.at(-1).get('skip')).toBe('0')
+    fireEvent.click(screen.getByRole('tab', { name: 'All changes' }))
+    await waitFor(() => expect(commitQueries.at(-1).has('registered')).toBe(false))
+    expect(commitQueries.at(-1).get('author')).toBe('automatic')
+    fireEvent.change(screen.getByLabelText('Author'), { target: { value: 'user' } })
+    await waitFor(() => expect(commitQueries.at(-1).get('author')).toBe('user'))
+    fireEvent.click(screen.getByRole('tab', { name: 'Change records' }))
+    await screen.findByTestId('record-3')
+    expect(screen.queryByLabelText('Author')).toBeNull()
+    expect(recordQueries.at(-1).has('author')).toBe(false)
   })
 
   it('shows the weekly share against the target', async () => {

@@ -30,6 +30,7 @@ from app.models.models import (
     NasBackupStatus,
     NasManagement,
 )
+from app.services.change_author import authors_of, dump
 from app.services.config_history import add_notification, changes_by_version, device_ips, nas_label
 
 # A success this recent belongs to the run that made the commit: Oxidized
@@ -66,6 +67,7 @@ async def record_commit(
     start = _previous_backup(status, now) or now
     mgmt = await db.get(NasManagement, nas.id)
     changes = (await changes_by_version(db, device_ips(nas, mgmt), [(commit, now)], start))[commit]
+    authors = (await authors_of(db, {commit: changes}))[commit]
     row = ConfigCommit(
         nas_id=nas.id,
         nas_name=nas_label(nas),
@@ -74,6 +76,7 @@ async def record_commit(
         first_change_at=changes[0]["received_at"] if changes else start,
         last_change_at=changes[-1]["received_at"] if changes else now,
         time_source="syslog" if changes else "interval",
+        authors=dump(authors),
     )
     db.add(row)
     return row

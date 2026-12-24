@@ -307,6 +307,7 @@ primary.
 | Date | When Oxidized stored the version (local time; UTC on hover) |
 | Commit | First 8 characters of the Git commit |
 | Changes | The configuration-change syslog messages of that NAS (section 4) received after the previous version and up to this one, for example `Configured from console by alex on vty0`: the user and the line come from the device |
+| Author | Who made those changes: **Automatic**, the RADIUS user, **Local account** or **Unknown** ([rules](change-control.md#who-made-a-change)) |
 | View | The full version in the page, with line numbers, search and copy |
 | View changes | The version next to the one listed before it (not on the last row) |
 | Download | The version as a `.cfg` text file |
@@ -317,6 +318,10 @@ primary.
 - A version with no change message still differs from the previous one: the
   change was made where the device sends no syslog (for example a web UI), or
   its syslog does not reach ZeroRadius.
+- **Author** is the one stored with the version when Change control was enabled
+  as it arrived. Otherwise it is worked out each time the history is read, from
+  the messages and the accounts that exist then, so removing or changing an
+  account can change it.
 - **Compare** shows two versions side by side: the older one on the left,
   removed lines in red, added lines in green, changed lines highlighted on both
   sides, and unchanged runs folded to three lines of context. **Full

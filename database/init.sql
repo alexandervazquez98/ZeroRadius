@@ -541,6 +541,7 @@ CREATE TABLE IF NOT EXISTS config_commits (
     time_source VARCHAR(16) NOT NULL,       -- syslog | interval
     change_id INT NULL,
     linked_by VARCHAR(50) NULL,             -- NULL: linked by the reconciliation
+    authors TEXT NULL,                      -- JSON (#359); NULL: stored before it was recorded
     UNIQUE KEY uq_config_commits_nas_commit (nas_id, `commit`),
     INDEX idx_config_commits_committed_at (committed_at),
     INDEX ix_config_commits_change_id (change_id),

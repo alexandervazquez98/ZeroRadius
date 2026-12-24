@@ -17,7 +17,7 @@ inventory; maintained tools (Oxidized, Ansible) access the devices.
 | Config backup and versioning | [config-backup.md](config-backup.md), [config-restore.md](config-restore.md) | #266–#269 | Documented (#266–#269) |
 | Automation engine | [automation-engine.md](automation-engine.md) | #274 | Documented |
 | Credential rotation | [credential-rotation.md](credential-rotation.md) | #270, #271 | Documented |
-| Change control | [change-control.md](change-control.md) | #272 | Documented |
+| Change control | [change-control.md](change-control.md) | #272, #359 | Documented |
 | Compliance | [compliance.md](compliance.md) | #273 | Pending |
 | Standard automated changes | [standard-changes.md](standard-changes.md) | #275–#278 | Pending |
 | Orchestration and observability | [orchestration-observability.md](orchestration-observability.md) | #279–#281 | Pending |

@@ -13,6 +13,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The configuration history and Change Control show who made each change:
+  **Automatic** (a service account), the RADIUS user, **Local account** or
+  **Unknown**. Change Control can be filtered by automatic or user changes.
+  Migration `f0123f7` adds the column `config_commits.authors`; changes stored
+  before are not backfilled. (#359)
 - **Moxa switches are backed up after a configuration change** (#329). A syslog
   message `Configuration change activated`, with or without the `by [...]` suffix,
   requests a backup about a minute later and is listed in the version history, so
