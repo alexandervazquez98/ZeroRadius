@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Warning when a service account is used outside a job** ([#358](https://github.com/alexandervazquez98/ZeroRadius/issues/358)): when an account of the group `zr-service-accounts` enters a device with no config backup or automation run working on it, the notification bell shows the account, the device, the time and the source address if the device sent it. It only warns: no login is rejected.
+
 ---
 
 ## [v1.24.0] - 2026-12-24

@@ -33,7 +33,7 @@ from app.models.models import (
 )
 from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
 from app.schemas.schemas import BackupRequestOut, BackupStatusList, BackupStatusOut, ConfigAckRequest
-from app.services import change_control, checkpoints, config_history, oxidized
+from app.services import change_control, checkpoints, config_history, oxidized, service_logins
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -172,6 +172,8 @@ async def oxidized_event(
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     stored = None
     ask_again = False
+    if event != "post_store":
+        service_logins.backup_ended(nas_id, now, job_time)
     if event == "node_success":
         oxidized.manual_requests.pop(nas_id, None)
         row.last_status = "ok"

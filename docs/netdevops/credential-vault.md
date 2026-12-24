@@ -148,6 +148,30 @@ the user's current password each time it is used, so a password changed on the
   to *Stored in this profile*. The older version ignores the source and would try
   an empty password on the devices, and some lock out after failed logins.
 
+### Service accounts used outside a job
+
+A service account is only for the logins ZeroRadius makes: config backups and
+automation runs. The primary compares every accepted login of the group
+`zr-service-accounts` with that work, and adds the warning **Service account used
+outside a job: `<account>`** to the notification bell when nothing was running on
+that device. **It only warns: no login is rejected.** Logins of people are not
+checked.
+
+- The message has the account, the device, the time and the source address, when
+  the device sends it. MikroTik does; Cisco IOS and Moxa do not.
+- It arrives 6 to 7 minutes after the login, because the backup that explains it
+  must have time to end.
+- There is one per account, device and day (UTC). Every login is in **System
+  Audit**, in the tab of the service accounts.
+- If nobody used the account by hand, change its password on the **Users** page:
+  the profiles that read it from there need no change.
+- Not noticed: a login during a backup or run of the same device, or in the 2
+  minutes before a backup, which are kept for its retries. Nor one from before the
+  last start of the backend: backups are kept in memory.
+- Oxidized does not report a backup cut by a restart of its container, so that
+  login can be notified.
+- It runs while **Device access** is enabled.
+
 ## 4. Audit
 
 Every change is in the admin audit log, without any secret:
