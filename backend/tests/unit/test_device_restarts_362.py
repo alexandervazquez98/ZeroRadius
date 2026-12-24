@@ -24,6 +24,8 @@ detect = device_restarts.detect
     (None, "00064 system: Operator warm reload from CLI session", None),
     (None, "System Warm Start", None),
     (None, "Warm start", None),
+    ("INFO", "Warm start by Firmware Upgrade", None),
+    ("INFO", "Warm start by System Restart", None),
     ("CANOPY", "File httpd.c : Line 5057 Reboot from Webpage", None),
     (None, "Administrator initiated system reboot", None),
 ])
@@ -42,6 +44,9 @@ def test_restarts_by_command(program, message, user):
     (None, "System reboot due to Power Failure"),
     (None, "Cold start"),
     (None, "System Cold Start"),
+    ("INFO", "Cold start"),
+    ("PTP700", "event; sys_reboot; System Reboot, reason=Registration Timeout;"),
+    ("PTP700", "event; cold_start; The unit's wireless bridge has reinitialized, reason=Registration Timeout;"),
     ("CANOPY", "System Reset Exception -- External Hard Reset Watchdog"),
     ("CANOPY", "SYSTEM STARTUP"),
     (None, "System rebooted due to watchdog reset"),
@@ -61,6 +66,8 @@ def test_start_messages(program, message):
     ("%LINK-3-UPDOWN", "Interface Gi1/0/1, changed state to up"),
     (None, "Restarting unresponsive process snmpd"),
     (None, "fan warm start delay"),
+    ("PTP700", "event; link_up; reason=Registration Timeout;"),
+    ("PTP700", "note: event; sys_reboot; System Reboot"),
 ])
 def test_other_messages_are_not_restarts(program, message):
     assert detect(program, message) is None

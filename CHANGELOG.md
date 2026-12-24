@@ -17,8 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   command (with the user when the device names one) or cold start, with weekly
   and monthly totals by user, NAS and type, filters and CSV export, for every
   panel role. Each cold start raises a notification. Vendor messages and their
-  limits are in [`docs/device-restarts.md`](docs/device-restarts.md); none is
-  verified on a device. Migration `g0123f8` adds the `device_restarts` table
+  limits are in [`docs/device-restarts.md`](docs/device-restarts.md), which says
+  which ones were seen on a device. Migration `g0123f8` adds the `device_restarts` table
   (#362).
 - The configuration history and Change Control show who made each change:
   **Automatic** (a service account), the RADIUS user, **Local account** or

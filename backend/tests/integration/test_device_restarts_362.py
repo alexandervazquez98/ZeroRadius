@@ -158,6 +158,18 @@ async def test_restarts_outside_the_window_are_two_records(async_client, admin_t
     assert len(await notifications(maker)) == 2
 
 
+async def test_a_device_that_keeps_restarting_is_notified_every_time(async_client, admin_token, maker):
+    reboot = ("PTP700", "event; sys_reboot; System Reboot, reason=Registration Timeout;")
+    start = ("PTP700", "event; cold_start; The unit's wireless bridge has reinitialized, reason=Registration Timeout;")
+    for n in range(20):
+        await ingest(async_client, (35 * n, SW, reboot), (35 * n + 1, SW, start))
+
+    body = await restarts(async_client, admin_token)
+    assert body["total"] == 20
+    assert {i["type"] for i in body["items"]} == {"cold_start"}
+    assert len(await notifications(maker)) == 20
+
+
 async def test_two_devices_are_two_records(async_client, admin_token, maker):
     await ingest(async_client, (0, SW, RESTART), (0, "192.0.2.42", RESTART))
 
