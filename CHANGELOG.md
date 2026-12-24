@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Config backup of Cisco IOS switches with a one-line banner:** when the banner
+  does not end in a line break, the prompt arrives on the same line and Oxidized
+  did not recognize it. The backup only worked on some attempts, and failed when
+  every retry did. ZeroRadius now ships its own `ios` model, which handles it over
+  SSH. `radius-oxidized` is recreated to load it (#381).
+- **Config backup errors:** a prompt that is not recognized no longer looks like a
+  login failure. The error says that the login worked and shows the end of the
+  text the device sent (#381).
+
 ---
 
 ## [v1.25.0] - 2026-12-24

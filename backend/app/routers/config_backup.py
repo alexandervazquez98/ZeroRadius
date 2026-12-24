@@ -147,6 +147,23 @@ async def _status_row(db: AsyncSession, nas_id: int) -> NasBackupStatus:
     ).scalar_one()
 
 
+def _failure_text(text: str) -> str:
+    """Oxidized's error, made readable when it did not recognize the prompt.
+
+    Over SSH that message is everything the device sent after a correct login,
+    then the pattern. The cause is at the end of the device's text, which a long
+    banner would push out of ``last_error``.
+    """
+    prefix = "Oxidized::PromptUndetect: "
+    received, found, _ = text.rpartition(" not matching configured prompt ")
+    if not found or not received.startswith(prefix):
+        return text
+    received = " ".join(received[len(prefix):].split())
+    if not received:
+        return "Logged in, but the device sent no prompt."
+    return f"Logged in, but the prompt was not recognized. Device text ends with: {received[-120:]}"
+
+
 async def _record_failure(db: AsyncSession, nas: Nas, row: NasBackupStatus, error: str) -> None:
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     oxidized.manual_requests.pop(nas.id, None)
@@ -194,7 +211,7 @@ async def oxidized_event(
         ask_again = await checkpoints.finish(db, nas_id, now=now, job_time=job_time, commit=row.last_commit)
     elif event == "node_fail":
         text = ": ".join(p for p in (err_type, err_reason) if p) or "Backup failed"
-        text = await redact_credentials(db, nas_id, text)
+        text = _failure_text(await redact_credentials(db, nas_id, text))
         await _record_failure(db, nas, row, text)
         ask_again = await checkpoints.finish(db, nas_id, now=now, job_time=job_time, error=text)
     else:  # post_store: the config changed and was committed

@@ -262,6 +262,33 @@ async def test_fail_event_keeps_the_last_success(async_client, maker, on):
     assert PASSWORD not in row.last_error
 
 
+async def test_unrecognized_prompt_says_the_login_worked_and_keeps_the_end(async_client, maker, on):
+    nas_id = await seed(maker)
+    banner = "AUTHORIZED STAFF ONLY " * 30
+
+    await post_event(async_client, node=f"nas-{nas_id}", event="node_fail", status="no_connection",
+                     err_type="Oxidized::PromptUndetect",
+                     err_reason=f"{banner}{PASSWORD}\r\n Site North# not matching configured prompt (?-mix:^x$)")
+
+    async with maker() as db:
+        row = await db.get(NasBackupStatus, nas_id)
+    assert row.last_error.startswith("Logged in, but the prompt was not recognized. Device text ends with: ")
+    assert row.last_error.endswith("Site North#")
+    assert len(row.last_error) <= 255
+    assert PASSWORD not in row.last_error
+
+
+async def test_unrecognized_telnet_prompt_does_not_claim_a_login(async_client, maker, on):
+    nas_id = await seed(maker)
+
+    await post_event(async_client, node=f"nas-{nas_id}", event="node_fail", status="no_connection",
+                     err_type="Oxidized::PromptUndetect", err_reason="unable to detect prompt: (?-mix:^x$)")
+
+    async with maker() as db:
+        row = await db.get(NasBackupStatus, nas_id)
+    assert row.last_error == "Oxidized::PromptUndetect: unable to detect prompt: (?-mix:^x$)"
+
+
 async def test_post_store_records_the_commit(async_client, maker, on):
     nas_id = await seed(maker)
 
