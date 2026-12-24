@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.27.0] - 2026-12-24
+
 ### Added
 
 - **Device Restarts** page: restarts detected in syslog as they arrive, by
