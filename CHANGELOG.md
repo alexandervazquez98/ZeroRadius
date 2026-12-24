@@ -13,7 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > **Upgrade note:** migration `e0123f6` adds the table `radius_dictionaries` and the
 > column `node_heartbeats.dictionary_report`. The dictionaries uploaded before are
-> stored in the database at the first start of the backend.
+> stored in the database at the first start of the backend. If you edited or deleted
+> a **shipped** dictionary (Cisco, MikroTik or Cambium 450) in the panel, restore the
+> file with Git before updating and repeat the change in the panel afterwards.
 
 ### Added
 
@@ -30,6 +32,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Dictionary changes no longer modify files tracked by Git** (#378). Editing a
   shipped dictionary in the panel blocked `deploy.sh` and the update agent.
+- **Names of new dictionaries** (#378): letters, digits, `.`, `-` and `_`, up to 200
+  characters and not starting with `.`.
 
 ---
 

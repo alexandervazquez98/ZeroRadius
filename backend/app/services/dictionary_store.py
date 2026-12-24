@@ -15,8 +15,10 @@ Uploaded files (never the shipped ones) are also copied to the release directory
 so a rollback to a version that predates the table keeps them.
 """
 
+import asyncio
 import logging
 import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -51,10 +53,31 @@ def _read_dir(directory: Path) -> dict[str, str]:
 
 def _write(path: Path, content: str) -> None:
     # newline="": the content stays byte for byte the one of the database.
-    temporary = path.with_name(f".{path.name}.tmp")
-    with temporary.open("w", encoding="utf-8", newline="") as handle:
+    with tempfile.NamedTemporaryFile(
+        "w", dir=path.parent, prefix=".", delete=False, encoding="utf-8", newline=""
+    ) as handle:
         handle.write(content)
-    os.replace(temporary, path)
+    os.chmod(handle.name, 0o644)
+    os.replace(handle.name, path)
+
+
+_change_lock = asyncio.Lock()
+
+
+async def one_change_at_a_time():
+    """Dependency: a change rebuilds ACTIVE_DIR, so two must not overlap."""
+    async with _change_lock:
+        yield
+
+
+async def begin_change(db: AsyncSession) -> None:
+    """Start from the current state of the database.
+
+    The commit ends the transaction of the token lookup, whose snapshot can be
+    older than the change of the previous request.
+    """
+    await db.commit()
+    await refresh(db)
 
 
 async def effective_set(db: AsyncSession) -> dict[str, str]:

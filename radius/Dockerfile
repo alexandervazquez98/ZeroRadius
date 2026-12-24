@@ -195,7 +195,8 @@ RUN sed -i 's/\r$//' /usr/local/lib/zr/heartbeat.sh && chmod +x /usr/local/lib/z
 
 # Dictionaries of the node, from its files and its local database (#378)
 COPY dictionaries.pl /usr/local/lib/zr/dictionaries.pl
-RUN sed -i 's/\r$//' /usr/local/lib/zr/dictionaries.pl && chmod +x /usr/local/lib/zr/dictionaries.pl
+RUN sed -i 's/\r$//' /usr/local/lib/zr/dictionaries.pl && chmod +x /usr/local/lib/zr/dictionaries.pl && \
+    perl -MDBI -MDBD::mysql -MDigest::SHA -e 1
 
 # Database topology per node role (#154), sourced by the entrypoint
 COPY node-db.sh /usr/local/lib/zr/node-db.sh

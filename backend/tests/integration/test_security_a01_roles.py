@@ -221,7 +221,7 @@ class TestDictionaryWriteRoles:
         svc.write_content.return_value = {"conversions": 0}
         reload = MagicMock()
         store = MagicMock()
-        store.refresh = store.save = store.remove = AsyncMock()
+        store.refresh = store.begin_change = store.save = store.remove = AsyncMock()
         monkeypatch.setattr(router, "dictionary_store", store)
         monkeypatch.setattr(router, "dictionary_service", svc)
         monkeypatch.setattr(router, "_reload_radius", reload)

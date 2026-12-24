@@ -15,6 +15,7 @@ from app.core.security import get_current_active_user
 from app.core.rbac import require_roles, Role
 from app.core.limiter import limiter
 import logging
+import re
 import docker as docker_sdk
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 # Populated lazily on first request; survives for the process lifetime because
 # built-in dictionaries never change while the container is running.
 _builtin_attr_cache: Optional[List] = None
+
+_NEW_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}")
 
 router = APIRouter(prefix="/dictionary", tags=["dictionary"])
 
@@ -86,6 +89,16 @@ def _reload_radius() -> None:
         logger.warning("Could not restart radius-server: %s", exc)
 
 
+def _check_new_name(filename: str) -> None:
+    """The name goes into an $INCLUDE line of FreeRADIUS on every node."""
+    if not _NEW_NAME.fullmatch(filename):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid filename: use 1 to 200 letters, digits, '.', '-' or '_', "
+            "not starting with '.'",
+        )
+
+
 async def _undo(db: AsyncSession) -> None:
     """After a failed change, put the files back as the database has them."""
     try:
@@ -135,6 +148,7 @@ async def upload_dictionary(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = _DICTIONARY_WRITERS,
+    _: None = Depends(dictionary_store.one_change_at_a_time),
 ):
     """Upload and validate a new dictionary file (auto-converts v4 types)."""
     content = await file.read()
@@ -142,8 +156,9 @@ async def upload_dictionary(
         raise HTTPException(
             status_code=413, detail="File too large. Maximum size is 1MB."
         )
+    _check_new_name(file.filename or "unknown")
     try:
-        await dictionary_store.refresh(db)
+        await dictionary_store.begin_change(db)
         result = dictionary_service.validate_and_save(
             file.filename or "unknown",
             content,
@@ -186,10 +201,12 @@ async def rename_dictionary(
     new_name: str,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = _DICTIONARY_WRITERS,
+    _: None = Depends(dictionary_store.one_change_at_a_time),
 ):
     """Rename a dictionary file."""
+    _check_new_name(new_name)
     try:
-        await dictionary_store.refresh(db)
+        await dictionary_store.begin_change(db)
         dictionary_service.rename_file(old_name, new_name)
         await dictionary_store.save(db, new_name)
         await dictionary_store.remove(db, old_name)
@@ -221,10 +238,11 @@ async def delete_dictionary(
     filename: str,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = _DICTIONARY_WRITERS,
+    _: None = Depends(dictionary_store.one_change_at_a_time),
 ):
     """Delete a dictionary file."""
     try:
-        await dictionary_store.refresh(db)
+        await dictionary_store.begin_change(db)
         dictionary_service.delete_file(filename)
         await dictionary_store.remove(db, filename)
         await log_audit(
@@ -270,10 +288,11 @@ async def update_dictionary_content(
     body: ContentBody,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = _DICTIONARY_WRITERS,
+    _: None = Depends(dictionary_store.one_change_at_a_time),
 ):
     """Overwrite a dictionary file with new content (auto-converts v4 types)."""
     try:
-        await dictionary_store.refresh(db)
+        await dictionary_store.begin_change(db)
         result = dictionary_service.write_content(filename, body.content)
         msg = f"Dictionary {filename} updated successfully."
         if result["conversions"] > 0:

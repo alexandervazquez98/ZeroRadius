@@ -43,6 +43,7 @@ sub err { return -e "$ENV{FAKE_DIR}/no_table" ? 1146 : 0 }
 sub selectall_arrayref {
     return undef if -e "$ENV{FAKE_DIR}/no_table";
     my @rows;
+    push @rows, [ '.hidden', "x\n" ] if -e "$ENV{FAKE_DIR}/hidden_row";
     for my $path (glob "$ENV{FAKE_DIR}/rows/*") {
         my ($name) = $path =~ m{([^/]+)$};
         if ($name =~ s/\.deleted$//) { push @rows, [ $name, undef ]; next }
@@ -223,6 +224,37 @@ def test_a_name_cannot_leave_the_include_line(node):
     (node.rows / "my dict").write_text("x\n")
     node.start()
     assert "my_dict" in node.used()
+
+
+def test_a_hidden_name_is_included_and_does_not_look_like_a_change(node):
+    # A row named .hidden; the fake module adds it because glob skips it.
+    (node.tmp / "fake" / "hidden_row").write_text("")
+    node.start()
+    assert node.used()["_hidden"] == "x\n"
+    before = node.fingerprint()
+    node.start()
+    assert node.fingerprint() == before
+
+
+def test_a_removed_name_does_not_remove_another_that_reads_the_same(node):
+    (node.rows / "a 1").write_text("x\n")
+    (node.rows / "a_1.deleted").write_text("")
+    node.start()
+    assert node.used()["a_1"] == "x\n"
+
+
+def test_the_last_resort_leaves_out_the_copies_of_uploaded_files(node):
+    for directory in (node.rows, node.release):
+        (directory / "dictionary.epmp").write_text("BROKEN\n")
+    node.start()
+    assert node.used() == {"dictionary.cisco": "cisco\n"}
+    assert node.report() == "kept"
+
+
+def test_a_missing_database_driver_leaves_the_files_of_the_release(node):
+    (node.tmp / "lib" / "DBI.pm").write_text("package DBI; sub connect { die 'no driver' } 1;")
+    node.start()
+    assert node.used() == {"dictionary.cisco": "cisco\n"}
 
 
 # ------------------------------------------------------------------ watch ---

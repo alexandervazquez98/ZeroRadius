@@ -133,3 +133,39 @@ def test_the_shipped_list_matches_git():
         pytest.skip("not a Git checkout")
     tracked = {Path(p).name for p in out.stdout.split()} - {".gitkeep"}
     assert tracked == store.SHIPPED
+
+
+@pytest.mark.parametrize("name", [".hidden", "a b", "x" * 201])
+async def test_a_name_that_freeradius_cannot_include_is_rejected(async_client, admin_token, name):
+    assert (await _upload(async_client, admin_token, name)).status_code == 400
+    await _upload(async_client, admin_token, "dictionary.zr")
+    resp = await async_client.post(
+        "/dictionary/rename",
+        params={"old_name": "dictionary.zr", "new_name": name},
+        headers=_auth(admin_token),
+    )
+    assert resp.status_code == 400
+
+
+async def test_an_existing_long_name_does_not_block_the_panel(async_client, admin_token, test_db):
+    name = "x" * 252
+    await store._put(test_db, name, "# long\n")
+    await test_db.commit()
+    headers = _auth(admin_token)
+    assert (await async_client.delete(f"/dictionary/{name}", headers=headers)).status_code == 200
+
+
+async def test_simultaneous_changes_are_all_kept(async_client, admin_token, test_db):
+    import asyncio
+
+    contents = {
+        f"dictionary.zr{i}": CONTENT.replace("64999", str(64990 + i)).replace("Zrtest", f"Zrtest{i}").replace("Zr-Level", f"Zr{i}-Level")
+        for i in range(4)
+    }
+    done = await asyncio.gather(
+        *(_upload(async_client, admin_token, n, c) for n, c in contents.items())
+    )
+    assert [r.status_code for r in done] == [200] * 4
+    assert await _rows(test_db) == contents
+    assert contents.keys() <= {p.name for p in store.ACTIVE_DIR.iterdir()}
+    assert contents.keys() <= {p.name for p in store.RELEASE_DIR.iterdir()}

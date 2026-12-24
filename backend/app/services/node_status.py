@@ -19,7 +19,7 @@ default with a warning):
 - yellow: the last dictionaries did not load on the node, so it uses the
   previous ones, or a node on the version of the primary uses other dictionaries
   (#378). After a change in the panel the difference is expected for
-  DICTIONARY_GRACE plus one DICTIONARY_TURN per replica;
+  DICTIONARY_GRACE plus one DICT_REPLICA_DELAY per replica;
 - green otherwise.
 
 The backups of a node (#335) are reported apart in `backup`: they never change
@@ -49,7 +49,6 @@ DEFAULT_BACKLOG_WARN = 100
 # Check interval, replication lag, restart and one heartbeat, with room; plus the
 # turn of each replica (radius/dictionaries.pl).
 DICTIONARY_GRACE = timedelta(minutes=4)
-DICTIONARY_TURN = timedelta(minutes=1)
 
 
 def _positive_int(name: str, default: int) -> int:
@@ -103,6 +102,13 @@ def _evaluate(row: Any, now: datetime, limits: dict[str, int]) -> tuple[str, lis
     return ("yellow" if reasons else "green"), reasons
 
 
+def _dictionary_turn() -> timedelta:
+    # 0 is valid (no turns) and needs no extra time; the default covers it.
+    if os.getenv("DICT_REPLICA_DELAY", "").strip() == "0":
+        return timedelta(0)
+    return timedelta(seconds=_positive_int("DICT_REPLICA_DELAY", 60))
+
+
 def _dictionaries(row: Any) -> tuple[Optional[str], Optional[str]]:
     """(fingerprint, state) of the dictionaries in use; (None, None) if unknown."""
     fingerprint, _, state = (getattr(row, "dictionary_report", None) or "").partition(":")
@@ -135,7 +141,7 @@ def build_nodes(
         dictionaries_changed_at is None
         or now - _utc(dictionaries_changed_at)
         > DICTIONARY_GRACE
-        + DICTIONARY_TURN * sum(row.node_role == "replica" for row in rows)
+        + _dictionary_turn() * sum(row.node_role == "replica" for row in rows)
     )
     nodes = []
     for row, status, reasons in evaluated:

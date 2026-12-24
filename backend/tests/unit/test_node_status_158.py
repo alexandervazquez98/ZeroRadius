@@ -327,3 +327,10 @@ def test_dictionaries_that_do_not_load_are_yellow_on_any_node(state):
     node = one(_with_dictionaries(f"{A}:{state}"))
     assert node["status"] == "yellow"
     assert node["reasons"] == ["the current dictionaries do not load: see the radius-server log"]
+
+
+def test_the_time_to_apply_a_change_follows_the_delay_setting(monkeypatch):
+    changed = NOW - timedelta(minutes=8)
+    assert _pair(f"{A}:ok", f"{B}:ok", changed_at=changed)[1]["reasons"] == DIFFER
+    monkeypatch.setenv("DICT_REPLICA_DELAY", "300")
+    assert _pair(f"{A}:ok", f"{B}:ok", changed_at=changed)[1]["reasons"] == []

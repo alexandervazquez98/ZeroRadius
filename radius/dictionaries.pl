@@ -71,6 +71,7 @@ sub spew {
 sub safe_name {
     my ($name) = @_;
     $name =~ s/[^A-Za-z0-9._-]/_/g;
+    $name =~ s/^\./_/;    # read_dir skips hidden files
     return $name;
 }
 
@@ -115,17 +116,24 @@ sub rows {
     return $error ? undef : $rows;
 }
 
-sub database_set {
+# The set of the database and, as a last resort, the release without the copies
+# that the panel keeps there of the uploaded files.
+sub database_sets {
     my $rows = rows();
-    return undef unless $rows;
-    my $set = read_dir($RELEASE);
-    for my $row (@$rows) {
+    return () unless $rows;
+    my ($set, $shipped) = (read_dir($RELEASE), read_dir($RELEASE));
+    # Removals first: two names can become the same one.
+    delete $set->{ safe_name($_->[0]) } for grep { !defined $_->[1] } @$rows;
+    for my $row (grep { defined $_->[1] } @$rows) {
         my ($name, $content) = (safe_name($row->[0]), $row->[1]);
-        if (defined $content) { $set->{$name} = $content }
-        else                  { delete $set->{$name} }
+        $set->{$name} = $content;
+        delete $shipped->{$name}
+            if defined $shipped->{$name} && unix($shipped->{$name}) eq unix($content);
     }
-    return $set;
+    return ($set, $shipped);
 }
+
+sub unix { my ($text) = @_; $text =~ s/\r\n?/\n/g; return $text }
 
 # Seconds this node waits before it applies a change: the primary none, and the
 # replicas one after another, by their order in node_heartbeats.
@@ -180,9 +188,11 @@ sub report {
 
 sub start {
     make_path($STATE, { mode => 0755 });
-    my $wanted;
+    my ($wanted, $shipped);
     for my $try (1 .. 5) {
-        $wanted = database_set();
+        # Any failure, even a missing driver, must leave the node its files.
+        ($wanted, $shipped) = eval { database_sets() };
+        print "dictionaries: $@" if $@;
         last if $wanted;
         sleep 2;
     }
@@ -191,7 +201,7 @@ sub start {
     my @choices;
     push @choices, [ $wanted, 'ok', 'the current ones' ] if $wanted;
     push @choices, [ $previous, 'kept', 'the last ones that worked' ] if $previous;
-    push @choices, [ read_dir($RELEASE), 'kept', 'the files of this release' ];
+    push @choices, [ $shipped || read_dir($RELEASE), 'kept', 'the files of this release' ];
 
     my ($chosen, $state);
     for my $choice (@choices) {
@@ -227,7 +237,7 @@ sub watch {
     my ($checked_at, $pending, $since, $delay) = (time, '', 0, 0);
     while (1) {
         sleep $interval;
-        my $wanted = eval { database_set() } or next;
+        my $wanted = (eval { database_sets() })[0] or next;
         my $print = fingerprint($wanted);
         my $active = read_dir($ACTIVE);
         if ($print eq fingerprint($active)) {
