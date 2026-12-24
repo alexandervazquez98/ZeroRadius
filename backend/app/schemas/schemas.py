@@ -1309,10 +1309,32 @@ class ChangeRecordCreate(BaseModel):
         return self
 
 
+class ChangeCheckpointOut(BaseModel):
+    """Version a NAS had before or after the change (#357)."""
+
+    state: Literal["pending", "ok", "failed"]
+    requested_by: str
+    requested_at: datetime
+    finished_at: Optional[datetime] = None
+    commit: Optional[str] = None
+    error: Optional[str] = None
+    # A "before" taken once the window had started.
+    late: bool
+
+
 class ChangeDeviceOut(BaseModel):
     # None once the NAS is deleted.
     nas_id: Optional[int] = None
     nas_name: str
+    # None: never taken.
+    before: Optional[ChangeCheckpointOut] = None
+    after: Optional[ChangeCheckpointOut] = None
+
+
+class CheckpointRequest(BaseModel):
+    phase: Literal["before", "after"]
+    # None: every NAS of the record without that checkpoint.
+    nas_ids: Optional[list[int]] = Field(default=None, min_length=1, max_length=1000)
 
 
 class ChangeRecordOut(BaseModel):

@@ -14,7 +14,6 @@ import asyncio
 import datetime
 import logging
 import re
-import urllib.error
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request, Response
@@ -34,7 +33,7 @@ from app.models.models import (
 )
 from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
 from app.schemas.schemas import BackupRequestOut, BackupStatusList, BackupStatusOut, ConfigAckRequest
-from app.services import change_control, config_history, oxidized
+from app.services import change_control, checkpoints, config_history, oxidized
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -159,6 +158,7 @@ async def oxidized_event(
     err_type: Optional[str] = Form(None),
     err_reason: Optional[str] = Form(None),
     commitref: Optional[str] = Form(None),
+    job_time: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Oxidized ``exec`` hook: record the result of one node's run."""
@@ -171,6 +171,7 @@ async def oxidized_event(
     row = await _status_row(db, nas_id)
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     stored = None
+    ask_again = False
     if event == "node_success":
         oxidized.manual_requests.pop(nas_id, None)
         row.last_status = "ok"
@@ -179,9 +180,12 @@ async def oxidized_event(
         row.last_success_at = now
         row.last_error = None
         row.failing_since = None
+        ask_again = await checkpoints.finish(db, nas_id, now=now, job_time=job_time, commit=row.last_commit)
     elif event == "node_fail":
         text = ": ".join(p for p in (err_type, err_reason) if p) or "Backup failed"
-        await _record_failure(db, nas, row, await redact_credentials(db, nas_id, text))
+        text = await redact_credentials(db, nas_id, text)
+        await _record_failure(db, nas, row, text)
+        ask_again = await checkpoints.finish(db, nas_id, now=now, job_time=job_time, error=text)
     else:  # post_store: the config changed and was committed
         if commitref:
             if row.last_commit != commitref[:64]:
@@ -190,10 +194,13 @@ async def oxidized_event(
                     stored = await change_control.record_commit(db, nas, row, commitref[:64], now)
                 row.last_commit = commitref[:64]
                 row.last_commit_at = now
+            await checkpoints.stored(db, nas_id, job_time=job_time, commit=commitref[:64])
             await config_history.notify_changed(db, nas, commitref)
     await db.commit()
     if stored is not None:
         await change_control.reconcile_new_commit(db, nas, stored)
+    if ask_again:
+        await checkpoints.ask_again(nas_id)
     return Response(status_code=204)
 
 
@@ -357,12 +364,11 @@ async def request_backup(
     The request only queues it: the result arrives as the next run event. A NAS
     that is already being backed up is not queued again; that run answers."""
     nas, mgmt = await _backed_up_nas(db, nas_id)
-    if not mgmt.backup_enabled:
-        raise HTTPException(status_code=409, detail="Backup is off for this NAS")
-    if mgmt.credential_profile_id is None:
-        raise HTTPException(status_code=409, detail="This NAS has no credential profile")
+    refusal = oxidized.backup_refusal(mgmt)
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
     if await asyncio.to_thread(oxidized.container_state) != "running":
-        raise HTTPException(status_code=503, detail="Oxidized is not running")
+        raise HTTPException(status_code=503, detail=oxidized.NOT_RUNNING)
     requested_at = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     # Before asking: the result may arrive before the answer to the request.
     oxidized.manual_requests[nas_id] = requested_at
@@ -371,11 +377,8 @@ async def request_backup(
     except OSError as exc:  # URLError, HTTPError and timeouts
         oxidized.manual_requests.pop(nas_id, None)
         logger.warning("Config backup: could not request a backup of NAS %s: %s", nas_id, exc)
-        if isinstance(exc, urllib.error.HTTPError):
-            raise HTTPException(
-                status_code=409, detail="Oxidized has not loaded this NAS yet. Try again in a minute"
-            )
-        raise HTTPException(status_code=503, detail="Oxidized does not answer")
+        reason = oxidized.request_error(exc)
+        raise HTTPException(status_code=409 if reason == oxidized.NOT_LOADED else 503, detail=reason)
     await _audit_read(db, current_user, nas, "config_backup_request", {"nas_id": nas_id})
     return BackupRequestOut(requested_at=requested_at)
 

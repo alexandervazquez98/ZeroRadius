@@ -492,6 +492,22 @@ CREATE TABLE IF NOT EXISTS change_record_nas (
     CONSTRAINT fk_change_record_nas_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+-- Version a NAS of a change record had before or after the change (#357).
+CREATE TABLE IF NOT EXISTS change_checkpoints (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    change_nas_id INT NOT NULL,
+    phase VARCHAR(8) NOT NULL,              -- before | after
+    state VARCHAR(8) NOT NULL,              -- pending | ok | failed
+    requested_by VARCHAR(50) NOT NULL,
+    requested_at DATETIME(6) NOT NULL,      -- UTC
+    finished_at DATETIME(6) NULL,           -- UTC
+    `commit` VARCHAR(64) NULL,
+    error VARCHAR(255) NULL,
+    run VARCHAR(32) NULL,                   -- duration of the Oxidized run
+    UNIQUE KEY uq_change_checkpoints_nas_phase (change_nas_id, phase),
+    CONSTRAINT fk_change_checkpoints_nas FOREIGN KEY (change_nas_id) REFERENCES change_record_nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- One configuration change stored by Oxidized (#272); change_id NULL: unregistered.
 CREATE TABLE IF NOT EXISTS config_commits (
     id INT AUTO_INCREMENT PRIMARY KEY,

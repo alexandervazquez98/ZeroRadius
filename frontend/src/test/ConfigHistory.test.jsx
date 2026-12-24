@@ -250,3 +250,16 @@ describe('ConfigBackup list and auditor access', () => {
     expect(filterNavItems(items, hasRole, (k) => k === 'config_backup')).toHaveLength(1)
   })
 })
+
+describe('ConfigHistory opened from a change record (#357)', () => {
+  it('opens the diff between the two versions of the link', async () => {
+    render(
+      <MemoryRouter initialEntries={[`/config-backup/nas/7?from=${OID_OLD}&to=${OID_MID}`]}>
+        <Routes><Route path="/config-backup/nas/:nasId" element={<ConfigHistory />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('inserted-line')).toBeInTheDocument()
+    expect(diffQueries).toHaveLength(1)
+    expect([diffQueries[0].get('from'), diffQueries[0].get('to')]).toEqual([OID_OLD, OID_MID])
+  })
+})

@@ -30,6 +30,9 @@ function ConfigHistory() {
     const request = useRef(0);
     const [searchParams] = useSearchParams();
     const openCurrent = searchParams.get('view') === 'current';
+    // A change record links to the diff between its two checkpoints (#357).
+    const linkedFrom = searchParams.get('from');
+    const linkedTo = searchParams.get('to');
     const [error, setError] = useState(null);
 
     const load = useCallback(async () => {
@@ -66,15 +69,19 @@ function ConfigHistory() {
         'Could not load the configuration',
     ), [open, nasId]);
 
-    const openDiff = (older, newer, full = false) => open(
+    const openDiff = useCallback((older, newer, full = false) => open(
         async () => ({ type: 'diff', older, newer, full, diff: await ConfigBackupService.getDiff(nasId, older, newer, full) }),
         'Could not compare the versions',
-    );
+    ), [open, nasId]);
 
     const currentOid = data?.versions[0]?.oid;
     useEffect(() => {
         if (openCurrent && currentOid) openVersion(currentOid);
     }, [openCurrent, currentOid, openVersion]);
+
+    useEffect(() => {
+        if (linkedFrom && linkedTo) openDiff(linkedFrom, linkedTo);
+    }, [linkedFrom, linkedTo, openDiff]);
 
     // The panel opens below a list that can be long.
     const panelKey = panel && (panel.type === 'view' ? panel.version.oid : `${panel.older}-${panel.newer}`);

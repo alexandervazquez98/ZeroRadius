@@ -9,7 +9,7 @@ import { http, HttpResponse } from 'msw'
 import dayjs from 'dayjs'
 import { server } from './mocks/server'
 import ChangeControl from '../pages/ChangeControl'
-import { recordState } from '../components/change-control/RecordsTable'
+import { missingBefore, recordState } from '../components/change-control/RecordsTable'
 
 const auth = vi.hoisted(() => ({ role: 'admin' }))
 vi.mock('../context/AuthContext', () => ({
@@ -163,5 +163,104 @@ describe('ChangeControl', () => {
     expect(at('2026-12-20T09:30:00Z')).toBe('In progress')
     expect(at('2026-12-20T10:01:00Z')).toBe('Ended')
     expect(recordState({ ...record, cancelled_at: '2026-12-20T09:00:00' })).toBe('Cancelled')
+  })
+
+  describe('checkpoints', () => {
+    const OLD = 'a'.repeat(40)
+    const NEW = 'b'.repeat(40)
+    const point = (over = {}) => ({
+      state: 'ok', requested_by: 'alex', requested_at: dayjs().toISOString().slice(0, -1), finished_at: null,
+      commit: OLD, error: null, late: false, ...over,
+    })
+    const dev = (nas_id, nas_name, before = null, after = null) => ({ nas_id, nas_name, before, after })
+    const serve = (devices, over = {}) => server.use(
+      http.get('/api/changes', () => HttpResponse.json({ items: [{ ...record, ...over, devices }], total: 1 })),
+    )
+    const openRecords = async () => {
+      render(<MemoryRouter><ChangeControl pollMs={20} /></MemoryRouter>)
+      fireEvent.click(await screen.findByRole('tab', { name: 'Change records' }))
+      return within(await screen.findByTestId('record-3'))
+    }
+    const openModal = async () => {
+      fireEvent.click((await openRecords()).getByRole('button', { name: 'Checkpoints of change 3' }))
+      return within(screen.getByRole('dialog', { name: 'Checkpoints of change 3' }))
+    }
+
+    it('counts the devices without a checkpoint before', () => {
+      const failed = point({ state: 'failed', commit: null })
+      expect(missingBefore({ devices: [dev(1, 'a', point()), dev(2, 'b', failed), dev(3, 'c')] })).toBe(2)
+    })
+
+    it('marks a record without a checkpoint and not a cancelled one', async () => {
+      serve([dev(1, 'sw-core')])
+      expect((await openRecords()).getByText('Without checkpoint')).toBeInTheDocument()
+    })
+
+    it('does not mark a cancelled record', async () => {
+      serve([dev(1, 'sw-core')], { cancelled_at: '2026-12-20T09:00:00' })
+      expect((await openRecords()).queryByText('Without checkpoint')).toBeNull()
+    })
+
+    it('takes them for every device or for one, and shows the result by itself', async () => {
+      let devices = [dev(1, 'sw-core'), dev(2, 'sw-edge')]
+      server.use(
+        http.get('/api/changes', () => HttpResponse.json({ items: [{ ...record, devices }], total: 1 })),
+        http.post('/api/changes/3/checkpoints', async ({ request }) => {
+          posted.push(await request.json())
+          devices = devices.map((d) => ({ ...d, before: point({ state: 'pending', commit: null }) }))
+          return HttpResponse.json({ ...record, devices }, { status: 202 })
+        }),
+      )
+      const modal = await openModal()
+      fireEvent.click(modal.getByRole('button', { name: 'Take all before' }))
+      expect(await modal.findAllByText('Requested')).toHaveLength(2)
+      devices = [dev(1, 'sw-core', point()), dev(2, 'sw-edge', point({ state: 'failed', commit: null, error: 'Timeout: no answer' }))]
+      expect(await modal.findByText('Timeout: no answer')).toBeInTheDocument()
+      expect(modal.getByText('aaaaaaaa')).toBeInTheDocument()
+      expect(modal.queryByRole('button', { name: 'Checkpoint before: sw-core' })).toBeNull()
+      fireEvent.click(modal.getByRole('button', { name: 'Checkpoint before: sw-edge' }))
+      await waitFor(() => expect(posted).toEqual([{ phase: 'before' }, { phase: 'before', nas_ids: [2] }]))
+    })
+
+    it('links to the diff, or says that nothing changed', async () => {
+      serve([
+        dev(1, 'sw-core', point({ late: true }), point({ commit: NEW })), dev(2, 'sw-edge', point(), point()),
+        dev(null, 'sw-gone', point(), point({ commit: NEW })),
+      ])
+      const modal = await openModal()
+      expect(modal.getAllByRole('link')).toHaveLength(1)
+      expect(modal.getByRole('link', { name: 'Diff of sw-core' }))
+        .toHaveAttribute('href', `/config-backup/nas/1?from=${OLD}&to=${NEW}`)
+      expect(modal.getByText('No changes')).toBeInTheDocument()
+      expect(modal.getByText('Late')).toBeInTheDocument()
+    })
+
+    it('can ask again when the result does not arrive', async () => {
+      const waiting = { state: 'pending', commit: null }
+      serve([
+        dev(1, 'sw-core', point(waiting)),
+        dev(2, 'sw-edge', point({ ...waiting, requested_at: dayjs().subtract(6, 'minute').toISOString().slice(0, -1) })),
+      ])
+      const modal = await openModal()
+      expect(modal.queryByRole('button', { name: 'Checkpoint before: sw-core' })).toBeNull()
+      expect(modal.getByRole('button', { name: 'Checkpoint before: sw-edge' })).toBeInTheDocument()
+    })
+
+    it('shows why the server refuses', async () => {
+      serve([dev(1, 'sw-core')])
+      server.use(http.post('/api/changes/3/checkpoints', () => HttpResponse.json({ detail: 'Oxidized is not running' }, { status: 503 })))
+      const modal = await openModal()
+      fireEvent.click(modal.getByRole('button', { name: 'Checkpoint after: sw-core' }))
+      expect(await modal.findByRole('alert')).toHaveTextContent('Oxidized is not running')
+    })
+
+    it.each([['an auditor', 'auditor', {}], ['a cancelled record', 'admin', { cancelled_at: '2026-12-20T09:00:00' }]])(
+      'is read-only for %s', async (_, role, over) => {
+        auth.role = role
+        serve([dev(1, 'sw-core')], over)
+        const modal = await openModal()
+        expect(modal.getAllByRole('button').map((b) => b.textContent)).toEqual(['Close'])
+      },
+    )
   })
 })
