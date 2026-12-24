@@ -362,7 +362,19 @@ scripts/deploy/deploy.sh v1.13.0                   # asks for confirmation; --ye
 
 It refuses (exit 2, nothing changed) on a replica, on a checkout with
 uncommitted changes, while another deploy runs, or for a tag that is missing,
-already running or older. Otherwise:
+already running or older.
+
+It also refuses when the compose command (`DEPLOY_COMPOSE`, or
+`bash scripts/start.sh`) uses other compose files, or the same ones in another
+order, than the label `com.docker.compose.project.config_files` of the running
+containers (#384), because it would recreate them with a different
+configuration. The message shows both lists and the `DEPLOY_COMPOSE` value to
+use; `--dry-run` fails the same way. For a deliberate change, set
+`DEPLOY_ALLOW_COMPOSE_CHANGE=1`. A container that compose does not recreate
+keeps its old label, so the next deploy can report it again. Without a label it
+only warns. A wrapper command is run once with `docker` replaced by a function
+that prints its arguments; the check reads the current checkout, before the
+release is checked out. Otherwise:
 
 1. When the release adds a migration, it dumps the database to
    `DEPLOY_BACKUP_DIR` (default `~/zr-deploy-backups`, mode 600;
@@ -384,7 +396,8 @@ already running or older. Otherwise:
    the revision from before the deploy, then puts the rollback images back as
    `latest`, restores the previous checkout and starts the stack without
    building. It never restores the dump by itself: if the downgrade fails it
-   stops and prints the dump path.
+   stops and prints the dump path. After the previous release is started, the
+   same health gate runs on it (#384), for up to `DEPLOY_HEALTH_TIMEOUT` again.
 6. When the gate passes it records the release (node, version, tag, commit SHA)
    in the `deployments` table. The Nodes page reads it to offer replica updates
    ([ha-guide.md](ha-guide.md) "Authorize a replica update"); a failed write only
@@ -395,8 +408,10 @@ already running or older. Otherwise:
    refused and the replicas are updated by hand.
 
 The last line says what happened: `RESULT: deployed ...` (exit 0),
-`RESULT: rolled_back to ...: <failed check>` (exit 3) or `RESULT: failed: ...`
-(exit 1, read the lines above it).
+`RESULT: rolled_back to ...: <failed check>` (exit 3, the previous release is
+healthy), `RESULT: rolled_back_unhealthy to ...: <failed check>; still failing:
+<services and checks>` (exit 1, the previous release was restored but it is not
+healthy) or `RESULT: failed: ...` (exit 1, read the lines above it).
 
 - Run it inside `tmux` (or with `nohup ... > deploy.log`): Ctrl-C, `SIGTERM`
   or a dropped SSH session after the images were tagged makes it roll back
@@ -439,7 +454,9 @@ What one run does (every 30 s):
    are the primary's clock, never the replica's).
 2. `pending`: accepts it only if the tag matches `vX.Y.Z`, the version is the
    tag without `v`, the tag exists in `origin` and resolves to the recorded
-   commit SHA, and the checkout is clean. It writes `<id>:claim` to
+   commit SHA, the checkout is clean, and its compose command uses the same
+   compose files as the running containers (#384, as on the primary; override
+   with `DEPLOY_ALLOW_COMPOSE_CHANGE=1` in the unit). It writes `<id>:claim` to
    `.update-agent/report`; the primary moves the order to `running` after the
    next heartbeat. A refused order is reported `failed` and nothing else
    changes.
@@ -498,11 +515,13 @@ heartbeat:
 | `claim` | The agent validated the order and waits for the primary to mark it `running`. |
 | `succeeded` | Updated, health gate passed. |
 | `rolled_back` | The gate failed (or the run was interrupted); the previous release is running again. The `RESULT` line and the journal say which check failed. |
-| `failed` | The order was refused (bad tag, unknown tag, SHA mismatch, another node's version, dirty checkout), the build or image tagging failed, or the rollback itself failed (then check the stack by hand: `.update-agent/progress` is kept and the next run retries the rollback). |
+| `failed` | The order was refused (bad tag, unknown tag, SHA mismatch, another node's version, dirty checkout, other compose files), the build or image tagging failed, or the rollback itself failed (then check the stack by hand: `.update-agent/progress` is kept and the next run retries the rollback). |
 
 Settings (environment of the unit; defaults in the script header):
 `UPDATE_AGENT_COMPOSE` (default `bash scripts/start.sh`, which applies the
-replica overlay), `UPDATE_AGENT_HEALTH_TIMEOUT` (300 s, at least
+replica overlay; a command with spaces is quoted as
+`Environment="UPDATE_AGENT_COMPOSE=docker compose -f ... -f ..."`),
+`DEPLOY_ALLOW_COMPOSE_CHANGE`, `UPDATE_AGENT_HEALTH_TIMEOUT` (300 s, at least
 `HEARTBEAT_INTERVAL` + `UPDATE_AGENT_HEARTBEAT_MARGIN`, else the run is
 refused), `UPDATE_AGENT_POLL_INTERVAL`, `UPDATE_AGENT_MAX_LAG`.
 

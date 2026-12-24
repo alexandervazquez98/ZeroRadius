@@ -55,6 +55,14 @@ publishes MariaDB to the replicas) is loaded only by a plain `docker compose`:
 `scripts/start.sh` passes its files with `-f` and leaves it out. Starting such
 a primary with the default would drop that port and stop replication.
 
+`deploy.sh` checks this (#384): when the files of its command differ from the
+label of any running container, it stops before changing anything, also in
+`--dry-run`, and prints both lists and the `DEPLOY_COMPOSE` value to use. The
+order of the files counts. `DEPLOY_ALLOW_COMPOSE_CHANGE=1` deploys a deliberate
+change. A container that compose did not recreate keeps its old label (for
+example `radius-db` after a change of files, or after a promotion with
+`--no-recreate`): check the list shown for it before you set the override.
+
 ## 2. Primary: plan and deploy
 
 ```bash
@@ -78,7 +86,9 @@ tail -f ~/zr-deploy-backups/deploy-vX.Y.Z.log   # Ctrl-C stops tail, not the dep
 
 (`tmux` works as well.) The last line is the result: `RESULT: deployed`,
 `RESULT: rolled_back ...` (the failed check is named; the previous release is
-running again) or `RESULT: failed ...` (read the lines above it).
+running again), `RESULT: rolled_back_unhealthy ...` (the previous release was
+restored but a check still fails: fix what `still failing:` names now) or
+`RESULT: failed ...` (read the lines above it).
 
 **First time only.** A checkout older than v1.13.0 has no
 `scripts/deploy/deploy.sh`. Run the script from a copy of the target tag and

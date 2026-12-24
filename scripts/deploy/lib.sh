@@ -86,6 +86,171 @@ replica_incompatible_reason() {
     printf '%s' "$reason"
 }
 
+# Compose files check (#384). A command using other compose files than the
+# running stack was started with recreates its services with a different
+# configuration.
+
+# Every container of the stack (container_name in docker-compose*.yml).
+STACK_CONTAINERS=(radius-db radius-backend radius-frontend radius-server radius-syslog
+    radius-backup radius-oxidized radius-ansible radius-mysqld-exporter radius-radius-exporter)
+
+# compose_abs PATH: absolute, with the physical path of its directory.
+compose_abs() {
+    local path="$1" dir
+    [[ "$path" == /* ]] || path="$PWD/$path"
+    dir="$(cd "${path%/*}/" 2>/dev/null && pwd -P)" || dir="${path%/*}"
+    printf '%s/%s' "${dir%/}" "${path##*/}"
+}
+
+# compose_list FILE...: the files as the running-stack label lists them
+# (comma-separated, in order), relative to the checkout when inside it.
+compose_list() {
+    local file out="" root
+    root="$(pwd -P)"
+    for file in "$@"; do
+        file="$(compose_abs "$file")"
+        out+="${out:+,}${file#"$root"/}"
+    done
+    printf '%s' "$out"
+}
+
+# compose_probe CMD...: runs a wrapper such as "bash scripts/start.sh" with
+# `docker` replaced by a function that only prints its arguments.
+compose_probe() (
+    # shellcheck disable=SC2329  # called by the wrapper
+    docker() { printf 'zr-arg:%s\n' "$@"; }
+    export -f docker
+    "$@" </dev/null 2>/dev/null | sed -n 's/^zr-arg://p'
+)
+
+# read_compose_command: from the command in DC, sets COMPOSE_FILES (the files
+# it uses, in order), COMPOSE_BEFORE (the words up to "compose") and
+# COMPOSE_OPTIONS (its other options). Fails when they cannot be told.
+read_compose_command() {
+    local i start=0 word args=()
+    COMPOSE_FILES=()
+    COMPOSE_OPTIONS=()
+    COMPOSE_BEFORE=(docker compose)
+    for ((i = 0; i < ${#DC[@]}; i++)); do
+        case "${DC[i]}" in
+            compose | docker-compose | */docker-compose)
+                start=$((i + 1))
+                break
+                ;;
+        esac
+    done
+    if ((start > 0)); then
+        COMPOSE_BEFORE=("${DC[@]:0:start}")
+        ((start == ${#DC[@]})) || args=("${DC[@]:start}")
+    else
+        while IFS= read -r word; do
+            args+=("$word")
+        done < <(compose_probe "${DC[@]}")
+        [[ "${args[0]:-}" == compose ]] || return 1
+        args=("${args[@]:1}")
+    fi
+    for ((i = 0; i < ${#args[@]}; i++)); do
+        word="${args[i]}"
+        case "$word" in
+            -f | --file) i=$((i + 1)); COMPOSE_FILES+=("${args[i]:-}") ;;
+            --file=*) COMPOSE_FILES+=("${word#*=}") ;;
+            *) COMPOSE_OPTIONS+=("$word") ;;
+        esac
+    done
+    ((${#COMPOSE_FILES[@]} == 0)) || return 0
+    # No -f: COMPOSE_FILE (environment or .env), else compose's default files.
+    word="${COMPOSE_FILE:-$(env_value COMPOSE_FILE "")}"
+    if [[ -n "$word" ]]; then
+        IFS="${COMPOSE_PATH_SEPARATOR:-:}" read -ra COMPOSE_FILES <<<"$word"
+        return 0
+    fi
+    for word in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+        [[ -f "$word" ]] && COMPOSE_FILES=("$word") && break
+    done
+    ((${#COMPOSE_FILES[@]} > 0)) || return 1
+    for word in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
+        [[ -f "$word" ]] && COMPOSE_FILES+=("$word") && break
+    done
+    return 0
+}
+
+# compose_files_check SETTING: compares the compose files of the command in DC
+# (set by the SETTING environment variable) with the label of every running
+# container of the stack. Returns 1, printing both lists and the value to use,
+# when they differ, unless DEPLOY_ALLOW_COMPOSE_CHANGE=1. Without a running
+# container or a label it only warns. Runs in the checkout.
+compose_files_check() {
+    local setting="$1" c out label file list i running=0 chosen="" differs=no
+    local lists=() owners=() files=()
+    for c in "${STACK_CONTAINERS[@]}"; do
+        out="$(t docker inspect -f '{{.State.Status}}|{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$c" 2>/dev/null)" || continue
+        case "${out%%|*}" in
+            running | restarting | paused) running=$((running + 1)) ;;
+            *) continue ;;
+        esac
+        label=""
+        [[ "$out" != *"|"* ]] || label="${out#*|}"
+        [[ -n "$label" ]] || continue
+        IFS=, read -ra files <<<"$label"
+        list="$(compose_list "${files[@]}")"
+        for ((i = 0; i < ${#lists[@]}; i++)); do
+            [[ "${lists[i]}" != "$list" ]] || break
+        done
+        lists[i]="$list"
+        owners[i]="${owners[i]:+${owners[i]} }$c"
+    done
+    if ((running == 0)); then
+        echo "WARNING: no running container of this stack: the compose files cannot be compared; continuing"
+        return 0
+    fi
+    if ((${#lists[@]} == 0)); then
+        echo "WARNING: the running containers have no com.docker.compose.project.config_files label: the compose files cannot be compared; continuing"
+        return 0
+    fi
+
+    if read_compose_command; then
+        chosen="$(compose_list "${COMPOSE_FILES[@]}")"
+    fi
+    for list in "${lists[@]}"; do
+        [[ "$list" == "$chosen" ]] || differs=yes
+    done
+    [[ "$differs" == yes ]] || return 0
+
+    {
+        if [[ "${DEPLOY_ALLOW_COMPOSE_CHANGE:-}" == 1 ]]; then
+            echo "WARNING: the compose files differ from those of the running stack."
+        else
+            echo "ERROR: the compose files differ from those of the running stack."
+        fi
+        echo "  running stack:"
+        for ((i = 0; i < ${#lists[@]}; i++)); do
+            echo "    ${owners[i]}: ${lists[i]}"
+        done
+        echo "  chosen command (${DC[*]}):"
+        echo "    ${chosen:-cannot tell which compose files it uses}"
+        echo "  To keep the running configuration, use the command of the list your server should have:"
+        for list in "${lists[@]}"; do
+            IFS=, read -ra files <<<"$list"
+            out="${COMPOSE_BEFORE[*]:-docker compose}"
+            for file in "${files[@]}"; do
+                out+=" -f $file"
+            done
+            [[ ${#COMPOSE_OPTIONS[@]} -eq 0 ]] || out+=" ${COMPOSE_OPTIONS[*]}"
+            if [[ "$list" == *[[:space:]\"\$\`\\]* ]]; then
+                echo "    (a file path has spaces or shell characters, which $setting cannot hold: $list)"
+            else
+                echo "    $setting=\"$out\""
+            fi
+        done
+        echo "  To change the compose files on purpose: DEPLOY_ALLOW_COMPOSE_CHANGE=1"
+    } >&2
+    if [[ "${DEPLOY_ALLOW_COMPOSE_CHANGE:-}" == 1 ]]; then
+        echo "DEPLOY_ALLOW_COMPOSE_CHANGE=1: continuing with other compose files"
+        return 0
+    fi
+    return 1
+}
+
 # db_query: runs the SQL on stdin in the node's database (password and
 # database name are expanded inside the container, never on this command line).
 db_query() {
