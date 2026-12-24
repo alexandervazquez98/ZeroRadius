@@ -47,6 +47,34 @@ def test_other_messages_are_not_config_changes(program, message):
     assert not config_change.is_config_change(program, message)
 
 
+# Moxa switches (#329): the suffix names the source; older firmware sends none.
+MOXA_CHANGES = [f"Configuration change activated{suffix}" for suffix in (
+    " by [WEB VLAN]", " by [WEB Port Setting]", " by [WEB Account]", " by [WEB Syslog]",
+    " by [WEB Login Auth.]", " by [by CLI]", " by [CLI Save]", " by [upgrade config]", "",
+)]
+
+
+@pytest.mark.parametrize("program", [None, "moxa"])
+@pytest.mark.parametrize("message", MOXA_CHANGES)
+def test_moxa_config_change_messages_are_detected(program, message):
+    assert config_change.is_config_change(program, message)
+
+
+@pytest.mark.parametrize("program", [None, "moxa"])
+@pytest.mark.parametrize("message", [
+    "[Account:admin] successfully logged in via local.",
+    "[Account:admin] successfully logged in via SSH.",  # includes the backup's own login
+    "[Account:admin] logged out via SSH.",
+    "Port 1 link on",
+    "Port 1 link off",
+    "RSTP new root has been elected in topology",
+    "RSTP topology has been changed",
+    "Warm start",
+])
+def test_other_moxa_messages_are_not_config_changes(program, message):
+    assert not config_change.is_config_change(program, message)
+
+
 # ── debounce ──────────────────────────────────────────────────────────────────
 
 
@@ -169,6 +197,21 @@ async def test_nothing_is_requested_while_the_module_is_off(maker, requested):
     await asyncio.sleep(0.02)
 
     assert requested == []
+
+
+async def test_a_burst_of_moxa_changes_makes_one_backup_request(maker, monkeypatch):
+    requested: list[int] = []
+    sched = config_change.ChangeBackupScheduler(request=requested.append, delay=0.05)
+    monkeypatch.setattr(config_change, "scheduler", sched)
+    nas_id = await add_nas(maker, "192.0.2.34")
+    await enable(maker)
+
+    async with maker() as db:
+        for message in MOXA_CHANGES:
+            await config_change.handle_ingested(db, [ev("192.0.2.34", None, message)])
+    await asyncio.sleep(0.15)
+
+    assert requested == [nas_id]
 
 
 # ── ingest wiring ─────────────────────────────────────────────────────────────

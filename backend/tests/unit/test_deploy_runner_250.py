@@ -38,7 +38,9 @@ with open(calls_path, "a") as fh:
     fh.write(json.dumps({{"args": args, "stdin": data}}) + "\n")
 text = " ".join(args) + "\n" + data
 new = st["deployed"] == "new"
-fail = set(cfg.get("fail_on_new", [])) if new else set()
+# True once `up --no-build` brought the previous release back.
+rolled = st.get("rolled_back", False)
+fail = set(cfg.get("fail_on_new" if new else "fail_on_rollback", [])) if new or rolled else set()
 version = cfg["new"] if new else cfg["old"]
 head = cfg["new_rev"] if new else cfg["old_rev"]
 out, code = "", 0
@@ -67,6 +69,7 @@ if args[0] == "compose":
         started = named or cfg.get("services", [])
         if "--no-build" in args:
             st["deployed"] = "old"
+            st["rolled_back"] = True
             if cfg.get("rollback_up_fails"):
                 code = 1
         else:
@@ -93,7 +96,16 @@ elif args[:2] == ["image", "inspect"]:
     code = 1 if cfg.get("runner_image_gone") else 0
 elif args[0] == "inspect":
     name = args[-1]
-    if "Config.Image" in text:
+    if "Config.Labels" in text:
+        # "<state>|<compose files label>", only for the containers in cfg.
+        labels = cfg.get("labels", {{}})
+        if name in labels:
+            out = "running|" + labels[name] + "\n"
+        else:
+            code = 1
+    elif rolled and name in cfg.get("down_after_rollback", []):
+        out = "exited \n"
+    elif "Config.Image" in text:
         out = "zeroradius-" + {{"radius-backend": "backend", "radius-frontend": "frontend",
                                "radius-server": "radius", "radius-syslog": "syslog",
                                "radius-ansible": "ansible"}}[name] + "\n"
