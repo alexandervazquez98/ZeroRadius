@@ -62,6 +62,24 @@ radtest testuser testpassword 127.0.0.1 0 testing123
 #   Received Access-Accept Id 1 from 127.0.0.1:1812
 ```
 
+## Load the seeds
+
+The tests need their users, groups and policies in the database. With the
+ephemeral stack, from the repository root:
+
+```bash
+docker compose -f docker-compose.test.yml up -d --build test-db test-radius
+for seed in radius-tests/fixtures/*.sql seed_cambium_proxy_baseline.sql; do
+  docker exec -i zeroradius-test-db \
+    mariadb -utest_user -ptest_password zeroradius_test < "$seed" || break
+done
+```
+
+Each seed deletes and recreates only its own rows, so it can be loaded again.
+The tests must come from an address registered as NAS with the secret
+`testing123`. The seeds register `127.0.0.1` and `172.18.0.1`; if the requests
+arrive from another Docker gateway, add it to the `nas` table.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
@@ -140,8 +158,8 @@ before the matrix runs. **Fail fast** if any expected object is missing.
 
 ## Cambium AP proxy baseline (real `.212` environment)
 
-A second deterministic seed (`radius-tests/fixtures/seed_mac_priority.sql`)
-backs the `test_radius_mac_priority.py` suite.
+A second deterministic seed (`seed_cambium_proxy_baseline.sql`, in the
+repository root) backs the `test_radius_mac_priority.py` suite.
 
 Coverage of the baseline:
 
@@ -220,7 +238,9 @@ radius-tests/
 ├── dictionary                                    # FreeRADIUS test dictionary
 ├── fixtures/
 │   ├── seed_authorization_matrix.sql
-│   ├── seed_mac_priority.sql
+│   ├── seed_basic_users.sql
+│   ├── seed_huntgroup_enforcement.sql
+│   ├── seed_mikrotik.sql
 │   └── seed_vendor_scenarios.sql
 ├── requirements.txt                              # pyrad, pytest
 └── README.md                                     # this file

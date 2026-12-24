@@ -134,6 +134,7 @@ The container will then apply the migration and start.
 | `nas_categories` initial set | Seed script `backend/scripts/seed_*.py` | Manual, agent-scriptable |
 | First superadmin | `python -m scripts.seed_admin` | One-time per fresh volume |
 | Authorization matrix baseline | `radius-tests/fixtures/seed_authorization_matrix.sql` | When running RADIUS tests |
+| Basic test users | `radius-tests/fixtures/seed_basic_users.sql` | When running `test_radius_auth.py` or `test_radius_vsa.py` |
 | Cambium proxy baseline | `seed_cambium_proxy_baseline.sql` (root) | When running `test_radius_mac_priority.py` |
 
 ## 8. Common queries
