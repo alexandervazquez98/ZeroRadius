@@ -380,6 +380,21 @@ CREATE TABLE IF NOT EXISTS notifications (
     INDEX idx_notifications_acked_at (acked_at)
 ) ENGINE=InnoDB;
 
+-- Device restarts (#362), detected on syslog ingestion. nas_id is NULL for an
+-- unregistered address, whose nas_name is the address, or a deleted NAS.
+CREATE TABLE IF NOT EXISTS device_restarts (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nas_id INT NULL,
+    nas_name VARCHAR(128) NOT NULL,
+    nas_ip VARCHAR(45) NOT NULL,
+    restarted_at DATETIME(6) NOT NULL,      -- UTC
+    type VARCHAR(16) NOT NULL,              -- command | cold_start
+    username VARCHAR(128) NULL,
+    message TEXT NOT NULL,                  -- the syslog message that set the type
+    INDEX idx_device_restarts_restarted_at (restarted_at),
+    CONSTRAINT fk_device_restarts_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
 -- Staged CD (#251): replica update orders authorized by a superadmin. The
 -- primary writes pending / cancelled; the replica's update agent (#252) the
 -- rest. expires_at is on the primary clock (UTC).

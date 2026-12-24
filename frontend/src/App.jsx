@@ -30,6 +30,7 @@ import Automation from './pages/Automation';
 import CredentialRotation from './pages/CredentialRotation';
 import ConfigHistory from './pages/ConfigHistory';
 import ChangeControl from './pages/ChangeControl';
+import DeviceRestarts from './pages/DeviceRestarts';
 import ModuleGuard from './components/ModuleGuard';
 
 /** Simple page shown when a user lacks permissions to access a route */
@@ -73,6 +74,7 @@ function App() {
                         <Route path="audit" element={<ErrorBoundary><Audit /></ErrorBoundary>} />
                         <Route path="dictionaries" element={<ErrorBoundary><Dictionaries /></ErrorBoundary>} />
                         <Route path="syslog" element={<ErrorBoundary><SyslogDashboard /></ErrorBoundary>} />
+                        <Route path="device-restarts" element={<ErrorBoundary><DeviceRestarts /></ErrorBoundary>} />
 
                         {/* Superadmin-only: System Users */}
                         <Route

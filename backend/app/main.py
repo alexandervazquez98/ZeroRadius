@@ -28,6 +28,7 @@ from app.routers import (
     device_access,
     automation,
     credential_rotation,
+    device_restarts,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -510,6 +511,7 @@ app.include_router(credential_rotation.router)
 # Syslog Compliance API
 # ---------------------------------------------------------------------------
 app.include_router(syslog.router)
+app.include_router(device_restarts.router)
 
 
 # ---------------------------------------------------------------------------
