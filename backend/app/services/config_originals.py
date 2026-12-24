@@ -11,10 +11,10 @@ from __future__ import annotations
 import datetime
 import logging
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import ConfigOriginal
+from app.models.models import ConfigOriginal, Nas
 from app.services.update_orders import naive_utc
 from app.services.vault import Vault, VaultKeyError, get_vault
 
@@ -45,8 +45,10 @@ async def store(db: AsyncSession, nas_id: int, content: bytes) -> None:
     Raises VaultKeyError without a valid key."""
     vault = get_vault()
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    # Two deliveries of the same NAS at once would both be stored.
+    await db.execute(select(Nas.id).where(Nas.id == nas_id).with_for_update())
     rows = select(ConfigOriginal).where(ConfigOriginal.nas_id == nas_id).order_by(ConfigOriginal.id.desc())
-    last = (await db.execute(rows.limit(1))).scalar_one_or_none()
+    last = (await db.execute(rows.limit(1).with_for_update())).scalar_one_or_none()
     if last is not None and _same(vault, last, content):
         last.last_seen_at = now
         return
@@ -75,16 +77,23 @@ async def reencrypt(db: AsyncSession) -> tuple[int, int]:
     done = unreadable = 0
     # One at a time: each can take several MiB.
     for original_id in (await db.execute(select(ConfigOriginal.id))).scalars().all():
-        row = await db.get(ConfigOriginal, original_id)
-        if row is None or vault.is_current(row.content_enc):
+        token = await db.scalar(select(ConfigOriginal.content_enc).where(ConfigOriginal.id == original_id))
+        if token is None or vault.is_current(token):
             continue
         try:
-            row.content_enc = vault.rotate(row.content_enc)
+            rotated = vault.rotate(token)
         except VaultKeyError:
             unreadable += 1
             continue
+        # An UPDATE, not the ORM: the row may have been deleted meanwhile.
+        result = await db.execute(
+            update(ConfigOriginal)
+            .where(ConfigOriginal.id == original_id)
+            .values(content_enc=rotated)
+            .execution_options(synchronize_session=False)
+        )
         await db.commit()
-        done += 1
+        done += result.rowcount
     return done, unreadable
 
 

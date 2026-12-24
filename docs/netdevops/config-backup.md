@@ -188,9 +188,12 @@ stock model removes no secret. It runs `config show json` over SSH.
 
 - **SSH Access** must be enabled on the radio. RADIUS logins over SSH are not
   reliable on ePMP, so use a local account in the credential profile.
-- In Git the configuration is stored as indented JSON, with the value of every
-  field whose name says password, passphrase, secret, community, token or key
-  replaced by `<secret hidden>`.
+- In Git the configuration is stored as indented JSON. The value of every field
+  whose name contains `pass`, `pwd`, `secret`, `communit`, `psk`, `token`,
+  `key` or `cred`, or ends in `pw` or `Pin`, is replaced by `<secret hidden>`,
+  and so is any private key. It hides some settings that are not secret; the
+  original has them. A secret in a field with any other name is not recognized:
+  check the first version of each firmware.
 - The original, with its secrets, is stored encrypted: see
   [Encrypted originals](#encrypted-originals).
 - An incomplete answer fails the backup instead of being stored.

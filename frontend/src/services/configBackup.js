@@ -24,8 +24,17 @@ const ConfigBackupService = {
     fileOf(await api.get(`/config-backup/nas/${nasId}/versions/${oid}/download`, { responseType: 'blob' })),
   // Encrypted originals, with their secrets (admins only).
   getOriginals: async (nasId) => (await api.get(`/config-backup/nas/${nasId}/originals`)).data,
-  downloadOriginal: async (nasId, id, reason) =>
-    fileOf(await api.post(`/config-backup/nas/${nasId}/originals/${id}/download`, { reason }, { responseType: 'blob' })),
+  downloadOriginal: async (nasId, id, reason) => {
+    try {
+      return fileOf(await api.post(`/config-backup/nas/${nasId}/originals/${id}/download`, { reason }, { responseType: 'blob' }));
+    } catch (err) {
+      // With responseType blob the error body is a blob too.
+      if (err.response?.data instanceof Blob) {
+        err.response.data = await new Response(err.response.data).json().catch(() => null);
+      }
+      throw err;
+    }
+  },
 };
 
 export const errorDetail = (err, fallback) => {

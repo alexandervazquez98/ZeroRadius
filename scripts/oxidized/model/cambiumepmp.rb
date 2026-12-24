@@ -12,7 +12,8 @@ require 'net/http'
 require 'uri'
 
 class CambiumEPMP < Oxidized::Model
-  SECRET_NAME = /pass(?:word|phrase|wd|code)|secret|community|psk|token|key(?:s|\d+)?\z/i.freeze
+  # Wide on purpose: a setting hidden by mistake is still in the original.
+  SECRET_NAME = /pass|pwd|pw\d*\z|secret|communit|psk|token|key|cred|(?-i:Pin|PIN|\Apin|_pin)\d*\z/i.freeze
   PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/.freeze
   HIDDEN = '<secret hidden>'.freeze
   TOKEN_HEADER_FILE = '/home/oxidized/.config/oxidized/zr-token-header'.freeze
@@ -50,18 +51,42 @@ class CambiumEPMP < Oxidized::Model
   end
 
   def json_object?(text)
-    JSON.parse(text.dup.force_encoding('UTF-8').scrub).is_a?(Hash)
+    config = JSON.parse(text.dup.force_encoding('UTF-8').scrub)
+    config.is_a?(Hash) && !config.empty?
   rescue JSON::ParserError
     false
   end
 
-  def hide_secrets(value, secret = false)
+  def hide_secrets(value)
     case value
-    when Hash then value.map { |name, v| [name, hide_secrets(v, secret || SECRET_NAME.match?(name))] }.to_h
-    when Array then value.map { |v| hide_secrets(v, secret) }
-    when nil, true, false, '' then value
-    when PRIVATE_KEY then HIDDEN
-    else secret ? HIDDEN : value
+    when Hash then hide_in_object(value)
+    when Array then value.map { |v| hide_secrets(v) }
+    when String
+      text = value.scrub
+      PRIVATE_KEY.match?(text) ? HIDDEN : text
+    else value
+    end
+  end
+
+  def hide_in_object(object)
+    # {"name": "snmpCommunity", "value": "..."}
+    secret_pair = object.any? { |k, v| k.scrub.match?(/\A(?:name|key|param|parameter)\z/i) && v.is_a?(String) && secret_name?(v) }
+    object.map do |name, v|
+      secret = secret_name?(name) || (secret_pair && name.scrub.match?(/\Aval(?:ue)?\z/i))
+      [name.scrub, secret ? hide_all(v) : hide_secrets(v)]
+    end.to_h
+  end
+
+  def secret_name?(name)
+    SECRET_NAME.match?(name.scrub)
+  end
+
+  # Everything under a secret name, but whether it is set stays visible.
+  def hide_all(value)
+    case value
+    when nil, true, false, '', {} then value
+    when Array then value.map { |v| hide_all(v) }
+    else HIDDEN
     end
   end
 

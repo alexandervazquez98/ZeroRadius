@@ -124,6 +124,35 @@ class CambiumEPMPTest < Minitest::Test
     assert_equal '', props['emptyPassword']
   end
 
+  def stored_props(props)
+    JSON.parse(CambiumEPMP.new.run(session(JSON.generate('device_props' => props))).force_encoding('UTF-8'))['device_props']
+  end
+
+  def test_other_secret_names_are_hidden
+    names = %w[authPass privPass snmpSNMPv3AuthPass pwd userPwd loginPW wepkey_1 key_1 keyValue
+               encryptionKeyHex privateKeyData passHash credential pin wpsPin snmpCommunities]
+    stored_props(names.map { |n| [n, 'leak'] }.to_h).each { |name, value| assert_equal '<secret hidden>', value, name }
+    assert_equal '<secret hidden>', stored_props('userPin' => 1234)['userPin']
+  end
+
+  def test_other_settings_are_kept
+    props = { 'watchdogPingInterval' => '5', 'snmpv3UserAuthMethod' => 'md5', 'systemName' => 'x', 'txPower' => '20' }
+    assert_equal props, stored_props(props)
+  end
+
+  def test_secrets_in_pairs_and_tables_are_hidden
+    pair = { 'name' => 'snmpReadOnlyCommunity', 'value' => 'leak' }
+    plain = { 'name' => 'txPower', 'value' => '20' }
+    props = stored_props('t' => [pair, plain], 'snmpCommunity' => { 'leak' => 'ro' })
+    assert_equal [pair.merge('value' => '<secret hidden>'), plain], props['t']
+    assert_equal '<secret hidden>', props['snmpCommunity']
+  end
+
+  def test_invalid_text_does_not_stop_the_backup
+    stored = CambiumEPMP.new.run(session('{"name": "x\\udc00y", "a\\udc00": 1, "psk": "leak"}'))
+    refute_includes stored, 'leak'
+  end
+
   def test_the_original_is_sent_unchanged
     CambiumEPMP.new.run(session(CONFIG))
     assert_equal 1, @requests.size
@@ -158,7 +187,7 @@ class CambiumEPMPTest < Minitest::Test
   end
 
   def test_an_incomplete_configuration_fails_and_is_not_stored
-    ['', CONFIG[0..-40], 'Permission denied'].each do |bad|
+    ['', '{}', CONFIG[0..-40], 'Permission denied'].each do |bad|
       error = assert_raises(RuntimeError) { CambiumEPMP.new.run(session(bad)) }
       SECRETS.each { |s| refute_includes error.full_message(highlight: false), s }
       assert_nil error.cause

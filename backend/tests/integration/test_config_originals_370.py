@@ -251,6 +251,40 @@ async def test_originals_are_encrypted_again_with_a_new_key(async_client, maker,
     assert [config_originals.decrypt(r) for r in await stored(maker, nas_id)] == [b'{"a": 1}', b'{"a": 2}']
 
 
+async def test_a_version_deleted_meanwhile_does_not_stop_the_others(async_client, maker, on, monkeypatch):
+    nas_id = await add_nas(maker)
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    monkeypatch.setenv("ZR_VAULT_KEY", old)
+    for content in (b'{"a": 1}', b'{"a": 2}'):
+        await send(async_client, nas_id, content)
+    first, second = await stored(maker, nas_id)
+    monkeypatch.setenv("ZR_VAULT_KEY", f"{new},{old}")
+    deleted = []
+
+    async def delete_first():
+        async with maker() as other:
+            await other.execute(delete(ConfigOriginal).where(ConfigOriginal.id == first.id))
+            await other.commit()
+
+    async with maker() as db:
+        execute = db.execute
+
+        async def racing(statement, *args, **kwargs):
+            if statement.is_update and not deleted:
+                deleted.append(True)
+                await db.rollback()
+                await delete_first()
+            return await execute(statement, *args, **kwargs)
+
+        monkeypatch.setattr(db, "execute", racing)
+        assert await config_originals.reencrypt(db) == (1, 0)
+
+    assert deleted
+    monkeypatch.setenv("ZR_VAULT_KEY", new)
+    (row,) = await stored(maker, nas_id)
+    assert row.id == second.id and config_originals.decrypt(row) == b'{"a": 2}'
+
+
 async def test_an_original_of_a_lost_key_is_kept_and_counted(async_client, maker, on, monkeypatch):
     nas_id = await add_nas(maker)
     await send(async_client, nas_id)

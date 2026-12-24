@@ -82,13 +82,13 @@ describe('Original configurations', () => {
 
   it('shows a refused download and saves nothing', async () => {
     server.use(http.post('/api/config-backup/nas/7/originals/:id/download', () =>
-      HttpResponse.json({ detail: 'x' }, { status: 503 })))
+      HttpResponse.json({ detail: 'ZR_VAULT_KEY is not set' }, { status: 503 })))
     await renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Download original' }))
     fireEvent.change(screen.getByLabelText(/Reason to download/), { target: { value: 'test' } })
     fireEvent.click(screen.getByRole('button', { name: 'Download' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Download failed')
+    expect(await screen.findByRole('alert')).toHaveTextContent('ZR_VAULT_KEY is not set')
     expect(saved).toEqual([])
   })
 
