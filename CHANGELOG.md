@@ -15,11 +15,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.26.0] - 2026-12-24
 
+Dictionary changes made in the panel reach every RADIUS node, and Cisco IOS backups
+no longer fail when the switch has a one-line banner.
+
+> **Before updating:** if you edited or deleted a **shipped** dictionary (Cisco,
+> MikroTik or Cambium 450) in the panel, restore the file with Git and repeat the
+> change in the panel after the update. Uploaded dictionaries need nothing: they are
+> stored in the database at the first start of the backend.
+>
 > **Upgrade note:** migration `e0123f6` adds the table `radius_dictionaries` and the
-> column `node_heartbeats.dictionary_report`. The dictionaries uploaded before are
-> stored in the database at the first start of the backend. If you edited or deleted
-> a **shipped** dictionary (Cisco, MikroTik or Cambium 450) in the panel, restore the
-> file with Git before updating and repeat the change in the panel afterwards.
+> column `node_heartbeats.dictionary_report`. `radius-server` is rebuilt and
+> recreated on every node, with the new volume `radius_dictionaries`, and
+> `radius-oxidized` is recreated on the primary to load the new `ios` model. Primary
+> first, then replicas: `scripts/deploy/deploy.sh v1.26.0`.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade d0123f5`, which deletes the dictionary changes stored in the
+> database. Uploaded dictionaries stay as files on the primary; changes to shipped
+> ones are lost.
 
 ### Added
 
