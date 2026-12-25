@@ -258,6 +258,8 @@ services:
       - ./scripts/oxidized/report.sh:/usr/local/bin/zr-oxidized-report.sh:ro
       # Custom Oxidized models shipped with ZeroRadius (Moxa #268, Cambium ePMP #370, Cisco IOS).
       - ./scripts/oxidized/model:/usr/local/share/zr-oxidized/model:ro
+      # SSH input that checks the stored host keys (#389).
+      - ./scripts/oxidized/input:/usr/local/share/zr-oxidized/input:ro
       # Config, Git repository of the backups and state.
       - oxidized_data:/home/oxidized/.config/oxidized
       # Optional SSH key for OXIDIZED_GIT_REMOTE (id_rsa, PEM format).
