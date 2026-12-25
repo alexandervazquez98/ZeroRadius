@@ -66,8 +66,7 @@ rule, with a reason and an end date. The rule stays listed as accepted, but it
 does not count for the status, the notifications or the weekly report.
 
 - It covers one rule on one device.
-- When it ends, the device does not comply again, with a new warning in the bell
-  unless other broken rules of the device were already notified.
+- When it ends, the device does not comply again, with a new warning in the bell.
 - It ends before its date when an admin ends it, or when the rule changes what it
   asks for (category, model or line). A new name does not end it.
 - Setting and ending an exception is audited.

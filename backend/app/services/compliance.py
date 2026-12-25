@@ -137,6 +137,8 @@ class Device:
     violations: list[ComplianceViolation] = field(default_factory=list)
     # Accepted deviations that have not ended, by rule.
     exceptions: dict[int, ComplianceException] = field(default_factory=dict)
+    # Rules whose exception ended and is not notified yet.
+    ended: set[int] = field(default_factory=set)
 
     @property
     def open_violations(self) -> list[ComplianceViolation]:
@@ -195,10 +197,14 @@ async def load_devices(db: AsyncSession, now: datetime.datetime) -> list[Device]
         device = devices.get(violation.nas_id)
         if device is not None and device.current:
             device.violations.append(violation)
-    active = select(ComplianceException).where(ComplianceException.expires_at > now)
-    for exception in (await db.execute(active)).scalars():
-        if exception.nas_id in devices:
-            devices[exception.nas_id].exceptions[exception.rule_id] = exception
+    for exception in (await db.execute(select(ComplianceException))).scalars():
+        device = devices.get(exception.nas_id)
+        if device is None:
+            continue
+        if exception.expires_at > now:
+            device.exceptions[exception.rule_id] = exception
+        else:
+            device.ended.add(exception.rule_id)
     return list(devices.values())
 
 
@@ -245,15 +251,25 @@ async def _store(maker, device: Device, broken: dict[int, Optional[str]], now: d
 async def _notify(db: AsyncSession, devices: Iterable[Device], now: datetime.datetime) -> None:
     """One notification for each device that stops complying, breaks another
     rule, or whose exception ended. Never one for several devices.
-    ``notified`` is cleared once it complies."""
+    ``notified`` is cleared once it complies, and an exception that ended is
+    deleted once it is handled here."""
     drifted = []
     for device in devices:
         if not device.current:
             continue
         broken = device.open_violations
-        if broken and (not device.result.notified or any(v.since == now for v in broken)):
+        if broken and (
+            not device.result.notified or any(v.since == now or v.rule_id in device.ended for v in broken)
+        ):
             drifted.append((device, len(broken)))
         device.result.notified = bool(broken)
+        if device.ended:
+            # By date: an admin may have renewed it meanwhile.
+            await db.execute(
+                delete(ComplianceException).where(
+                    ComplianceException.nas_id == device.nas.id, ComplianceException.expires_at <= now
+                )
+            )
     for device, count in drifted:
         await add_notification(
             db,

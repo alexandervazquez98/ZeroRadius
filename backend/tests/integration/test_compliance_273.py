@@ -312,6 +312,23 @@ async def test_another_broken_rule_on_a_drifted_device_is_notified(maker, repo, 
     ]
 
 
+async def test_an_ended_exception_is_notified_on_a_device_that_breaks_another_rule(maker, repo, category):
+    accepted = await add_rule(maker, category)
+    nas_id = await add_nas(maker, repo, category, 1, BAD)
+    await compliance.evaluate(maker, NOW)
+    await accept(maker, nas_id, accepted, NOW + 2 * HOUR)
+    await add_rule(maker, category, name="another", text="service that-is-missing")
+    await compliance.evaluate(maker, NOW + HOUR)
+    before = len(await notices(maker))
+
+    # Its end adds one warning, once.
+    await compliance.evaluate(maker, NOW + 3 * HOUR)
+    await compliance.evaluate(maker, NOW + 4 * HOUR)
+    after = await notices(maker)
+    assert len(after) == before + 1
+    assert after[-1].message == "sw-1 (192.0.2.1) breaks 2 rules of t273-switch."
+
+
 # ── exceptions ────────────────────────────────────────────────────────────────
 
 
