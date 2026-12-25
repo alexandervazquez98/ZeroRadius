@@ -11,6 +11,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A backup requested for a configuration change that cannot reach the device is
+  requested again 2, 5 and 15 minutes after the failure, for every vendor (#329).
+  Authentication failures and unknown errors are not retried.
+
 ---
 
 ## [v1.27.0] - 2026-12-24

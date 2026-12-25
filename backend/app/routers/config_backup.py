@@ -41,7 +41,16 @@ from app.schemas.schemas import (
     ConfigOriginalDownload,
     ConfigOriginalList,
 )
-from app.services import change_author, change_control, checkpoints, config_history, config_originals, oxidized, service_logins
+from app.services import (
+    change_author,
+    change_control,
+    checkpoints,
+    config_change,
+    config_history,
+    config_originals,
+    oxidized,
+    service_logins,
+)
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -202,6 +211,7 @@ async def oxidized_event(
         service_logins.backup_ended(nas_id, now, job_time)
     if event == "node_success":
         oxidized.manual_requests.pop(nas_id, None)
+        config_change.scheduler.succeeded(nas_id)
         row.last_status = "ok"
         row.previous_success_at = row.last_success_at
         row.last_attempt_at = now
@@ -213,6 +223,7 @@ async def oxidized_event(
         text = ": ".join(p for p in (err_type, err_reason) if p) or "Backup failed"
         text = _failure_text(await redact_credentials(db, nas_id, text))
         await _record_failure(db, nas, row, text)
+        config_change.scheduler.failed(nas_id, err_type)
         ask_again = await checkpoints.finish(db, nas_id, now=now, job_time=job_time, error=text)
     else:  # post_store: the config changed and was committed
         if commitref:
