@@ -20,7 +20,7 @@ inventory; maintained tools (Oxidized, Ansible) access the devices.
 | Change control | [change-control.md](change-control.md) | #272, #359 | Documented |
 | Compliance | [compliance.md](compliance.md) | #273 | Pending |
 | Standard automated changes | [standard-changes.md](standard-changes.md) | #275–#278 | Pending |
-| Orchestration and observability | [orchestration-observability.md](orchestration-observability.md) | #279–#281 | Pending |
+| Orchestration and observability | [orchestration-observability.md](orchestration-observability.md) | #279–#281 | Metrics and dashboards partly delivered; rest pending |
 | Operations (HA, upgrades, backup, troubleshooting) | [operations.md](operations.md) | all | In progress |
 
 ## How it fits together

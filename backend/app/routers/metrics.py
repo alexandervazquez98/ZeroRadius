@@ -1,6 +1,7 @@
 """
-Metrics router (#159): Prometheus text exposition of the HA node status and the
-backup state, for the Prometheus on the separate monitoring host.
+Metrics router (#159): Prometheus text exposition of the HA node status, the
+backup state and the NetDevOps modules (#281, app.services.netdevops_metrics),
+for the Prometheus on the separate monitoring host.
 
 `GET /metrics` needs `Authorization: Bearer <METRICS_TOKEN>`. With METRICS_TOKEN
 unset or empty the endpoint is disabled (404). It is not rate limited: a scrape
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.models.models import NodeHeartbeat
+from app.services import netdevops_metrics
 from app.services.backup_status import BackupStatus, get_backup_status, parse_time
 from app.services.node_status import build_nodes
 
@@ -155,4 +157,8 @@ async def get_metrics(db: AsyncSession = Depends(get_db)):
     now = datetime.now(timezone.utc)
     rows = (await db.execute(select(NodeHeartbeat))).scalars().all()
     body = render_metrics(build_nodes(rows, now), get_backup_status(now=now), now)
+    lines: list[str] = []
+    for name, help_text, samples in await netdevops_metrics.collect(db):
+        lines += _family(name, help_text, samples)
+    body += "".join(f"{line}\n" for line in lines)
     return Response(content=body, media_type=CONTENT_TYPE)
