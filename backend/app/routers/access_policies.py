@@ -23,6 +23,7 @@ from app.schemas.access_policies import (
     BandwidthProfileOut,
     BandwidthProfilePayload,
 )
+from app.services.account_marks import refuse_ai_group
 from app.services.access_policies_service import (
     ensure_single_active_in_category,
     find_existing_assignment,
@@ -138,6 +139,7 @@ async def create_or_replace_assignment(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.ADMIN, Role.SUPERADMIN),
 ):
+    refuse_ai_group(payload.radius_group)
     await validate_category_membership(
         db,
         payload.username,
@@ -246,6 +248,7 @@ async def create_assignments_bulk(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.ADMIN, Role.SUPERADMIN),
 ):
+    refuse_ai_group(payload.radius_group)
     review_dt = (
         datetime.combine(payload.review_date, datetime.min.time())
         if payload.review_date
@@ -330,6 +333,7 @@ async def bulk_update_assignments(
     editable here, so target_key uniqueness cannot be violated. One audit
     entry per row, committed in the same transaction as the changes.
     """
+    refuse_ai_group(payload.radius_group or "")
     changes = payload.model_dump(exclude_unset=True, exclude={"ids"})
 
     if "radius_group" in changes:
@@ -419,6 +423,7 @@ async def update_assignment(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.ADMIN, Role.SUPERADMIN),
 ):
+    refuse_ai_group(payload.radius_group)
     await validate_segment_exception(db, payload, exclude_id=assignment_id)
 
     await validate_category_membership(

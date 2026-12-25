@@ -11,7 +11,7 @@ from app.core.security import get_current_active_user
 from app.core.limiter import limiter
 from app.routers.device_access import contains
 from app.services.audit import REDACTED, log_audit, EventCode
-from app.services.device_access import SERVICE_ACCOUNT_GROUP
+from app.services.device_access import AI_ASSISTANT_GROUP, SERVICE_ACCOUNT_GROUP
 from typing import Literal, Optional
 from datetime import datetime, timezone
 import json
@@ -97,13 +97,14 @@ async def get_access_logs(
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     nas_ip: Optional[str] = None,
-    accounts: Optional[Literal["people", "service"]] = None,
+    accounts: Optional[Literal["people", "service", "ai"]] = None,
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = Depends(get_current_active_user),
 ):
     """List RADIUS authentication attempts (Access-Accept/Reject) with NAS traceability.
 
-    ``accounts`` keeps only the logins of service accounts, or leaves them out (#344).
+    ``accounts`` keeps the logins of service accounts (#344), of AI assistants
+    (#395), or of everyone else (``people``).
     """
     limit = min(limit, 100)
     stmt = select(RadPostAuth).order_by(RadPostAuth.authdate.desc())
@@ -115,10 +116,17 @@ async def get_access_logs(
         filters.extend(contains(text, (RadPostAuth.nas_ip_address,)))
     if accounts:
         # Compared by the database, as RADIUS does when it reads the groups of a user.
-        is_service = RadPostAuth.username.in_(
-            select(RadUserGroup.username).where(RadUserGroup.groupname == SERVICE_ACCOUNT_GROUP)
+        is_service, is_ai = (
+            RadPostAuth.username.in_(select(RadUserGroup.username).where(RadUserGroup.groupname == group))
+            for group in (SERVICE_ACCOUNT_GROUP, AI_ASSISTANT_GROUP)
         )
-        filters.append(is_service if accounts == "service" else ~is_service)
+        # One list per login: a service account wins if both marks exist.
+        wanted = {
+            "service": (is_service,),
+            "ai": (is_ai, ~is_service),
+            "people": (~is_service, ~is_ai),
+        }
+        filters.extend(wanted[accounts])
 
     stmt = stmt.where(*filters)
 

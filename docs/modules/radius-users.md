@@ -91,7 +91,36 @@ API: `POST /users/check/{id}/setup-link` (admin/superadmin), public
 `GET`/`POST /password-setup/{token}`. See
 [`docs/api-reference.md`](../api-reference.md).
 
-## 4. Cross-references
+## 4. AI assistants (#395)
+
+A RADIUS user that an AI assistant uses to check devices can be marked, so its
+logins do not push those of people off the first pages of System Audit.
+
+**Users → Edit** the password row → **Mark as AI assistant** (admin or
+superadmin). The mark applies at once, asks first and is audited. The same
+button removes it.
+
+| Where | What changes |
+|---|---|
+| Users | An **AI assistant** badge |
+| System Audit | Its logins, accepted and rejected, are in the **AI Assistants** tab and not in **RADIUS Access** |
+| Configuration history, Change Control | New changes show **AI assistant: `<account>`** and can be filtered ([rules](../netdevops/change-control.md#who-made-a-change)) |
+
+- **It gives no permission.** What the account can do still comes from its
+  access policies. To limit it (read only, one set of devices), use those.
+- The mark is the RADIUS group `zr-ai-assistants`, stored with the lowest
+  precedence. The group takes no attributes and cannot be used by an access
+  policy, a bandwidth profile or as the new name of a macro.
+- A user cannot be a service account and an AI assistant at once (`409`). If
+  both memberships are written to the database by hand, it counts as a service
+  account.
+- The tab uses the current members: marking or unmarking also moves past
+  logins. The author stored with a past configuration change stays.
+- Renaming the user keeps the mark; deleting its last password removes it.
+- Only the view changes: every login is recorded as before, and alerts and
+  notifications are the same.
+
+## 5. Cross-references
 
 - [`docs/api-reference.md`](../api-reference.md)
 - [`docs/modules/audit.md`](audit.md)

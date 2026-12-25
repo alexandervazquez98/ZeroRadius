@@ -6,7 +6,7 @@ from sqlalchemy import select, delete
 from starlette.requests import Request
 from datetime import datetime, timedelta
 from app.db.session import get_db
-from app.models.models import RadCheck, RadReply, AdminUser
+from app.models.models import RadCheck, RadReply, RadUserGroup, AdminUser
 from app.schemas.schemas import (
     RadCheckCreate,
     RadCheckOut,
@@ -23,9 +23,15 @@ from app.schemas.schemas import (
     SetupLinkStatus,
 )
 from app.services import password_setup
-from app.services.device_access import SERVICE_ACCOUNT_GROUP, drop_orphan_service_account
+from app.services.account_marks import move_ai_mark
+from app.services.device_access import AI_ASSISTANT_GROUP, SERVICE_ACCOUNT_GROUP, drop_orphan_marks
 from app.services.audit import REDACTED, log_audit
-from app.services.user_policies import NameTaken, delete_policies_without_user, move_policies
+from app.services.user_policies import (
+    NameTaken,
+    delete_policies_without_user,
+    leaves_name,
+    move_policies,
+)
 from app.core.radius_passwords import hash_password_value
 from app.core.security import get_current_active_user
 from app.core.rbac import require_roles, Role
@@ -47,9 +53,26 @@ def _audit_safe(data: dict, attribute: str) -> dict:
 _RADIUS_USER_WRITERS = require_roles(Role.SUPERADMIN, Role.ADMIN, Role.HELPDESK)
 
 
-async def _audit_dropped_service_account(db: AsyncSession, admin: str, username: str) -> None:
-    await log_audit(db, admin, "DELETE", "radusergroup", username,
-                    old_value={"group": SERVICE_ACCOUNT_GROUP})
+async def _audit_dropped_marks(db: AsyncSession, admin: str, username: str, groups: list[str]) -> None:
+    for group in groups:
+        await log_audit(db, admin, "DELETE", "radusergroup", username, old_value={"group": group})
+
+
+async def _ai_assistant_ids(db: AsyncSession, ids: list[int]) -> set[int]:
+    """Rows of AI assistants; a service account is never one, even if both marks exist."""
+    # Compared by the database, as RADIUS does with the groups of a user.
+    result = await db.execute(
+        select(RadCheck.id).where(
+            RadCheck.id.in_(ids),
+            RadCheck.username.in_(
+                select(RadUserGroup.username).where(RadUserGroup.groupname == AI_ASSISTANT_GROUP)
+            ),
+            ~RadCheck.username.in_(
+                select(RadUserGroup.username).where(RadUserGroup.groupname == SERVICE_ACCOUNT_GROUP)
+            ),
+        )
+    )
+    return set(result.scalars().all())
 
 
 @router.get("", response_model=list[RadCheckOut])
@@ -68,9 +91,11 @@ async def get_users(
     # Attach the latest self-service setup link status (#101 C).
     links = await password_setup.latest_links(db, [r.id for r in rows])
     now = password_setup.utcnow()
+    ai_assistants = await _ai_assistant_ids(db, [r.id for r in rows])
     out = []
     for row in rows:
         item = RadCheckOut.model_validate(row)
+        item.ai_assistant = row.id in ai_assistants
         link = links.get(row.id)
         if link is not None:
             item.setup_link = SetupLinkStatus(
@@ -174,6 +199,9 @@ async def update_user_check(
     if new_name is not None and new_name != user.username:
         if not new_name.strip():
             raise HTTPException(status_code=422, detail="Username cannot be empty")
+        # Before any change: it can refuse the rename.
+        if await leaves_name(db, user):
+            await move_ai_mark(db, current_user.username, user.username, new_name)
         try:
             moved = await move_policies(db, current_user.username, user, new_name)
         except NameTaken as exc:
@@ -189,11 +217,10 @@ async def update_user_check(
     for key, value in update_data.items():
         setattr(user, key, value)
 
-    dropped = await drop_orphan_service_account(db, old_data["username"])
+    dropped = await drop_orphan_marks(db, old_data["username"])
     await db.commit()
     await db.refresh(user)
-    if dropped:
-        await _audit_dropped_service_account(db, current_user.username, old_data["username"])
+    await _audit_dropped_marks(db, current_user.username, old_data["username"], dropped)
 
     await log_audit(
         db,
@@ -344,10 +371,9 @@ async def delete_user_check(
     await db.delete(user)
     await password_setup.delete_links(db, id)
     deleted_policies = await delete_policies_without_user(db, current_user.username, old_data["username"])
-    dropped = await drop_orphan_service_account(db, old_data["username"])
+    dropped = await drop_orphan_marks(db, old_data["username"])
     await db.commit()
-    if dropped:
-        await _audit_dropped_service_account(db, current_user.username, old_data["username"])
+    await _audit_dropped_marks(db, current_user.username, old_data["username"], dropped)
 
     await log_audit(
         db,

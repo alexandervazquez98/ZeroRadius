@@ -337,7 +337,7 @@ primary.
 | Date | When Oxidized stored the version (local time; UTC on hover) |
 | Commit | First 8 characters of the Git commit |
 | Changes | The configuration-change syslog messages of that NAS (section 4) received after the previous version and up to this one, for example `Configured from console by alex on vty0`: the user and the line come from the device |
-| Author | Who made those changes: **Automatic**, the RADIUS user, **Local account** or **Unknown** ([rules](change-control.md#who-made-a-change)) |
+| Author | Who made those changes: **Automatic**, **AI assistant**, the RADIUS user, **Local account** or **Unknown** ([rules](change-control.md#who-made-a-change)) |
 | View | The full version in the page, with line numbers, search and copy |
 | View changes | The version next to the one listed before it (not on the last row) |
 | Download | The version as a `.cfg` text file |

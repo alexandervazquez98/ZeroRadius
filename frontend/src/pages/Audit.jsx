@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api';
-import { Bot, ShieldAlert, ShieldCheck, History, UserCog, Activity, Search, ChevronLeft, ChevronRight, Eye, X, Info, ArrowRight, Database, Hash, Type, Plus, Trash2, Edit2, Server, Download } from 'lucide-react';
+import { Bot, Sparkles, ShieldAlert, ShieldCheck, History, UserCog, Activity, Search, ChevronLeft, ChevronRight, Eye, X, Info, ArrowRight, Database, Hash, Type, Plus, Trash2, Edit2, Server, Download } from 'lucide-react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import useDebouncedSearch from '../hooks/useDebouncedSearch';
@@ -14,7 +14,7 @@ dayjs.extend(relativeTime);
 const isEmptyPassword = (log) => log.reply === 'Access-Reject' && log.event_source === 'empty-password';
 
 const AuditPage = () => {
-    const [tab, setTab] = useState('access'); // 'access' (people), 'service' (service accounts) or 'admin'
+    const [tab, setTab] = useState('access'); // 'access' (people), 'service' (service accounts), 'ai' (AI assistants) or 'admin'
     const isAccess = tab !== 'admin';
     const [page, setPage] = useState(0);
     const { search, setSearch, query } = useDebouncedSearch(setPage);
@@ -33,7 +33,7 @@ const AuditPage = () => {
 
     const queryParams = () => {
         const params = { skip: page * limit, limit };
-        if (isAccess) params.accounts = tab === 'service' ? 'service' : 'people';
+        if (isAccess) params.accounts = tab === 'access' ? 'people' : tab;
         if (isAccess && nasIp) params.nas_ip = nasIp;
         if (query) params.search = query;
         if (from) params.start_date = toServerTime(from);
@@ -188,6 +188,14 @@ const AuditPage = () => {
                         >
                             <Bot size={16} />
                             SERVICE ACCOUNTS
+                        </button>
+                        <button
+                            onClick={() => setTab('ai')}
+                            title="RADIUS logins of the users marked as AI assistants"
+                            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-black transition-all text-xs ${tab === 'ai' ? 'bg-white shadow-lg shadow-indigo-100 text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+                        >
+                            <Sparkles size={16} />
+                            AI ASSISTANTS
                         </button>
                         <button
                             onClick={() => setTab('admin')}
