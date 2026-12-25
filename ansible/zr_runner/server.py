@@ -48,6 +48,10 @@ class Service:
         self.lock = threading.Lock()
 
 
+# A backend older than the host key check (#389) posts to /runs and gets 404.
+RUNS_PATH = "/v2/runs"
+
+
 def make_handler(service: Service):
     class Handler(BaseHTTPRequestHandler):
         server_version = "zr-runner"
@@ -71,7 +75,7 @@ def make_handler(service: Service):
                 self._send(404, {"detail": "not found"})
 
         def do_POST(self):
-            if self.path != "/runs":
+            if self.path != RUNS_PATH:
                 self._send(404, {"detail": "not found"})
                 return
             cfg = service.cfg

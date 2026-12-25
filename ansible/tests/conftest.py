@@ -31,6 +31,7 @@ def make_host(**over):
         "username": "admin",
         "password": PASSWORD,
         "enable_secret": ENABLE,
+        "host_key": None,
     }
     host.update(over)
     return host
@@ -112,7 +113,7 @@ def server(cfg):
     srv.server_close()
 
 
-def post(server, body, token=TOKEN, raw=None, path="/runs"):
+def post(server, body, token=TOKEN, raw=None, path="/v2/runs"):
     data = raw if raw is not None else json.dumps(body).encode()
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (server.server_port, path), data=data, method="POST")
     req.add_header("Content-Type", "application/json")

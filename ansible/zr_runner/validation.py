@@ -32,6 +32,8 @@ _ACCOUNT_KEYS = ("new_username", "new_password", "old_username")
 _RADIUS_SECRET = re.compile(r"^[A-Za-z0-9]{16,64}$")
 _RADIUS_KEYS = ("new_secret",)
 _ADDRESS = re.compile(r"^[A-Za-z0-9_.:-]{1,255}$")
+_KEY_TYPE = re.compile(r"^[A-Za-z0-9@._-]{1,64}$")
+_PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{16,8192}={0,2}$")
 
 
 class ValidationError(Exception):
@@ -98,6 +100,22 @@ def _parse_radius(raw: Any) -> Dict[str, Any]:
     return {"new_secret": value}
 
 
+def _parse_host_key(raw: Dict[str, Any]) -> Any:
+    """The stored SSH host key, or None to trust the first one (#389). Required:
+    a request that does not say is refused."""
+    if "host_key" not in raw:
+        raise ValidationError("missing host_key")
+    value = raw["host_key"]
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"key_type", "public_key"}:
+        raise ValidationError("invalid host_key")
+    for field, pattern in (("key_type", _KEY_TYPE), ("public_key", _PUBLIC_KEY)):
+        if not isinstance(value[field], str) or not pattern.match(value[field]):
+            raise ValidationError("invalid host_key")
+    return dict(value)
+
+
 def _parse_host(raw: Any) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValidationError("invalid hosts")
@@ -124,6 +142,7 @@ def _parse_host(raw: Any) -> Dict[str, Any]:
         "username": _text(raw.get("username"), "username"),
         "password": _text(raw.get("password"), "password", allow_empty=True),
         "enable_secret": enable or None,
+        "host_key": _parse_host_key(raw),
     }
     if raw.get("account") is not None:
         host["account"] = _parse_account(raw["account"])
