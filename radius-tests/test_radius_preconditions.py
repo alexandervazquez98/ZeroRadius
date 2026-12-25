@@ -56,14 +56,16 @@ def test_regression_reply_parser_decodes_vendor_tuple_cir_values():
         packet.AccessAccept,
         {
             "Reply-Message": ["MATRIX-EXACT-A"],
-            (161, 22): [b"\x00\x00\x13\x88"],
-            (161, 23): [b"\x00\x00\x07\xd0"],
+            (161, 4): [b"\x00\x00\x13\x88"],
+            (161, 3): [b"\x00\x00\x07\xd0"],
+            (161, 50): [b"\x00\x00\x00\x01"],
         },
     )
 
     parsed = parse_reply_attributes(reply)
     assert parsed["Cambium-Canopy-HPDLCIR"] == ["5000"]
     assert parsed["Cambium-Canopy-HPULCIR"] == ["2000"]
+    assert parsed["Motorola-Cambium-Canopy-UserLevel"] == ["1"]
 
 
 def test_regression_policy_probe_validation_fails_loudly_when_marker_missing():

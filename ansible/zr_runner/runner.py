@@ -2,8 +2,11 @@
 import os
 import shutil
 import stat
+import subprocess
+import sys
 from typing import Any, Dict, Iterable, List, Optional
 
+from . import hostkeys
 from .config import Config
 from .inventory import render_inventory
 from .masking import mask_secrets
@@ -19,7 +22,10 @@ ANSIBLE_ENV = {
     "ANSIBLE_RETRY_FILES_ENABLED": "false",
     "ANSIBLE_GATHERING": "explicit",
     "ANSIBLE_CACHE_PLUGIN": "memory",
+    # Host keys are not checked by ansible but by hostkeys.py, inside paramiko
+    # (#389): network_cli must therefore never use libssh.
     "ANSIBLE_HOST_KEY_CHECKING": "false",
+    "ANSIBLE_NETWORK_CLI_SSH_TYPE": "paramiko",
     "ANSIBLE_NOCOLOR": "true",
     "ANSIBLE_FORCE_COLOR": "false",
     "ANSIBLE_DEPRECATION_WARNINGS": "false",
@@ -33,6 +39,15 @@ def _ansible_run(**kwargs):
     import ansible_runner
 
     return ansible_runner.run(**kwargs)
+
+
+def _check_active(env: Dict[str, str]) -> bool:
+    """Whether a Python process with ``env`` checks SSH host keys."""
+    code = ("import sys, paramiko; "
+            "sys.exit(not getattr(paramiko.Transport.start_client, 'zr_host_key_check', False))")
+    done = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, **env),
+                          capture_output=True, timeout=60)
+    return done.returncode == 0
 
 
 def cleanup_stale(base: str) -> None:
@@ -140,22 +155,30 @@ def execute_run(req: RunRequest, cfg: Config) -> Dict[str, Any]:
         os.makedirs(cfg.run_base, mode=0o700, exist_ok=True)
         os.mkdir(run_dir, 0o700)
         os.chmod(run_dir, stat.S_IRWXU)
-        for sub in ("home", "tmp", "pc", "inventory"):
+        for sub in ("home", "tmp", "pc", "inventory", "hostkeys"):
             os.mkdir(os.path.join(run_dir, sub), 0o700)
         inventory_path = os.path.join(run_dir, "inventory", "hosts.yml")
         fd = os.open(inventory_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(render_inventory(req.hosts))
 
+        keys_dir = os.path.join(run_dir, "hostkeys")
+        hostkeys.write_expected(
+            keys_dir, [{k: h[k] for k in ("name", "host", "port", "host_key")} for h in req.hosts]
+        )
+        env = dict(_runner_env(cfg, run_dir), **hostkeys.environment(keys_dir))
+
         secrets = req.secrets
         try:
+            if not _check_active(env):
+                return _error_response(req, "error", "runner error: the SSH host key check is not active")
             result = _ansible_run(
                 private_data_dir=run_dir,
                 project_dir=cfg.playbook_dir,
                 playbook=PLAYBOOKS[req.playbook],
                 inventory=inventory_path,
                 extravars=req.extravars,
-                envvars=_runner_env(cfg, run_dir),
+                envvars=env,
                 timeout=req.timeout_seconds,
                 ident="run",
                 quiet=True,
@@ -169,8 +192,13 @@ def execute_run(req: RunRequest, cfg: Config) -> Dict[str, Any]:
         except Exception as exc:  # never include the message: it may carry the inventory
             return _error_response(req, "error", "runner error: %s" % type(exc).__name__)
 
-        for info in hosts.values():
+        for name, info in hosts.items():
             info["msg"] = mask_secrets(info["msg"], secrets)[:MSG_LIMIT]
+            offered, refused = hostkeys.reported(keys_dir, name)
+            if offered:  # the backend stores a first key and keeps a changed one
+                info["host_key"] = offered
+            if refused:
+                info.update(status="failed", msg=hostkeys.CHANGED)
         output = mask_secrets(output, secrets)[:OUTPUT_LIMIT]
         return {"run_id": req.run_id, "status": status, "rc": rc, "hosts": hosts, "output": output}
     except OSError as exc:

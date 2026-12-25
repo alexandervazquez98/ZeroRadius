@@ -152,12 +152,21 @@ primary does not lose them too. Add `COMPOSE_PROFILES=replica-backup` to its
 | Watch | How | Healthy |
 |---|---|---|
 | Alerts by email, history | monitoring host ([monitoring.md](monitoring.md)) | no alert email; Grafana dashboards show every node |
-| Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green, same version on every node; yellow = lag, backlog, Status-Server or a version different from the primary's; red = no heartbeat for `NODE_STALE_SECONDS`, or two primaries reporting |
+| Every node at a glance | **Nodes** page (heartbeat every `HEARTBEAT_INTERVAL`) | all green, same version on every node; yellow = lag, backlog, Status-Server, a version or dictionaries different from the primary's, or dictionaries that do not load; red = no heartbeat for `NODE_STALE_SECONDS`, or two primaries reporting |
 | Replication on each replica | `./scripts/ha/replication-status.sh` from monitoring | exit `0`; `1` = not replicating, `2` = MariaDB unreachable |
 | Each RADIUS node | Status-Server, `RADIUS_STATUS_SECRET` ([deployment.md](deployment.md) §6.1) | Access-Accept with counters |
 | Backups | **Backup** indicator (tooltip says why when red) | green |
 | Clock | **NTP** indicator | green |
 | Queued writes on a replica | queue directory ([deployment.md](deployment.md) §6.3) | empty |
+
+### Change a dictionary
+
+Upload or edit it in the panel, as with a single server. Replication carries the
+change and every replica restarts its `radius-server` by itself, a little after the
+primary and one after another. A dictionary that FreeRADIUS does not load changes
+nothing: the node keeps the previous ones and turns yellow. Do not copy dictionary
+files to the replicas. How it works:
+[modules/dictionaries.md](modules/dictionaries.md#how-a-change-reaches-every-node-378).
 
 ### Authorize a replica update
 

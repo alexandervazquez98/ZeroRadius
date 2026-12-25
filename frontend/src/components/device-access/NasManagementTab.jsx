@@ -3,6 +3,7 @@ import { Pencil, Download } from 'lucide-react';
 import useDebouncedSearch from '../../hooks/useDebouncedSearch';
 import DeviceAccessService, { errorDetail } from '../../services/deviceAccess';
 import useConfirm from '../../hooks/useConfirm';
+import HostKeyCell from './HostKeyCell';
 import { Field, inputCls } from './Field';
 import VendorModelFields, { unsupportedText } from './VendorModelFields';
 
@@ -65,7 +66,7 @@ function NasEditModal({ row, platforms, profiles, onClose, onSaved, onError }) {
                     <Field id="na-ip" label="Management IP"><input id="na-ip" className={inputCls} placeholder={row.nasname} value={f.mgmt_ip} onChange={(e) => set('mgmt_ip', e.target.value)} /></Field>
                     <Field id="na-proto" label="Protocol">
                         <select id="na-proto" className={inputCls} value={f.protocol} onChange={(e) => set('protocol', e.target.value)}>
-                            <option value="ssh">SSH</option><option value="telnet">Telnet</option>
+                            <option value="ssh">SSH</option><option value="telnet">Telnet</option><option value="https">HTTPS (Cambium ePMP)</option>
                         </select>
                     </Field>
                     <Field id="na-port" label="Port"><input id="na-port" type="number" min="1" max="65535" className={inputCls} placeholder="Default" value={f.port} onChange={(e) => set('port', e.target.value)} /></Field>
@@ -168,7 +169,7 @@ function BulkPanel({ selected = [], categories, platforms, profiles, onDone, onE
                 <VendorModelFields idPrefix="bk" bulk vendor={b.vendor} model={b.model} platforms={platforms} onChange={(v) => setB((s) => ({ ...s, ...v }))} />
                 <Field id="bk-proto" label="Bulk protocol">
                     <select id="bk-proto" className={inputCls} value={b.protocol} onChange={(e) => set('protocol', e.target.value)}>
-                        <option value="">Unchanged</option><option value="ssh">SSH</option><option value="telnet">Telnet</option>
+                        <option value="">Unchanged</option><option value="ssh">SSH</option><option value="telnet">Telnet</option><option value="https">HTTPS (Cambium ePMP)</option>
                     </select>
                 </Field>
                 <Field id="bk-port" label="Bulk port"><input id="bk-port" type="number" className={inputCls} value={b.port} onChange={(e) => set('port', e.target.value)} /></Field>
@@ -384,7 +385,7 @@ function NasManagementTab({ onError }) {
                                 <input type="checkbox" aria-label="Select this page" checked={pageSelected}
                                     onChange={() => (pageSelected ? remove(pageIds) : add(pageIds))} />
                             </th>
-                            {['NAS', 'Category', 'Managed', 'Vendor', 'Model', 'Automation', 'Mgmt IP', 'Protocol', 'Port', 'Credential profile', 'Backup', ''].map((h, i) => (
+                            {['NAS', 'Category', 'Managed', 'Vendor', 'Model', 'Automation', 'Mgmt IP', 'Protocol', 'Port', 'Credential profile', 'Backup', 'SSH host key', ''].map((h, i) => (
                                 <th key={i} className="px-4 py-3">{h}</th>
                             ))}
                         </tr>
@@ -407,12 +408,13 @@ function NasManagementTab({ onError }) {
                                 <td className="px-4 py-3">{r.effective_port}</td>
                                 <td className="px-4 py-3">{r.credential_profile_name}</td>
                                 <td className="px-4 py-3">{r.managed ? (r.backup_enabled ? 'Yes' : 'No') : ''}</td>
+                                <td className="px-4 py-3"><HostKeyCell hostKey={r.host_key} /></td>
                                 <td className="px-4 py-3">
                                     <button type="button" aria-label={`Edit ${r.nasname}`} onClick={() => setEditing(r)} className="p-1.5 text-slate-500 hover:text-blue-600"><Pencil size={16} /></button>
                                 </td>
                             </tr>
                         ))}
-                        {data.items.length === 0 && <tr><td colSpan={13} className="px-4 py-3 text-slate-500">{query ? 'No matches.' : 'No NAS found.'}</td></tr>}
+                        {data.items.length === 0 && <tr><td colSpan={14} className="px-4 py-3 text-slate-500">{query ? 'No matches.' : 'No NAS found.'}</td></tr>}
                     </tbody>
                 </table>
             </div>

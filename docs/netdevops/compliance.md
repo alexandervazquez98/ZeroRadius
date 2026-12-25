@@ -50,9 +50,10 @@ The others are not read again.
 
 Only NAS with at least one enabled rule are listed.
 
-**Notifications.** A device that stops complying adds one warning to the bell. It
-is not repeated until it complies again. When more than 5 devices stop
-complying at once, usually because of a new rule, they share one warning.
+**Notifications.** Each device that stops complying adds its own warning to the
+bell, and another one when it breaks one more rule. The same broken rules are
+not notified again until the device complies. A new rule can therefore add one
+warning per device: check **Devices** after adding it.
 
 **Weekly report.** The counts are stored once per day; each week (Monday, UTC)
 shows its last ones. The share is of all the devices with rules, so a
@@ -65,7 +66,8 @@ rule, with a reason and an end date. The rule stays listed as accepted, but it
 does not count for the status, the notifications or the weekly report.
 
 - It covers one rule on one device.
-- When it ends, the device does not comply again, with a new warning in the bell.
+- When it ends, the device does not comply again, with a new warning in the bell
+  unless other broken rules of the device were already notified.
 - It ends before its date when an admin ends it, or when the rule changes what it
   asks for (category, model or line). A new name does not end it.
 - Setting and ending an exception is audited.

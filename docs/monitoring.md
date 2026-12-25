@@ -9,7 +9,7 @@ your SMTP server and provides Grafana dashboards.
 
 | Source | Scraped from | Series |
 |---|---|---|
-| Primary panel | `https://<panel>/api/metrics` (bearer token) | `zr_node_heartbeat_age_seconds`, `zr_node_replication_lag_seconds`, `zr_node_queue_backlog`, `zr_node_status_server_up`, `zr_backup_last_success_timestamp_seconds`, `zr_backup_last_run_ok`, `zr_backup_recorded` |
+| Primary panel | `https://<panel>/api/metrics` (bearer token) | `zr_node_heartbeat_age_seconds`, `zr_node_replication_lag_seconds`, `zr_node_queue_backlog`, `zr_node_status_server_up`, `zr_backup_last_success_timestamp_seconds`, `zr_backup_last_run_ok`, `zr_backup_recorded`, and the [NetDevOps series](netdevops/orchestration-observability.md#3-metrics-and-dashboards) of the enabled modules |
 | `mysqld-exporter` on each node | `<node>:9104` | `mysql_up`, `mysql_global_status_threads_connected`, `mysql_slave_status_*` |
 | `radius-exporter` on each node | `<node>:9812` | `freeradius_total_access_requests`, `freeradius_total_access_accepts`, `freeradius_total_access_rejects` |
 
@@ -40,8 +40,8 @@ your SMTP server and provides Grafana dashboards.
    ```
 
 4. Start it: `docker compose up -d`. Grafana is at `GRAFANA_ROOT_URL`
-   (user `GRAFANA_ADMIN_USER`); the datasource and the three dashboards
-   (ZeroRadius overview, RADIUS, Database) are provisioned automatically. Use the
+   (user `GRAFANA_ADMIN_USER`); the datasource and the four dashboards
+   (ZeroRadius overview, RADIUS, Database, NetDevOps) are provisioned automatically. Use the
    `Node` variable at the top of each dashboard to filter nodes.
 
 Prometheus (`:9090`) and Alertmanager (`:9093`) listen on `127.0.0.1` only; reach
@@ -97,6 +97,9 @@ no authentication.
 | `BackupFailed` (critical) | Last backup run failed, no full backup in 26 h, or none recorded | See [docs/backup-runbook.md](backup-runbook.md) |
 | `MySQLDown` (critical) | `mysql_up == 0` for 2 min | Check the `db` container and the exporter account (`METRICS_DB_PASSWORD`) |
 | `PanelMetricsDown` (warning) | Prometheus cannot scrape `/api/metrics` for 2 min | Check the panel, `METRICS_TOKEN`, `secrets/panel_token` and the panel target name; suppressed while `NodeDown` fires for the same node |
+| `DeviceBackupStale` (warning) | A NAS with backups on has had no successful backup for 24 h, or never had one, for 15 min | See **Config Backup** for the error; one alert per device ([netdevops/orchestration-observability.md](netdevops/orchestration-observability.md)) |
+| `CredentialRotationFailed` (warning) | The local account or RADIUS secret rotation of a NAS failed, is incomplete or is stuck | See [netdevops/credential-rotation.md](netdevops/credential-rotation.md) section 3 |
+| `NetDevOpsMetricsFailed` (warning) | The panel could not read a NetDevOps section for 5 min, so its alerts cannot fire | Check the backend log of the primary |
 
 Emails are grouped by alert name and node, repeated every 4 h while firing, and a
 resolved email is sent when the problem clears.

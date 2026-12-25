@@ -307,6 +307,18 @@ describe('NAS management', () => {
     })
   })
 
+  it('saves HTTPS for a radio with a web export', async () => {
+    await openNasTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit 10.0.0.2' }))
+    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'cambium' } })
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'cambiumepmp' } })
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'https' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(bodies.nasPut).toBeDefined())
+    expect(bodies.nasPut).toMatchObject({ model: 'cambiumepmp', protocol: 'https', port: null })
+  })
+
   const optionsOf = (label) => [...screen.getByLabelText(label).options].map((o) => o.value)
 
   it('offers the known vendors and only the models of the chosen one', async () => {
@@ -506,5 +518,69 @@ describe('navigation', () => {
   it('shows Device Access only when the module is enabled', () => {
     expect(filterNavItems(items, hasRole, () => false)).toHaveLength(0)
     expect(filterNavItems(items, hasRole, (k) => k === 'device_access')).toHaveLength(1)
+  })
+})
+
+describe('SSH host keys (#389)', () => {
+  const hostKey = {
+    key_type: 'ssh-ed25519', fingerprint: 'SHA256:old-one', accepted_at: '2026-12-20T10:00:00',
+    accepted_by: 'automatic', pending_type: null, pending_fingerprint: null, pending_seen_at: null,
+  }
+  const changed = {
+    ...hostKey, pending_type: 'ssh-ed25519', pending_fingerprint: 'SHA256:new-one',
+    pending_seen_at: '2026-12-24T10:00:00',
+  }
+  const pending = [
+    { nas_id: 1, name: 'sw-core', host_key: changed },
+    { nas_id: 2, name: 'sw-edge', host_key: { ...changed, pending_fingerprint: 'SHA256:other-new' } },
+  ]
+
+  it('shows the stored key of each NAS and flags a changed one', async () => {
+    server.use(http.get('/api/device-access/nas', () => HttpResponse.json({
+      items: [{ ...nasRows[0], host_key: changed }, { ...nasRows[1], host_key: null }],
+      total: 2, automation_platforms: PLATFORMS,
+    })))
+    render(<DeviceAccess />)
+    fireEvent.click(screen.getByRole('button', { name: 'NAS management' }))
+    const row = (await screen.findByText('sw-core')).closest('tr')
+    expect(row).toHaveTextContent('ssh-ed25519')
+    expect(row).toHaveTextContent('SHA256:old-one')
+    expect(row).toHaveTextContent('automatic')
+    expect(row).toHaveTextContent('Changed')
+    expect(screen.getByText('sw-edge').closest('tr')).not.toHaveTextContent('SHA256')
+  })
+
+  it('accepts the selected pending keys with the fingerprints shown', async () => {
+    let rows = pending
+    server.use(
+      http.get('/api/device-access/host-keys/pending', () => HttpResponse.json(rows)),
+      http.post('/api/device-access/host-keys/accept', async ({ request }) => {
+        bodies.accept = await request.json()
+        rows = [pending[1]]
+        return HttpResponse.json({ results: [
+          { nas_id: 1, accepted: true, message: null },
+          { nas_id: 2, accepted: false, message: 'The pending key changed or is gone: reload and check it again' },
+        ] })
+      }),
+    )
+    render(<DeviceAccess />)
+    fireEvent.click(screen.getByRole('button', { name: 'SSH host keys' }))
+    expect(await screen.findByText('SHA256:new-one')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Accept selected' })).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('Select all pending keys'))
+    fireEvent.click(screen.getByRole('button', { name: 'Accept selected' }))
+    await answerDialog('Accept new SSH host keys', 'Accept', 'SHA256:other-new')
+    await waitFor(() => expect(bodies.accept).toEqual({ items: [
+      { nas_id: 1, fingerprint: 'SHA256:new-one' }, { nas_id: 2, fingerprint: 'SHA256:other-new' },
+    ] }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('sw-edge: The pending key changed')
+    await waitFor(() => expect(screen.queryByText('SHA256:new-one')).not.toBeInTheDocument())
+  })
+
+  it('says so when no key is waiting', async () => {
+    server.use(http.get('/api/device-access/host-keys/pending', () => HttpResponse.json([])))
+    render(<DeviceAccess />)
+    fireEvent.click(screen.getByRole('button', { name: 'SSH host keys' }))
+    expect(await screen.findByText('No changed keys are waiting.')).toBeInTheDocument()
   })
 })

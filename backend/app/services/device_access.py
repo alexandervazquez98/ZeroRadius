@@ -19,11 +19,18 @@ from app.schemas.schemas import is_password_attribute
 from app.services.audit import log_audit
 from app.services.vault import get_vault
 
-DEFAULT_PORTS = {"ssh": 22, "telnet": 23}
+DEFAULT_PORTS = {"ssh": 22, "telnet": 23, "https": 443}
 SOURCE_RADIUS = "radius"
 # Only RADIUS users in this group can be used by a credential profile (#303).
 # Must match frontend/src/constants/serviceAccounts.js.
 SERVICE_ACCOUNT_GROUP = "zr-service-accounts"
+# RADIUS users in this group are shown apart from people (#395). It carries no
+# attribute and never changes a login. Must match
+# frontend/src/constants/aiAssistants.js.
+AI_ASSISTANT_GROUP = "zr-ai-assistants"
+# Groups are read in priority order and a group without Fall-Through stops the
+# rest: the largest value keeps this one behind every group that grants access.
+AI_ASSISTANT_PRIORITY = 2147483647
 
 
 class NoCredentials(LookupError):
@@ -147,21 +154,23 @@ async def credentials_problem(db: AsyncSession, nas_id: int) -> Optional[str]:
     return None
 
 
-async def drop_orphan_service_account(db: AsyncSession, username: str) -> bool:
-    """Take a name without passwords out of the service accounts.
+async def drop_orphan_marks(db: AsyncSession, username: str) -> list[str]:
+    """Take a name without passwords out of the service accounts and AI assistants.
 
-    Otherwise whoever creates a user with that name later would inherit it.
-    The caller commits.
+    Otherwise whoever creates a user with that name later would inherit them.
+    Returns the groups it left. The caller commits.
     """
     await db.flush()
     if await _radius_passwords(db, username):
-        return False
-    result = await db.execute(
-        delete(RadUserGroup).where(
-            RadUserGroup.username == username, RadUserGroup.groupname == SERVICE_ACCOUNT_GROUP
+        return []
+    dropped = []
+    for group in (SERVICE_ACCOUNT_GROUP, AI_ASSISTANT_GROUP):
+        result = await db.execute(
+            delete(RadUserGroup).where(RadUserGroup.username == username, RadUserGroup.groupname == group)
         )
-    )
-    return bool(result.rowcount)
+        if result.rowcount:
+            dropped.append(group)
+    return dropped
 
 
 async def reveal_credentials(

@@ -136,45 +136,6 @@ chown freerad:freerad /etc/raddb/mods-enabled/sql_primary 2>/dev/null || true
 # Also fix any other raddb files that may have landed as 0777
 find /etc/raddb -type f -exec chmod go-w {} \; 2>/dev/null || true
 
-# ============================================================================
-# Custom dictionaries — loaded ONLY if files exist in the bind-mounted volume.
-# The directory is empty by default; dictionaries are uploaded via the API.
-# ============================================================================
-INCLUDE_FILE="/etc/raddb/dictionary"
-CUSTOM_INCLUDE_MARKER="# CUSTOM_DICTIONARIES"
-
-# Remove ALL old custom includes (lines with custom_dictionaries path) AND the marker
-# This ensures stale references are cleaned when dictionaries are deleted via UI
-sed -i "/custom_dictionaries/d" "$INCLUDE_FILE"
-sed -i "/$CUSTOM_INCLUDE_MARKER/d" "$INCLUDE_FILE"
-
-if [ -d "/etc/raddb/custom_dictionaries" ]; then
-    FILE_COUNT=$(ls -1 /etc/raddb/custom_dictionaries/ 2>/dev/null | wc -l)
-    if [ "$FILE_COUNT" -gt 0 ]; then
-        echo "" >> "$INCLUDE_FILE"
-        echo "$CUSTOM_INCLUDE_MARKER" >> "$INCLUDE_FILE"
-
-        for f in /etc/raddb/custom_dictionaries/*; do
-            if [ -f "$f" ]; then
-                # Sanitize filename
-                clean_name=$(basename "$f" | tr ' ' '_')
-                clean_path="/etc/raddb/custom_dictionaries/$clean_name"
-
-                if [ "$f" != "$clean_path" ]; then
-                    if [ ! -f "$clean_path" ]; then
-                        cp "$f" "$clean_path"
-                    fi
-                    f="$clean_path"
-                fi
-
-                chmod 644 "$f"
-                echo "\$INCLUDE $f" >> "$INCLUDE_FILE"
-                echo "Including custom dictionary: $f"
-            fi
-        done
-    fi
-fi
-
 # --- Dynamic NAS clients (sites-enabled/dynamic-clients) ---
 # Which source networks may be looked up in the nas table, and how long a
 # looked-up client is cached (seconds) before secret changes or deletes apply.
@@ -236,6 +197,12 @@ export HEARTBEAT_INTERVAL HEARTBEAT_PORT HEARTBEAT_SECRET
 /usr/local/lib/zr/heartbeat.sh --validate || exit 1
 /usr/local/lib/zr/heartbeat.sh &
 echo "Node heartbeat every ${HEARTBEAT_INTERVAL}s (local UDP $HEARTBEAT_PORT)"
+
+# --- Dictionaries (#378) ---
+# After every setting above: it checks them with `freeradius -C`. A failure here
+# never stops the node.
+/usr/local/lib/zr/dictionaries.pl start || echo "WARNING: could not prepare the dictionaries" >&2
+/usr/local/lib/zr/dictionaries.pl watch &
 
 # --- Start FreeRADIUS ---
 # Production runs without -X: debug mode prints every decoded request,

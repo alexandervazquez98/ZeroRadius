@@ -43,8 +43,6 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "compliance"
 WORKER_INTERVAL_SECONDS = 60
-# More devices than this in one pass (a new rule, for example) share one notification.
-MAX_SINGLE_NOTIFICATIONS = 5
 MAX_LINE = 255
 STATUSES = ("drift", "outdated", "no_data", "pending", "compliant")
 
@@ -245,27 +243,17 @@ async def _store(maker, device: Device, broken: dict[int, Optional[str]], now: d
 
 
 async def _notify(db: AsyncSession, devices: Iterable[Device], now: datetime.datetime) -> None:
-    """One notification per device while it does not comply, also when it is an
-    exception that ended. ``notified`` is cleared once it complies."""
+    """One notification for each device that stops complying, breaks another
+    rule, or whose exception ended. Never one for several devices.
+    ``notified`` is cleared once it complies."""
     drifted = []
     for device in devices:
         if not device.current:
             continue
-        drift = bool(device.open_violations)
-        if drift and not device.result.notified:
-            drifted.append((device, len(device.open_violations)))
-        device.result.notified = drift
-    if len(drifted) > MAX_SINGLE_NOTIFICATIONS:
-        names = ", ".join(nas_label(d.nas) for d, _ in drifted[:MAX_SINGLE_NOTIFICATIONS])
-        await add_notification(
-            db,
-            level="warning",
-            title=f"{len(drifted)} devices do not comply",
-            message=f"{names} and {len(drifted) - MAX_SINGLE_NOTIFICATIONS} more break rules of their category.",
-            dedup_key=f"{SOURCE}:drift:many:{now.isoformat()}",
-            source=SOURCE,
-        )
-        return
+        broken = device.open_violations
+        if broken and (not device.result.notified or any(v.since == now for v in broken)):
+            drifted.append((device, len(broken)))
+        device.result.notified = bool(broken)
     for device, count in drifted:
         await add_notification(
             db,

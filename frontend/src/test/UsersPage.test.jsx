@@ -491,3 +491,61 @@ describe('UsersPage — access policies of a renamed or deleted user', () => {
     expect(await screen.findByText(/1 access policy moved/)).toBeInTheDocument()
   })
 })
+
+describe('UsersPage — AI assistants (#395)', () => {
+  const setup = (groups, refusal) => {
+    const calls = []
+    server.use(
+      http.get('/api/groups/user/:username', () => HttpResponse.json(groups)),
+      http.post('/api/groups/assign', async ({ request }) => {
+        const body = await request.json()
+        calls.push(body)
+        if (refusal) return HttpResponse.json({ detail: refusal }, { status: 409 })
+        groups.push(body)
+        return HttpResponse.json(body)
+      }),
+      http.delete('/api/groups/user/:username/:group', ({ params }) => {
+        calls.push({ removed: params.group, username: params.username })
+        groups.length = 0
+        return HttpResponse.json({ ok: true })
+      }))
+    return calls
+  }
+
+  it('marks and unmarks a user, asking first both times', async () => {
+    const calls = setup([])
+    renderUsers('admin')
+    await openEdit('jperez')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark as AI assistant' }))
+    await answerDialog('Mark as AI assistant', 'Cancel', 'jperez')
+    expect(calls).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as AI assistant' }))
+    await answerDialog('Mark as AI assistant', 'Mark')
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove AI assistant mark' }))
+    await answerDialog('Remove AI assistant mark', 'Remove', 'jperez')
+    await screen.findByRole('button', { name: 'Mark as AI assistant' })
+
+    expect(calls.map((c) => c.groupname ?? c.removed)).toEqual(['zr-ai-assistants', 'zr-ai-assistants'])
+  })
+
+  it('is offered for a hashed password too, and shows why the server refuses', async () => {
+    setup([], 'The user is a service account: remove that mark first.')
+    renderUsers('admin')
+    await openEdit('MD5-Password')
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark as AI assistant' }))
+    await answerDialog('Mark as AI assistant', 'Mark')
+    expect(await screen.findByText(/remove that mark first/)).toBeInTheDocument()
+  })
+
+  it('puts a badge on the marked accounts only', async () => {
+    server.use(http.get('/api/users', () => HttpResponse.json([
+      { id: 1, username: 'robot', attribute: 'Cleartext-Password', op: ':=', has_password: true, ai_assistant: true },
+      { id: 2, username: 'alex', attribute: 'Cleartext-Password', op: ':=', has_password: true, ai_assistant: false },
+    ])))
+    renderUsers('auditor')
+    const marked = (await screen.findByText('robot')).closest('tr')
+    expect(within(marked).getByText('AI assistant')).toBeInTheDocument()
+    expect(within(screen.getByText('alex').closest('tr')).queryByText('AI assistant')).toBeNull()
+  })
+})

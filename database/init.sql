@@ -319,7 +319,16 @@ CREATE TABLE IF NOT EXISTS node_heartbeats (
     app_version VARCHAR(32) NULL,           -- node image version X.Y.Z (#249)
     update_order_id INT NULL,               -- update agent report (#252): order id
     update_state VARCHAR(16) NULL,          -- claim | succeeded | rolled_back | failed
-    backup_report VARCHAR(128) NULL         -- backups of the node (#335), see app/services/node_backup.py
+    backup_report VARCHAR(128) NULL,        -- backups of the node (#335), see app/services/node_backup.py
+    dictionary_report VARCHAR(32) NULL      -- dictionaries in use (#378): <fingerprint>:<ok|kept|failed>
+) ENGINE=InnoDB;
+
+-- Dictionaries changed in the panel (#378). A row wins over the file of the
+-- release with the same name; content NULL removes it.
+CREATE TABLE IF NOT EXISTS radius_dictionaries (
+    filename VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+    content MEDIUMTEXT CHARACTER SET utf8mb4 NULL,
+    updated_at DATETIME(6) NOT NULL         -- UTC
 ) ENGINE=InnoDB;
 
 -- The primary's backend rewrites row 1 every 10 s; replication carries it to
@@ -369,6 +378,21 @@ CREATE TABLE IF NOT EXISTS notifications (
     acked_at DATETIME(6) NULL,
     acked_by VARCHAR(50) NULL,
     INDEX idx_notifications_acked_at (acked_at)
+) ENGINE=InnoDB;
+
+-- Device restarts (#362), detected on syslog ingestion. nas_id is NULL for an
+-- unregistered address, whose nas_name is the address, or a deleted NAS.
+CREATE TABLE IF NOT EXISTS device_restarts (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nas_id INT NULL,
+    nas_name VARCHAR(128) NOT NULL,
+    nas_ip VARCHAR(45) NOT NULL,
+    restarted_at DATETIME(6) NOT NULL,      -- UTC
+    type VARCHAR(16) NOT NULL,              -- command | cold_start
+    username VARCHAR(128) NULL,
+    message TEXT NOT NULL,                  -- the syslog message that set the type
+    INDEX idx_device_restarts_restarted_at (restarted_at),
+    CONSTRAINT fk_device_restarts_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 -- Staged CD (#251): replica update orders authorized by a superadmin. The
@@ -438,7 +462,7 @@ CREATE TABLE IF NOT EXISTS nas_management (
     vendor VARCHAR(32) NOT NULL,
     model VARCHAR(32) NOT NULL,             -- Oxidized model
     mgmt_ip VARCHAR(45) NULL,               -- NULL: address in nas.nasname
-    protocol VARCHAR(8) NOT NULL DEFAULT 'ssh',  -- ssh | telnet
+    protocol VARCHAR(8) NOT NULL DEFAULT 'ssh',  -- ssh | telnet | https
     port INT NULL,                          -- NULL: protocol default
     credential_profile_id INT NULL,
     backup_enabled TINYINT(1) NOT NULL DEFAULT 0,
@@ -448,6 +472,23 @@ CREATE TABLE IF NOT EXISTS nas_management (
     CONSTRAINT fk_nas_management_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE,
     CONSTRAINT fk_nas_management_profile FOREIGN KEY (credential_profile_id)
         REFERENCES credential_profiles(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- SSH host keys (#389): the accepted key of each NAS and, after a change, the
+-- offered one that an administrator has not accepted yet.
+CREATE TABLE IF NOT EXISTS nas_ssh_host_keys (
+    nas_id INT NOT NULL PRIMARY KEY,
+    address VARCHAR(255) NOT NULL,          -- host:port where the accepted key was last seen
+    key_type VARCHAR(64) NOT NULL,
+    public_key TEXT NOT NULL,               -- base64 of the key blob, not a secret
+    fingerprint VARCHAR(64) NOT NULL,       -- SHA256:...
+    accepted_at DATETIME(6) NOT NULL,       -- UTC
+    accepted_by VARCHAR(50) NOT NULL,       -- 'automatic' for the first key
+    pending_type VARCHAR(64) NULL,
+    pending_public_key TEXT NULL,
+    pending_fingerprint VARCHAR(64) NULL,
+    pending_seen_at DATETIME(6) NULL,       -- UTC
+    CONSTRAINT fk_nas_ssh_host_keys_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- Config backup module (#266): last Oxidized run per NAS (exec hook).
@@ -492,6 +533,34 @@ CREATE TABLE IF NOT EXISTS change_record_nas (
     CONSTRAINT fk_change_record_nas_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+-- Version a NAS of a change record had before or after the change (#357).
+CREATE TABLE IF NOT EXISTS change_checkpoints (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    change_nas_id INT NOT NULL,
+    phase VARCHAR(8) NOT NULL,              -- before | after
+    state VARCHAR(8) NOT NULL,              -- pending | ok | failed
+    requested_by VARCHAR(50) NOT NULL,
+    requested_at DATETIME(6) NOT NULL,      -- UTC
+    finished_at DATETIME(6) NULL,           -- UTC
+    `commit` VARCHAR(64) NULL,
+    error VARCHAR(255) NULL,
+    run VARCHAR(32) NULL,                   -- duration of the Oxidized run
+    UNIQUE KEY uq_change_checkpoints_nas_phase (change_nas_id, phase),
+    CONSTRAINT fk_change_checkpoints_nas FOREIGN KEY (change_nas_id) REFERENCES change_record_nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Configuration as the device exported it, encrypted with ZR_VAULT_KEY (#370).
+CREATE TABLE IF NOT EXISTS config_originals (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nas_id INT NOT NULL,
+    content_enc MEDIUMTEXT NOT NULL,
+    size_bytes INT NOT NULL,                -- of the file, not of the encrypted text
+    stored_at DATETIME(6) NOT NULL,         -- UTC, first backup with this version
+    last_seen_at DATETIME(6) NOT NULL,      -- UTC, last backup with this version
+    INDEX idx_config_originals_nas (nas_id, id),
+    CONSTRAINT fk_config_originals_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- One configuration change stored by Oxidized (#272); change_id NULL: unregistered.
 CREATE TABLE IF NOT EXISTS config_commits (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -504,6 +573,7 @@ CREATE TABLE IF NOT EXISTS config_commits (
     time_source VARCHAR(16) NOT NULL,       -- syslog | interval
     change_id INT NULL,
     linked_by VARCHAR(50) NULL,             -- NULL: linked by the reconciliation
+    authors TEXT NULL,                      -- JSON (#359); NULL: stored before it was recorded
     UNIQUE KEY uq_config_commits_nas_commit (nas_id, `commit`),
     INDEX idx_config_commits_committed_at (committed_at),
     INDEX ix_config_commits_change_id (change_id),

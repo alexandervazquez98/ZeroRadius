@@ -102,6 +102,8 @@ dictionaries/*
 !dictionaries/.gitkeep
 !dictionaries/dictionary.cisco
 !dictionaries/dictionary.mikrotik
+# Dictionaries in use, rebuilt by the backend from the database (#378)
+backend/dictionaries_active/
 
 # ─── Archives / temp ──────────────────────────────────────────────────────────
 .tmp/

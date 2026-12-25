@@ -70,6 +70,8 @@ migrate via Alembic if extensions are needed.
 | `circuits` | `app/models/models.py` | CIR profile + assignment model; attributes `name`, `bandwidth_down`, `bandwidth_up`, `nas_ip`, `cir_id` | v1.3 (e614aec) |
 | `device_registry` | `app/models/models.py` | MAC-based device catalog; supports bulk CSV import; category_id derived | v1.2 / v1.3 |
 | `syslog_events` | `app/models/models.py` | Parsed syslog messages ingested by the `radius-syslog` container | v1.3 |
+| `radius_dictionaries` | `app/models/models.py` | Dictionaries changed in the panel, for every node; `content` NULL removes one ([dictionaries](modules/dictionaries.md)) | v1.26 |
+| `device_restarts` | `app/models/models.py` | One row per device restart detected in syslog: NAS (`nas_id` set to NULL if deleted, plus stored name and address), UTC time, `command` or `cold_start`, user and message ([device restarts](device-restarts.md)) | Unreleased |
 
 > **Naming note:** The historical name `user_nas_privilege_map` was renamed
 > via migration `c0123d4_rename_user_nas_privilege_map.py`. Documentation
@@ -101,6 +103,8 @@ docker exec radius-backend alembic history --verbose
 
 | Order (newest → oldest) | Commit | Migration filename | Purpose |
 |---|---|---|---|
+| — | `g0123f8` | `g0123f8_add_device_restarts.py` | Add `device_restarts`: restarts detected in syslog (#362) |
+| — | `f0123f7` | `f0123f7_add_config_commit_authors.py` | Add nullable `config_commits.authors`: who made each configuration change (#359); no backfill |
 | 1 | `e0123d6` | `e0123d6_add_name_to_device_registry.py` | Add `name` column to `device_registry` for bulk CSV display |
 | 2 | `d0123d5` | `d0123d5_remove_iam_module.py` | Remove obsolete IAM module tables (per `1ce0851 refactor`) |
 | 3 | `c0123d4` | `c0123d4_rename_user_nas_privilege_map.py` | Rename historical table → `access_policy_assignments` |
@@ -133,6 +137,7 @@ The container will then apply the migration and start.
 | `nas_categories` initial set | Seed script `backend/scripts/seed_*.py` | Manual, agent-scriptable |
 | First superadmin | `python -m scripts.seed_admin` | One-time per fresh volume |
 | Authorization matrix baseline | `radius-tests/fixtures/seed_authorization_matrix.sql` | When running RADIUS tests |
+| Basic test users | `radius-tests/fixtures/seed_basic_users.sql` | When running `test_radius_auth.py` or `test_radius_vsa.py` |
 | Cambium proxy baseline | `seed_cambium_proxy_baseline.sql` (root) | When running `test_radius_mac_priority.py` |
 
 ## 8. Common queries

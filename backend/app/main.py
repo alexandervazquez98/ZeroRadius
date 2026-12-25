@@ -27,8 +27,10 @@ from app.routers import (
     change_control,
     compliance,
     device_access,
+    ssh_host_keys,
     automation,
     credential_rotation,
+    device_restarts,
 )
 from app.db.session import engine, Base
 from app.core.limiter import limiter
@@ -242,7 +244,7 @@ if _token_expire > 1440:
 
 app = FastAPI(
     title="FreeRADIUS Manager",
-    version="1.23.0",
+    version="1.29.0",
     redirect_slashes=False,
     docs_url=None if _disable_docs else "/docs",
     redoc_url=None if _disable_docs else "/redoc",
@@ -468,6 +470,17 @@ async def startup():
             await db.commit()
             print("Default admin user created.")
 
+    # Dictionaries (#378): store the uploaded files and build the set in use.
+    from app.services import dictionary_store
+
+    try:
+        async with SessionLocal() as db:  # type: ignore[attr-defined]
+            await dictionary_store.import_uploaded(db)
+            await dictionary_store.refresh(db)
+    except Exception:
+        # The panel still works, reading the files of the release.
+        logger.exception("Could not prepare the dictionaries")
+
 
 app.include_router(auth.router)
 app.include_router(users.router)
@@ -490,6 +503,7 @@ app.include_router(metrics.router)
 app.include_router(modules.router)
 app.include_router(device_access.router)
 app.include_router(config_backup.internal)
+app.include_router(ssh_host_keys.internal)
 app.include_router(config_backup.panel)
 app.include_router(change_control.router)
 app.include_router(compliance.router)
@@ -501,6 +515,7 @@ app.include_router(credential_rotation.router)
 # Syslog Compliance API
 # ---------------------------------------------------------------------------
 app.include_router(syslog.router)
+app.include_router(device_restarts.router)
 
 
 # ---------------------------------------------------------------------------

@@ -25,6 +25,7 @@ from app.core.rbac import Role, require_roles
 from app.db.session import get_db
 from app.models.models import (
     AdminUser,
+    ConfigOriginal,
     CredentialProfile,
     Nas,
     NasBackupStatus,
@@ -32,8 +33,24 @@ from app.models.models import (
     NasManagement,
 )
 from app.routers.device_access import ADMINS, MANAGEMENT_COLUMNS, NAS_COLUMNS, contains
-from app.schemas.schemas import BackupStatusList, BackupStatusOut, ConfigAckRequest
-from app.services import change_control, config_history, oxidized
+from app.schemas.schemas import (
+    BackupRequestOut,
+    BackupStatusList,
+    BackupStatusOut,
+    ConfigAckRequest,
+    ConfigOriginalDownload,
+    ConfigOriginalList,
+)
+from app.services import (
+    change_author,
+    change_control,
+    checkpoints,
+    config_change,
+    config_history,
+    config_originals,
+    oxidized,
+    service_logins,
+)
 from app.services.audit import log_audit
 from app.services.device_access import (
     DEFAULT_PORTS,
@@ -45,6 +62,7 @@ from app.services.device_access import (
 )
 from app.services.modules import is_enabled, require_module
 from app.services.update_orders import naive_utc
+from app.services.vault import VaultKeyError
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +117,7 @@ async def oxidized_nodes(response: Response, db: AsyncSession = Depends(get_db))
             "name": oxidized.node_name(nas.id),
             "ip": ip,
             "model": mgmt.model,
-            "input": mgmt.protocol,
+            "input": "http" if mgmt.protocol == "https" else mgmt.protocol,
             "username": creds.username,
             "password": creds.password,
             f"{mgmt.protocol}_port": mgmt.port or DEFAULT_PORTS[mgmt.protocol],
@@ -138,8 +156,26 @@ async def _status_row(db: AsyncSession, nas_id: int) -> NasBackupStatus:
     ).scalar_one()
 
 
+def _failure_text(text: str) -> str:
+    """Oxidized's error, made readable when it did not recognize the prompt.
+
+    Over SSH that message is everything the device sent after a correct login,
+    then the pattern. The cause is at the end of the device's text, which a long
+    banner would push out of ``last_error``.
+    """
+    prefix = "Oxidized::PromptUndetect: "
+    received, found, _ = text.rpartition(" not matching configured prompt ")
+    if not found or not received.startswith(prefix):
+        return text
+    received = " ".join(received[len(prefix):].split())
+    if not received:
+        return "Logged in, but the device sent no prompt."
+    return f"Logged in, but the prompt was not recognized. Device text ends with: {received[-120:]}"
+
+
 async def _record_failure(db: AsyncSession, nas: Nas, row: NasBackupStatus, error: str) -> None:
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    oxidized.manual_requests.pop(nas.id, None)
     row.last_status = "failed"
     row.last_attempt_at = now
     row.last_error = error[:255]
@@ -157,6 +193,7 @@ async def oxidized_event(
     err_type: Optional[str] = Form(None),
     err_reason: Optional[str] = Form(None),
     commitref: Optional[str] = Form(None),
+    job_time: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Oxidized ``exec`` hook: record the result of one node's run."""
@@ -169,16 +206,25 @@ async def oxidized_event(
     row = await _status_row(db, nas_id)
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     stored = None
+    ask_again = False
+    if event != "post_store":
+        service_logins.backup_ended(nas_id, now, job_time)
     if event == "node_success":
+        oxidized.manual_requests.pop(nas_id, None)
+        config_change.scheduler.succeeded(nas_id)
         row.last_status = "ok"
         row.previous_success_at = row.last_success_at
         row.last_attempt_at = now
         row.last_success_at = now
         row.last_error = None
         row.failing_since = None
+        ask_again = await checkpoints.finish(db, nas_id, now=now, job_time=job_time, commit=row.last_commit)
     elif event == "node_fail":
         text = ": ".join(p for p in (err_type, err_reason) if p) or "Backup failed"
-        await _record_failure(db, nas, row, await redact_credentials(db, nas_id, text))
+        text = _failure_text(await redact_credentials(db, nas_id, text))
+        await _record_failure(db, nas, row, text)
+        config_change.scheduler.failed(nas_id, err_type)
+        ask_again = await checkpoints.finish(db, nas_id, now=now, job_time=job_time, error=text)
     else:  # post_store: the config changed and was committed
         if commitref:
             if row.last_commit != commitref[:64]:
@@ -187,10 +233,36 @@ async def oxidized_event(
                     stored = await change_control.record_commit(db, nas, row, commitref[:64], now)
                 row.last_commit = commitref[:64]
                 row.last_commit_at = now
+            await checkpoints.stored(db, nas_id, job_time=job_time, commit=commitref[:64])
             await config_history.notify_changed(db, nas, commitref)
     await db.commit()
     if stored is not None:
         await change_control.reconcile_new_commit(db, nas, stored)
+    if ask_again:
+        await checkpoints.ask_again(nas_id)
+    return Response(status_code=204)
+
+
+@internal.post("/originals", status_code=204)
+async def oxidized_original(request: Request, node: str = Query(...), db: AsyncSession = Depends(get_db)):
+    """The configuration of one node as the device exported it (#370), sent by
+    the Oxidized model before it removes the secrets."""
+    nas_id = oxidized.nas_id_of(node)
+    if nas_id is None or await db.get(Nas, nas_id) is None:
+        raise HTTPException(status_code=404, detail="Unknown node")
+    content = bytearray()
+    async for chunk in request.stream():
+        content += chunk
+        if len(content) > config_originals.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Configuration too large")
+    if not content:
+        raise HTTPException(status_code=422, detail="Empty configuration")
+    try:
+        await config_originals.store(db, nas_id, bytes(content))
+    except VaultKeyError as exc:
+        logger.error("Config backup: original of %s not stored: %s", node, exc)
+        raise HTTPException(status_code=503, detail="Vault key not available")
+    await db.commit()
     return Response(status_code=204)
 
 
@@ -273,6 +345,7 @@ async def backup_status(
                 and st.last_commit_at is not None
                 and st.last_commit != st.acked_commit,
                 stale=last_success is None or last_success < cutoff,
+                backup_requested_at=oxidized.manual_requests.get(nas.id),
             )
         )
     service = await asyncio.to_thread(oxidized.container_state)
@@ -342,6 +415,36 @@ async def _acknowledge(db: AsyncSession, user: AdminUser, nas_id: int, *commits:
     return bool(result.rowcount)
 
 
+@panel.post("/nas/{nas_id}/backup", status_code=202, response_model=BackupRequestOut)
+async def request_backup(
+    nas_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """Ask Oxidized to back up one NAS next (#357).
+
+    The request only queues it: the result arrives as the next run event. A NAS
+    that is already being backed up is not queued again; that run answers."""
+    nas, mgmt = await _backed_up_nas(db, nas_id)
+    refusal = oxidized.backup_refusal(mgmt)
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
+    if await asyncio.to_thread(oxidized.container_state) != "running":
+        raise HTTPException(status_code=503, detail=oxidized.NOT_RUNNING)
+    requested_at = naive_utc(datetime.datetime.now(datetime.timezone.utc))
+    # Before asking: the result may arrive before the answer to the request.
+    oxidized.manual_requests[nas_id] = requested_at
+    try:
+        await asyncio.to_thread(oxidized.request_backup, nas_id)
+    except OSError as exc:  # URLError, HTTPError and timeouts
+        oxidized.manual_requests.pop(nas_id, None)
+        logger.warning("Config backup: could not request a backup of NAS %s: %s", nas_id, exc)
+        reason = oxidized.request_error(exc)
+        raise HTTPException(status_code=409 if reason == oxidized.NOT_LOADED else 503, detail=reason)
+    await _audit_read(db, current_user, nas, "config_backup_request", {"nas_id": nas_id})
+    return BackupRequestOut(requested_at=requested_at)
+
+
 @panel.post("/nas/{nas_id}/ack", status_code=204)
 async def acknowledge_config(
     nas_id: int,
@@ -368,7 +471,7 @@ async def config_versions(
     current_user: AdminUser = require_roles(*READERS),
 ):
     """Stored configurations of one NAS, newest first, with the configuration
-    changes its syslog reported before each one."""
+    changes its syslog reported before each one and who made them."""
     nas, mgmt = await _backed_up_nas(db, nas_id)
     node = oxidized.node_name(nas_id)
     listed = await _git(config_history.repo.log, node, limit + 1)
@@ -376,12 +479,19 @@ async def config_versions(
     changes = await config_history.changes_by_version(
         db, config_history.device_ips(nas, mgmt), versions, boundary
     )
+    authors = await change_author.version_authors(db, nas.id, changes)
     return {
         "nas_id": nas.id,
         "nasname": nas.nasname,
         "shortname": nas.shortname,
         "versions": [
-            {"oid": oid, "date": when, "changes": changes[oid]} for oid, when in versions
+            {
+                "oid": oid,
+                "date": when,
+                "changes": [{"received_at": c["received_at"], "message": c["message"]} for c in changes[oid]],
+                "authors": authors[oid],
+            }
+            for oid, when in versions
         ],
     }
 
@@ -478,4 +588,57 @@ async def config_download(
         content=content,
         media_type="text/plain",
         headers={"Content-Disposition": f'attachment; filename="{label}-{stamp}-{oid[:8]}.cfg"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Encrypted originals (#370)
+# ---------------------------------------------------------------------------
+
+
+@panel.get("/nas/{nas_id}/originals", response_model=ConfigOriginalList)
+async def config_original_list(
+    nas_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """Stored originals of one NAS, newest first, without their content."""
+    _, mgmt = await _backed_up_nas(db, nas_id)
+    rows = await db.execute(
+        select(
+            ConfigOriginal.id, ConfigOriginal.size_bytes, ConfigOriginal.stored_at, ConfigOriginal.last_seen_at
+        )
+        .where(ConfigOriginal.nas_id == nas_id)
+        .order_by(ConfigOriginal.id.desc())
+    )
+    return {"supported": (mgmt.model or "").lower() in config_originals.MODELS, "items": rows.all()}
+
+
+@panel.post("/nas/{nas_id}/originals/{original_id}/download")
+async def config_original_download(
+    nas_id: int,
+    original_id: int,
+    body: ConfigOriginalDownload,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """One original as the device exported it, with its secrets."""
+    nas, mgmt = await _backed_up_nas(db, nas_id)
+    row = await db.get(ConfigOriginal, original_id)
+    if row is None or row.nas_id != nas_id:
+        raise HTTPException(status_code=404, detail="Version not found")
+    try:
+        content = config_originals.decrypt(row)
+    except VaultKeyError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    label = re.sub(r"[^A-Za-z0-9._-]", "_", nas.shortname or oxidized.node_name(nas_id))
+    extension = config_originals.MODELS.get((mgmt.model or "").lower(), "cfg")
+    filename = f"{label}-{row.stored_at:%Y%m%d-%H%M%S}-original.{extension}"
+    await _audit_read(
+        db, current_user, nas, "config_original_download", {"original_id": original_id, "reason": body.reason}
+    )
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )

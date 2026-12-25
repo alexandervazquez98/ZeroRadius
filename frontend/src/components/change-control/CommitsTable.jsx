@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import Authors from './Authors';
 import LocalTime from './LocalTime';
 
 function ChangeTime({ commit }) {
@@ -14,7 +15,7 @@ function ChangeTime({ commit }) {
 }
 
 export default function CommitsTable({ items, canWrite, onLink }) {
-    const heads = ['NAS', 'Changed', 'Stored', 'Commit', 'Change record', ''];
+    const heads = ['NAS', 'Changed', 'Author', 'Stored', 'Commit', 'Change record', ''];
     return (
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full text-sm">
@@ -26,6 +27,7 @@ export default function CommitsTable({ items, canWrite, onLink }) {
                         <tr key={c.id} data-testid={`commit-${c.id}`} className="border-t border-slate-100">
                             <td className="px-4 py-3 font-medium text-slate-800">{c.nas_name}</td>
                             <td className="px-4 py-3"><ChangeTime commit={c} /></td>
+                            <td className="px-4 py-3"><Authors authors={c.authors} /></td>
                             <td className="px-4 py-3"><LocalTime value={c.committed_at} /></td>
                             <td className="px-4 py-3 font-mono text-xs">{c.commit.slice(0, 8)}</td>
                             <td className="px-4 py-3">

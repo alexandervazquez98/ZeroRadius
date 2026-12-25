@@ -12,11 +12,13 @@ reports each run to ``/internal/oxidized/events``, both authenticated with
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import hmac
 import logging
 import os
 import socket
+import urllib.error
 import urllib.request
 from typing import Awaitable, Callable, Optional
 
@@ -138,11 +140,36 @@ def reload_nodes() -> None:
         resp.read()
 
 
+# Backups asked for from the panel (#357) and still without a result: NAS id ->
+# naive UTC time. In memory, like the requests of #267: the backend is a single
+# process, and Oxidized forgets its own queue when it restarts.
+manual_requests: dict[int, datetime.datetime] = {}
+
+
 def request_backup(nas_id: int) -> None:
     """Ask Oxidized to back up one node next (#267)."""
     url = NEXT_URL.format(name=node_name(nas_id))
     with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310 (fixed host)
         resp.read()
+
+
+NOT_RUNNING = "Oxidized is not running"
+NO_ANSWER = "Oxidized does not answer"
+NOT_LOADED = "Oxidized has not loaded this NAS yet. Try again in a minute"
+
+
+def request_error(exc: OSError) -> str:
+    """Why ``request_backup`` failed: an HTTP error means an unknown node."""
+    return NOT_LOADED if isinstance(exc, urllib.error.HTTPError) else NO_ANSWER
+
+
+def backup_refusal(mgmt: Optional[NasManagement]) -> Optional[str]:
+    """Why this NAS cannot be backed up, or None."""
+    if mgmt is None or not mgmt.backup_enabled:
+        return "Backup is off for this NAS"
+    if mgmt.credential_profile_id is None:
+        return "This NAS has no credential profile"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +274,9 @@ async def _notify_stale() -> None:
 
 
 async def _run_worker() -> None:
+    from app.services.config_originals import reencrypt_at_start
+
+    await reencrypt_at_start()
     await oxidized_worker(fingerprint=_session_fingerprint(), housekeeping=_notify_stale)
 
 

@@ -189,6 +189,16 @@ async def test_node_list_has_only_eligible_nas_with_credentials(async_client, ma
     assert "ssh_port" not in nodes[f"nas-{telnet}"]
 
 
+async def test_an_https_node_uses_the_http_input(async_client, maker, on):
+    default = await seed(maker, nasname="192.0.2.14", protocol="https")
+    other = await seed(maker, nasname="192.0.2.15", protocol="https", port=8443)
+
+    resp = await async_client.get("/internal/oxidized/nodes", headers=HDR)
+
+    nodes = {n["name"]: (n["input"], n["https_port"]) for n in resp.json()}
+    assert nodes == {f"nas-{default}": ("http", 443), f"nas-{other}": ("http", 8443)}
+
+
 async def test_node_without_enable_secret_has_no_enable(async_client, maker, on):
     nas_id = await seed(maker, enable_secret=None)
 
@@ -250,6 +260,33 @@ async def test_fail_event_keeps_the_last_success(async_client, maker, on):
     assert row.last_success_at == first
     assert row.last_error.startswith("Timeout::Error: execution expired")
     assert PASSWORD not in row.last_error
+
+
+async def test_unrecognized_prompt_says_the_login_worked_and_keeps_the_end(async_client, maker, on):
+    nas_id = await seed(maker)
+    banner = "AUTHORIZED STAFF ONLY " * 30
+
+    await post_event(async_client, node=f"nas-{nas_id}", event="node_fail", status="no_connection",
+                     err_type="Oxidized::PromptUndetect",
+                     err_reason=f"{banner}{PASSWORD}\r\n Site North# not matching configured prompt (?-mix:^x$)")
+
+    async with maker() as db:
+        row = await db.get(NasBackupStatus, nas_id)
+    assert row.last_error.startswith("Logged in, but the prompt was not recognized. Device text ends with: ")
+    assert row.last_error.endswith("Site North#")
+    assert len(row.last_error) <= 255
+    assert PASSWORD not in row.last_error
+
+
+async def test_unrecognized_telnet_prompt_does_not_claim_a_login(async_client, maker, on):
+    nas_id = await seed(maker)
+
+    await post_event(async_client, node=f"nas-{nas_id}", event="node_fail", status="no_connection",
+                     err_type="Oxidized::PromptUndetect", err_reason="unable to detect prompt: (?-mix:^x$)")
+
+    async with maker() as db:
+        row = await db.get(NasBackupStatus, nas_id)
+    assert row.last_error == "Oxidized::PromptUndetect: unable to detect prompt: (?-mix:^x$)"
 
 
 async def test_post_store_records_the_commit(async_client, maker, on):

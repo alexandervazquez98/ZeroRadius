@@ -1,4 +1,5 @@
 import ipaddress
+import json
 import re
 from datetime import date, datetime, timezone
 from typing import Any, List, Literal, Optional
@@ -196,6 +197,8 @@ class RadCheckOut(BaseModel):
     has_password: bool = False
     # Latest self-service setup link for this row, if any (#101 C).
     setup_link: Optional[SetupLinkStatus] = None
+    # Set by the users list (#395).
+    ai_assistant: bool = False
     # Only in the answer to a rename: access policies moved to the new name (#326).
     moved_policies: Optional[int] = None
     model_config = ConfigDict(from_attributes=True)
@@ -1144,11 +1147,20 @@ def _normalize_model(v: object) -> object:
     return v.strip().lower() if isinstance(v, str) else v
 
 
+# Models whose backup can use the web interface of the device (#370).
+HTTPS_MODELS = ("cambiumepmp",)
+
+
+def check_https_model(protocol: str, model: str) -> None:
+    if protocol == "https" and model not in HTTPS_MODELS:
+        raise ValueError(f"https is only supported by the models: {', '.join(HTTPS_MODELS)}")
+
+
 class NasManagementIn(BaseModel):
     vendor: str = Field(..., min_length=1, max_length=32)
     model: str = Field(..., min_length=1, max_length=32)
     mgmt_ip: Optional[str] = None
-    protocol: Literal["ssh", "telnet"] = "ssh"
+    protocol: Literal["ssh", "telnet", "https"] = "ssh"
     port: Optional[int] = Field(None, ge=1, le=65535)
     credential_profile_id: Optional[int] = None
     backup_enabled: bool = False
@@ -1164,6 +1176,51 @@ class NasManagementIn(BaseModel):
             return str(ipaddress.ip_address(v.strip()))
         except ValueError:
             raise ValueError("mgmt_ip must be an IP address")
+
+    @model_validator(mode="after")
+    def _https_model(self):
+        check_https_model(self.protocol, self.model)
+        return self
+
+
+class SshHostKeyOut(BaseModel):
+    """Stored SSH host key of a NAS (#389). Fingerprints only."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    key_type: str
+    fingerprint: str
+    accepted_at: datetime
+    accepted_by: str
+    pending_type: Optional[str] = None
+    pending_fingerprint: Optional[str] = None
+    pending_seen_at: Optional[datetime] = None
+
+
+class PendingSshHostKey(BaseModel):
+    nas_id: int
+    name: str
+    host_key: SshHostKeyOut
+
+
+class SshHostKeyAcceptItem(BaseModel):
+    nas_id: int
+    # The fingerprint shown to the administrator.
+    fingerprint: str = Field(..., max_length=64)
+
+
+class SshHostKeyAccept(BaseModel):
+    items: list[SshHostKeyAcceptItem] = Field(..., min_length=1, max_length=5000)
+
+
+class SshHostKeyAcceptResult(BaseModel):
+    nas_id: int
+    accepted: bool
+    message: Optional[str] = None
+
+
+class SshHostKeyAcceptResults(BaseModel):
+    results: list[SshHostKeyAcceptResult]
 
 
 class NasManagementOut(BaseModel):
@@ -1187,6 +1244,8 @@ class NasManagementOut(BaseModel):
     automation_supported: Optional[bool] = None
     updated_at: Optional[datetime] = None
     updated_by: Optional[str] = None
+    # None until a first SSH connection (#389).
+    host_key: Optional[SshHostKeyOut] = None
 
 
 class NasManagementList(BaseModel):
@@ -1202,7 +1261,7 @@ class NasManagementBulk(BaseModel):
     nas_ids: Optional[list[int]] = Field(None, min_length=1, max_length=5000)
     vendor: Optional[str] = Field(None, min_length=1, max_length=32)
     model: Optional[str] = Field(None, min_length=1, max_length=32)
-    protocol: Optional[Literal["ssh", "telnet"]] = None
+    protocol: Optional[Literal["ssh", "telnet", "https"]] = None
     port: Optional[int] = Field(None, ge=1, le=65535)
     credential_profile_id: Optional[int] = None
     backup_enabled: Optional[bool] = None
@@ -1254,10 +1313,43 @@ class BackupStatusOut(BaseModel):
     # Nobody has acknowledged or read the last commit yet (#342).
     is_new: bool
     stale: bool
+    # Asked for from the panel and still without a result (#357).
+    backup_requested_at: Optional[datetime] = None
 
 
 class ConfigAckRequest(BaseModel):
     commit: str = Field(min_length=1, max_length=64)
+
+
+class ConfigOriginalOut(BaseModel):
+    id: int
+    size_bytes: int
+    stored_at: datetime
+    last_seen_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ConfigOriginalList(BaseModel):
+    # Whether the NAS's Oxidized model sends the original.
+    supported: bool
+    items: List[ConfigOriginalOut]
+
+
+class ConfigOriginalDownload(BaseModel):
+    reason: str = Field(max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_required(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("reason is required")
+        return value
+
+
+class BackupRequestOut(BaseModel):
+    requested_at: datetime
 
 
 class BackupStatusList(BaseModel):
@@ -1303,10 +1395,32 @@ class ChangeRecordCreate(BaseModel):
         return self
 
 
+class ChangeCheckpointOut(BaseModel):
+    """Version a NAS had before or after the change (#357)."""
+
+    state: Literal["pending", "ok", "failed"]
+    requested_by: str
+    requested_at: datetime
+    finished_at: Optional[datetime] = None
+    commit: Optional[str] = None
+    error: Optional[str] = None
+    # A "before" taken once the window had started.
+    late: bool
+
+
 class ChangeDeviceOut(BaseModel):
     # None once the NAS is deleted.
     nas_id: Optional[int] = None
     nas_name: str
+    # None: never taken.
+    before: Optional[ChangeCheckpointOut] = None
+    after: Optional[ChangeCheckpointOut] = None
+
+
+class CheckpointRequest(BaseModel):
+    phase: Literal["before", "after"]
+    # None: every NAS of the record without that checkpoint.
+    nas_ids: Optional[list[int]] = Field(default=None, min_length=1, max_length=1000)
 
 
 class ChangeRecordOut(BaseModel):
@@ -1331,6 +1445,12 @@ class ChangeRecordList(BaseModel):
     total: int
 
 
+class ChangeAuthorOut(BaseModel):
+    type: Literal["automatic", "user", "local", "unknown", "ai"]
+    # Only for a RADIUS user.
+    name: Optional[str] = None
+
+
 class ConfigCommitOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1344,6 +1464,13 @@ class ConfigCommitOut(BaseModel):
     time_source: Literal["syslog", "interval"]
     change_id: Optional[int] = None
     linked_by: Optional[str] = None
+    # None: stored before authors were recorded (#359).
+    authors: Optional[list[ChangeAuthorOut]] = None
+
+    @field_validator("authors", mode="before")
+    @classmethod
+    def _stored_authors(cls, value):
+        return json.loads(value) if isinstance(value, str) else value
 
 
 class ConfigCommitList(BaseModel):
@@ -1367,6 +1494,53 @@ class ChangeReportWeek(BaseModel):
 class ChangeReport(BaseModel):
     target_percent: int
     weeks: list[ChangeReportWeek]
+
+
+# --- Device restarts (#362) ---
+
+
+class DeviceRestartOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    # None: unregistered address, or the NAS was deleted.
+    nas_id: Optional[int]
+    nas_name: str
+    nas_ip: str
+    # UTC.
+    restarted_at: datetime
+    type: Literal["command", "cold_start"]
+    username: Optional[str]
+    message: str
+
+
+class DeviceRestartList(BaseModel):
+    items: list[DeviceRestartOut]
+    total: int
+
+
+class DeviceRestartCount(BaseModel):
+    # None: restarts without a user (by_user).
+    name: Optional[str]
+    count: int
+
+
+class DeviceRestartTypes(BaseModel):
+    command: int
+    cold_start: int
+
+
+class DeviceRestartPeriod(BaseModel):
+    # Monday or first day of the month, UTC.
+    period_start: date
+    total: int
+    by_type: DeviceRestartTypes
+    by_user: list[DeviceRestartCount]
+    by_nas: list[DeviceRestartCount]
+
+
+class DeviceRestartReport(BaseModel):
+    periods: list[DeviceRestartPeriod]
 
 
 # Compliance module (#273)

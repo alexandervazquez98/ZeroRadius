@@ -6,29 +6,33 @@ import useDebouncedSearch from '../hooks/useDebouncedSearch';
 import ChangesService from '../services/changes';
 import { errorDetail } from '../services/configBackup';
 import ChangeForm from '../components/change-control/ChangeForm';
+import CheckpointsModal from '../components/change-control/CheckpointsModal';
 import CommitsTable from '../components/change-control/CommitsTable';
 import LinkModal from '../components/change-control/LinkModal';
 import RecordsTable from '../components/change-control/RecordsTable';
 import WeeklyReport from '../components/change-control/WeeklyReport';
 
 const PAGE_SIZE = 25;
+const POLL_MS = 5000;
 const TABS = [['unregistered', 'Unregistered changes'], ['records', 'Change records'], ['all', 'All changes']];
 
 /**
  * Change control (#272): change records, the configuration changes they cover and the weekly share.
  * Mounted behind ModuleGuard module="change_control".
  */
-function ChangeControl() {
+function ChangeControl({ pollMs = POLL_MS }) {
     const { hasRole } = useAuth();
     const canWrite = hasRole(['superadmin', 'admin']);
     const [tab, setTab] = useState('unregistered');
     const [page, setPage] = useState(0);
+    const [author, setAuthor] = useState(''); // '' | 'automatic' | 'user' | 'ai'
     const { search, setSearch, query } = useDebouncedSearch(setPage);
     const [data, setData] = useState(null); // { tab, items, total }
     const [report, setReport] = useState(null);
     const [error, setError] = useState(null);
     const [creating, setCreating] = useState(false);
     const [linking, setLinking] = useState(null);
+    const [checkpointsOf, setCheckpointsOf] = useState(null); // record id
     const { ask, confirmDialog } = useConfirm();
     const lastRequest = useRef(0);
 
@@ -37,6 +41,7 @@ function ChangeControl() {
         const params = { skip: page * PAGE_SIZE, limit: PAGE_SIZE };
         if (tab === 'records' && query) params.q = query;
         if (tab === 'unregistered') params.registered = false;
+        if (tab !== 'records' && author) params.author = author;
         try {
             const [list, weekly] = await Promise.all([
                 tab === 'records' ? ChangesService.list(params) : ChangesService.listCommits(params),
@@ -49,9 +54,30 @@ function ChangeControl() {
         } catch (err) {
             if (request === lastRequest.current) setError(errorDetail(err, 'Could not load the changes'));
         }
-    }, [tab, page, query]);
+    }, [tab, page, query, author]);
 
     useEffect(() => { load(); }, [load]);
+
+    const shown = data?.tab === tab ? data : null;
+    const records = tab === 'records' && shown ? shown.items : [];
+    const pending = records.some((r) => r.devices.some((d) => [d.before, d.after].some((p) => p?.state === 'pending')));
+    useEffect(() => {
+        if (!pending) return undefined;
+        const timer = setInterval(load, pollMs); // keeps going after a failed load
+        return () => clearInterval(timer);
+    }, [pending, load, pollMs]);
+
+    /** Returns why it failed, or null. */
+    const takeCheckpoints = async (id, phase, nasIds) => {
+        let failure = null;
+        try {
+            await ChangesService.checkpoint(id, phase, nasIds);
+        } catch (err) {
+            failure = errorDetail(err, 'Could not request the checkpoint');
+        }
+        await load();
+        return failure;
+    };
 
     const cancel = (record) => ask({
         title: `Cancel change ${record.id}`,
@@ -69,7 +95,7 @@ function ChangeControl() {
         },
     });
 
-    const shown = data?.tab === tab ? data : null;
+    const checkpointRecord = records.find((r) => r.id === checkpointsOf);
     const pages = shown ? Math.max(1, Math.ceil(shown.total / PAGE_SIZE)) : 1;
 
     // The dialogs stay outside the spaced column, or its margin moves their backdrop.
@@ -108,8 +134,18 @@ function ChangeControl() {
                     placeholder="Search reason, ticket, type, author, NAS…" className="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full max-w-md" />
             )}
 
+            {tab !== 'records' && (
+                <select aria-label="Author" value={author} onChange={(e) => { setAuthor(e.target.value); setPage(0); }}
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                    <option value="">All authors</option>
+                    <option value="automatic">Automatic</option>
+                    <option value="user">User</option>
+                    <option value="ai">AI assistant</option>
+                </select>
+            )}
+
             {shown && (tab === 'records'
-                ? <RecordsTable items={shown.items} canWrite={canWrite} onCancel={cancel} emptyText={query ? 'No matches.' : undefined} />
+                ? <RecordsTable items={shown.items} canWrite={canWrite} onCancel={cancel} onCheckpoints={(r) => setCheckpointsOf(r.id)} emptyText={query ? 'No matches.' : undefined} />
                 : <CommitsTable items={shown.items} canWrite={canWrite} onLink={setLinking} />)}
 
             {shown && (
@@ -122,6 +158,9 @@ function ChangeControl() {
 
             {report && <WeeklyReport report={report} />}
         </div>
+        {checkpointRecord && (
+            <CheckpointsModal key={checkpointsOf} record={checkpointRecord} canWrite={canWrite} onTake={takeCheckpoints} onClose={() => setCheckpointsOf(null)} />
+        )}
         {creating && <ChangeForm onClose={() => setCreating(false)} onCreated={() => { setCreating(false); load(); }} />}
         {linking && <LinkModal commit={linking} onClose={() => setLinking(null)} onLinked={() => { setLinking(null); load(); }} />}
         {confirmDialog}

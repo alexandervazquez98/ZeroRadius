@@ -207,6 +207,20 @@ def readonly_token() -> str:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def isolated_dictionaries(tmp_path_factory, monkeypatch):
+    """Dictionary files in a temporary directory: tests never write in the tree."""
+    import shutil
+    from app.services import dictionary_store
+
+    root = tmp_path_factory.mktemp("dictionaries")
+    shutil.copytree(os.path.join(os.path.dirname(__file__), "dictionaries"), root / "release")
+    monkeypatch.setattr(dictionary_store, "RELEASE_DIR", root / "release")
+    monkeypatch.setattr(dictionary_store, "ACTIVE_DIR", root / "active")
+    service = dictionary_store.dictionary_service
+    monkeypatch.setattr(service, "dict_dir", service.dict_dir)
+
+
 @pytest_asyncio.fixture(scope="function")
 async def test_group_id(test_db: AsyncSession) -> int:
     """Insert a test radius group and return its id."""

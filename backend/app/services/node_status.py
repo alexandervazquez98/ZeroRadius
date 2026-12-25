@@ -16,6 +16,10 @@ default with a warning):
 - yellow: the node runs another version than the primary (#249). Checked only
   when exactly one fresh primary reports a version and the node reports one;
   nodes older than the version field report none and are not flagged;
+- yellow: the last dictionaries did not load on the node, so it uses the
+  previous ones, or a node on the version of the primary uses other dictionaries
+  (#378). After a change in the panel the difference is expected for
+  DICTIONARY_GRACE plus one DICT_REPLICA_DELAY per replica;
 - green otherwise.
 
 The backups of a node (#335) are reported apart in `backup`: they never change
@@ -27,13 +31,14 @@ replication carries it to the replicas, which compute their lag from it.
 
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import HaBeacon, NodeHeartbeat
+from app.services.dictionary_store import last_change
 from app.services.node_backup import backup_info
 
 logger = logging.getLogger(__name__)
@@ -41,6 +46,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_STALE_SECONDS = 180
 DEFAULT_LAG_WARN_SECONDS = 60
 DEFAULT_BACKLOG_WARN = 100
+# Check interval, replication lag, restart and one heartbeat, with room; plus the
+# turn of each replica (radius/dictionaries.pl).
+DICTIONARY_GRACE = timedelta(minutes=4)
 
 
 def _positive_int(name: str, default: int) -> int:
@@ -94,7 +102,24 @@ def _evaluate(row: Any, now: datetime, limits: dict[str, int]) -> tuple[str, lis
     return ("yellow" if reasons else "green"), reasons
 
 
-def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dict]:
+def _dictionary_turn() -> timedelta:
+    # 0 is valid (no turns) and needs no extra time; the default covers it.
+    if os.getenv("DICT_REPLICA_DELAY", "").strip() == "0":
+        return timedelta(0)
+    return timedelta(seconds=_positive_int("DICT_REPLICA_DELAY", 60))
+
+
+def _dictionaries(row: Any) -> tuple[Optional[str], Optional[str]]:
+    """(fingerprint, state) of the dictionaries in use; (None, None) if unknown."""
+    fingerprint, _, state = (getattr(row, "dictionary_report", None) or "").partition(":")
+    return (fingerprint, state) if fingerprint and state else (None, None)
+
+
+def build_nodes(
+    rows: Iterable[Any],
+    now: Optional[datetime] = None,
+    dictionaries_changed_at: Optional[datetime] = None,
+) -> list[dict]:
     """Rows -> status dicts, primary first, then by node name."""
     now = _utc(now) if now else datetime.now(timezone.utc)
     limits = get_thresholds()
@@ -107,11 +132,17 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
         if row.node_role == "primary"
         and (now - _utc(row.sent_at)).total_seconds() <= limits["stale_seconds"]
     ]
-    primary_version = None
+    primary_version = primary_dictionaries = None
     if len(live_primaries) == 1:
-        primary_version = next(
-            row.app_version for row in rows if row.node_name == live_primaries[0]
-        )
+        primary = next(row for row in rows if row.node_name == live_primaries[0])
+        primary_version = primary.app_version
+        primary_dictionaries, _ = _dictionaries(primary)
+    dictionaries_settled = (
+        dictionaries_changed_at is None
+        or now - _utc(dictionaries_changed_at)
+        > DICTIONARY_GRACE
+        + _dictionary_turn() * sum(row.node_role == "replica" for row in rows)
+    )
     nodes = []
     for row, status, reasons in evaluated:
         if len(live_primaries) > 1 and row.node_name in live_primaries:
@@ -127,6 +158,22 @@ def build_nodes(rows: Iterable[Any], now: Optional[datetime] = None) -> list[dic
             reasons = reasons + [
                 f"version {version} differs from primary {primary_version}"
             ]
+        fingerprint, dictionary_state = _dictionaries(row)
+        if status != "red" and dictionary_state in ("kept", "failed"):
+            status = "yellow"
+            reasons = reasons + [
+                "the current dictionaries do not load: see the radius-server log"
+            ]
+        elif (
+            status != "red"
+            and fingerprint
+            and primary_dictionaries
+            and fingerprint != primary_dictionaries
+            and version == primary_version
+            and dictionaries_settled
+        ):
+            status = "yellow"
+            reasons = reasons + ["dictionaries differ from the primary"]
         nodes.append(
             {
                 "node_name": row.node_name,
@@ -161,7 +208,7 @@ async def list_nodes(db: AsyncSession) -> dict:
     )
 
     rows = (await db.execute(select(NodeHeartbeat))).scalars().all()
-    nodes = build_nodes(rows)
+    nodes = build_nodes(rows, dictionaries_changed_at=await last_change(db))
     ctx = await load_context(db, nodes)
     for node in nodes:
         node["update"] = update_info(node, ctx)

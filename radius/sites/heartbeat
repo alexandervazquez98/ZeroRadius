@@ -26,6 +26,8 @@
 #                       NULL, as sent by nodes older than this field)
 #   Called-Station-Id   update agent report "<order>:<state>" (#252; absent or
 #                       malformed = NULL)
+#   Filter-Id           dictionaries in use "<fingerprint>:<state>" (#378; absent
+#                       or malformed = NULL)
 #
 # Values reach SQL only as integers, as fixed literals chosen below, or as a
 # version that matched a digits-and-dots pattern, or an update report that
@@ -146,6 +148,18 @@ server buffered-heartbeat {
 			# not checked. sent_at matches only when this heartbeat is the latest.
 			update control {
 				Tmp-String-9 := "%{sql_primary:UPDATE node_heartbeats SET backup_report = NULLIF('%{control:Tmp-String-8}', '') WHERE node_name = '$ENV{NODE_NAME}' AND sent_at = TIMESTAMPADD(SECOND, %{%{integer:Event-Timestamp}:-%l}, '1970-01-01 00:00:00')}"
+			}
+			# Dictionaries in use (#378): a statement of its own, as above.
+			update control {
+				Tmp-String-8 := ""
+			}
+			if (&Filter-Id =~ /^([0-9a-f]{16}:(ok|kept|failed))$/) {
+				update control {
+					Tmp-String-8 := "%{1}"
+				}
+			}
+			update control {
+				Tmp-String-9 := "%{sql_primary:UPDATE node_heartbeats SET dictionary_report = NULLIF('%{control:Tmp-String-8}', '') WHERE node_name = '$ENV{NODE_NAME}' AND sent_at = TIMESTAMPADD(SECOND, %{%{integer:Event-Timestamp}:-%l}, '1970-01-01 00:00:00')}"
 			}
 			ok
 		}

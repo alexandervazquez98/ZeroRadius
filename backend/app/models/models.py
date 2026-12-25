@@ -21,7 +21,7 @@ from sqlalchemy import (
     text,
     event,
 )
-from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMBLOB, MEDIUMTEXT
+from sqlalchemy.dialects.mysql import DATETIME as MySQLDATETIME, MEDIUMBLOB, MEDIUMTEXT, VARCHAR as MYSQLVARCHAR
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import func
 from sqlalchemy.schema import FetchedValue
@@ -650,6 +650,29 @@ class NodeHeartbeat(Base):
     # Backups of the node (#335), parsed by services/node_backup.py; NULL when it
     # takes none or predates the report.
     backup_report: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # Dictionaries in use by the node (#378), "<fingerprint>:<ok|kept|failed>",
+    # read by services/node_status.py; NULL for nodes that predate it.
+    dictionary_report: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+
+# Dictionaries changed in the panel (#378). They win over the files of the
+# release; content NULL removes one. See services/dictionary_store.py.
+class RadiusDictionary(Base):
+    __tablename__ = "radius_dictionaries"
+
+    filename: Mapped[str] = mapped_column(
+        String(255).with_variant(
+            MYSQLVARCHAR(255, charset="utf8mb4", collation="utf8mb4_bin"), "mysql"
+        ),
+        primary_key=True,
+    )
+    content: Mapped[Optional[str]] = mapped_column(
+        Text().with_variant(MEDIUMTEXT(charset="utf8mb4"), "mysql"), nullable=True
+    )
+    # UTC
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=False
+    )
 
 
 # HA replication-lag beacon (#158): the primary's backend rewrites row 1 every
@@ -862,7 +885,7 @@ class NasManagement(Base):
     model: Mapped[str] = mapped_column(String(32), nullable=False)
     # NULL: the address in nas.nasname.
     mgmt_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
-    # ssh | telnet
+    # ssh | telnet | https
     protocol: Mapped[str] = mapped_column(String(8), nullable=False, default="ssh")
     # NULL: the protocol's default port.
     port: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -882,6 +905,30 @@ class NasManagement(Base):
         default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
     )
     updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
+
+
+# Accepted SSH host key of a NAS (#389), and the key it offered instead, if any.
+class NasSshHostKey(Base):
+    __tablename__ = "nas_ssh_host_keys"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True
+    )
+    # host:port where the accepted key was last seen.
+    address: Mapped[str] = mapped_column(String(255), nullable=False)
+    key_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Base64 of the public key blob. Not a secret.
+    public_key: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    accepted_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    # "automatic" for the first key seen.
+    accepted_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    pending_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pending_public_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pending_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pending_seen_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
 
 
 # Config backup module (#266): result of the last Oxidized run per NAS,
@@ -1081,6 +1128,67 @@ class ChangeRecordNas(Base):
     nas_name: Mapped[str] = mapped_column(String(128), nullable=False)
 
 
+# Version a NAS of a change record had before or after the change (#357).
+class ChangeCheckpoint(Base):
+    __tablename__ = "change_checkpoints"
+    __table_args__ = (UniqueConstraint("change_nas_id", "phase", name="uq_change_checkpoints_nas_phase"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    change_nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("change_record_nas.id", ondelete="CASCADE"), nullable=False
+    )
+    # before | after
+    phase: Mapped[str] = mapped_column(String(8), nullable=False)
+    # pending | ok | failed
+    state: Mapped[str] = mapped_column(String(8), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    # UTC.
+    requested_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(MySQLDATETIME(fsp=6), nullable=True)
+    commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Duration Oxidized reported for the run: joins its success and its commit.
+    run: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+
+# Configuration exactly as the device exported it, secrets included (#370).
+class ConfigOriginal(Base):
+    __tablename__ = "config_originals"
+    __table_args__ = (Index("idx_config_originals_nas", "nas_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nas_id: Mapped[int] = mapped_column(Integer, ForeignKey("nas.id", ondelete="CASCADE"), nullable=False)
+    # Encrypted with ZR_VAULT_KEY.
+    content_enc: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"), nullable=False)
+    # Size of the file, not of the encrypted text.
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    # UTC. First and last backup that brought this version.
+    stored_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    last_seen_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+
+
+# One restart of a device, detected on syslog ingestion (#362).
+class DeviceRestart(Base):
+    __tablename__ = "device_restarts"
+    __table_args__ = (Index("idx_device_restarts_restarted_at", "restarted_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # NULL: the address is not a registered NAS, or the NAS was deleted.
+    nas_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="SET NULL"), nullable=True
+    )
+    # Name when detected; the address for an unregistered device.
+    nas_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    nas_ip: Mapped[str] = mapped_column(String(45), nullable=False)
+    # UTC, when the first message of the restart was received.
+    restarted_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    # command | cold_start
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    username: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # The syslog message that set the type.
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 # One configuration change stored by Oxidized while change control is enabled.
 # The first configuration of a NAS is its baseline and is not listed here.
 class ConfigCommit(Base):
@@ -1109,6 +1217,8 @@ class ConfigCommit(Base):
     )
     # NULL: linked by the reconciliation.
     linked_by: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    # JSON list of who made the changes (#359); NULL: stored before it was recorded.
+    authors: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 # Compliance (#273): one line that the configuration of the NAS of a category

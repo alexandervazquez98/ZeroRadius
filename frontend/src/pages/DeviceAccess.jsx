@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import CredentialProfilesTab from '../components/device-access/CredentialProfilesTab';
 import NasManagementTab from '../components/device-access/NasManagementTab';
+import SshHostKeysTab from '../components/device-access/SshHostKeysTab';
 
 /**
  * Device access (#265): credential profiles (write-only secrets) and per-NAS
@@ -32,9 +33,12 @@ function DeviceAccess() {
             <div className="flex gap-2 border-b border-slate-200">
                 <button type="button" className={tabCls('profiles')} onClick={() => switchTab('profiles')}>Credential profiles</button>
                 <button type="button" className={tabCls('nas')} onClick={() => switchTab('nas')}>NAS management</button>
+                <button type="button" className={tabCls('keys')} onClick={() => switchTab('keys')}>SSH host keys</button>
             </div>
 
-            {tab === 'profiles' ? <CredentialProfilesTab onError={setError} /> : <NasManagementTab onError={setError} />}
+            {tab === 'profiles' && <CredentialProfilesTab onError={setError} />}
+            {tab === 'nas' && <NasManagementTab onError={setError} />}
+            {tab === 'keys' && <SshHostKeysTab onError={setError} />}
         </div>
     );
 }

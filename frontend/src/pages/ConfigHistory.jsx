@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download, Eye, GitCompare } from 'lucide-react';
-import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc';
+import { useAuth } from '../context/AuthContext';
 import ConfigBackupService, { errorDetail } from '../services/configBackup';
+import Authors from '../components/change-control/Authors';
 import ConfigView from '../components/config-backup/ConfigView';
 import DiffView from '../components/config-backup/DiffView';
-import { utcTime } from '../utils/backupFormat';
+import OriginalsSection from '../components/config-backup/OriginalsSection';
+import { localTime, utcTime } from '../utils/backupFormat';
+import { saveBlob } from '../utils/saveBlob';
 
-dayjs.extend(utc);
-
-const localTime = (value) => dayjs.utc(value).local().format('YYYY-MM-DD HH:mm:ss');
+const ADMINS = ['admin', 'superadmin'];
 
 const actionCls = 'flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs whitespace-nowrap';
 
@@ -21,6 +21,7 @@ const actionCls = 'flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:
  */
 function ConfigHistory() {
     const { nasId } = useParams();
+    const { hasRole } = useAuth();
     const [data, setData] = useState(null);
     const [from, setFrom] = useState(null);
     const [to, setTo] = useState(null);
@@ -30,6 +31,9 @@ function ConfigHistory() {
     const request = useRef(0);
     const [searchParams] = useSearchParams();
     const openCurrent = searchParams.get('view') === 'current';
+    // A change record links to the diff between its two checkpoints (#357).
+    const linkedFrom = searchParams.get('from');
+    const linkedTo = searchParams.get('to');
     const [error, setError] = useState(null);
 
     const load = useCallback(async () => {
@@ -66,15 +70,19 @@ function ConfigHistory() {
         'Could not load the configuration',
     ), [open, nasId]);
 
-    const openDiff = (older, newer, full = false) => open(
+    const openDiff = useCallback((older, newer, full = false) => open(
         async () => ({ type: 'diff', older, newer, full, diff: await ConfigBackupService.getDiff(nasId, older, newer, full) }),
         'Could not compare the versions',
-    );
+    ), [open, nasId]);
 
     const currentOid = data?.versions[0]?.oid;
     useEffect(() => {
         if (openCurrent && currentOid) openVersion(currentOid);
     }, [openCurrent, currentOid, openVersion]);
+
+    useEffect(() => {
+        if (linkedFrom && linkedTo) openDiff(linkedFrom, linkedTo);
+    }, [linkedFrom, linkedTo, openDiff]);
 
     // The panel opens below a list that can be long.
     const panelKey = panel && (panel.type === 'view' ? panel.version.oid : `${panel.older}-${panel.newer}`);
@@ -92,14 +100,10 @@ function ConfigHistory() {
     const download = async (oid) => {
         try {
             const { blob, filename } = await ConfigBackupService.downloadVersion(nasId, oid);
-            const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/plain;charset=utf-8;' }));
-            const link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', filename || `${data?.shortname || `nas-${nasId}`}-${oid.slice(0, 8)}.cfg`);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            window.URL.revokeObjectURL(url);
+            saveBlob(
+                new Blob([blob], { type: 'text/plain;charset=utf-8;' }),
+                filename || `${data?.shortname || `nas-${nasId}`}-${oid.slice(0, 8)}.cfg`,
+            );
         } catch (err) {
             setError(errorDetail(err, 'Download failed'));
         }
@@ -130,6 +134,7 @@ function ConfigHistory() {
                                     <th className="px-4 py-3">Date</th>
                                     <th className="px-4 py-3">Commit</th>
                                     <th className="px-4 py-3">Changes</th>
+                                    <th className="px-4 py-3">Author</th>
                                     <th className="px-4 py-3"></th>
                                 </tr>
                             </thead>
@@ -160,6 +165,7 @@ function ConfigHistory() {
                                                 </ul>
                                             )}
                                         </td>
+                                        <td className="px-4 py-3"><Authors authors={v.authors} /></td>
                                         <td className="px-4 py-3">
                                             <div className="flex flex-wrap gap-2">
                                                 <button type="button" onClick={() => openVersion(v.oid)} className={actionCls}>
@@ -178,7 +184,7 @@ function ConfigHistory() {
                                     </tr>
                                 ))}
                                 {data.versions.length === 0 && (
-                                    <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">No versions yet.</td></tr>
+                                    <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">No versions yet.</td></tr>
                                 )}
                             </tbody>
                         </table>
@@ -221,6 +227,8 @@ function ConfigHistory() {
                     )}
                 </>
             )}
+
+            {hasRole(ADMINS) && <OriginalsSection nasId={nasId} />}
         </div>
     );
 }

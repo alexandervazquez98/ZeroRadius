@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import Nas, NasBackupStatus, NasManagement, Notification, SyslogEvent
+from app.services.change_author import extract_user
 from app.services.config_change import is_config_change
 
 logger = logging.getLogger(__name__)
@@ -112,7 +113,8 @@ async def changes_by_version(
 ) -> dict[str, list[dict]]:
     """Config-change syslog messages received after the previous version and up
     to each version. ``versions`` is newest first; ``boundary`` is the date of
-    the version before the oldest one listed, if any."""
+    the version before the oldest one listed, if any. ``user`` is the user the
+    message names, or None."""
     result: dict[str, list[dict]] = {oid: [] for oid, _ in versions}
     if not versions:
         return result
@@ -128,6 +130,7 @@ async def changes_by_version(
                     SyslogEvent.program.like("%CONFIG_I%"),
                     SyslogEvent.message.like("%CONFIG_I%"),
                     SyslogEvent.message.like("% by %"),
+                    SyslogEvent.message.like("%Configuration change activated%"),
                 )
             )
             .order_by(SyslogEvent.received_at)
@@ -142,7 +145,8 @@ async def changes_by_version(
         lower = start
         for oid, when in ascending:
             if lower < received_at <= when:
-                result[oid].append({"received_at": received_at, "message": message})
+                user = extract_user(program, message)
+                result[oid].append({"received_at": received_at, "message": message, "user": user})
                 break
             lower = when
     return result

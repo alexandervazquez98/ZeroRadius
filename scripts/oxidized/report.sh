@@ -8,6 +8,7 @@ exec curl -sS -m 20 -o /dev/null --fail \
     --data-urlencode "node=${OX_NODE_NAME:-}" \
     --data-urlencode "event=${OX_EVENT:-}" \
     --data-urlencode "status=${OX_JOB_STATUS:-}" \
+    --data-urlencode "job_time=${OX_JOB_TIME:-}" \
     --data-urlencode "err_type=${OX_ERR_TYPE:-}" \
     --data-urlencode "err_reason=${OX_ERR_REASON:-}" \
     --data-urlencode "commitref=${OX_REPO_COMMITREF:-}" \

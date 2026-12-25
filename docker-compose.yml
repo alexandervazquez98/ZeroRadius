@@ -78,12 +78,19 @@ services:
       # Node heartbeat (#158): seconds between heartbeats, local listener port
       HEARTBEAT_INTERVAL: "${HEARTBEAT_INTERVAL:-60}"
       HEARTBEAT_PORT: "${HEARTBEAT_PORT:-18122}"
+      # Dictionary changes (#378): seconds between checks, and how long each
+      # replica waits after the previous node
+      DICT_SYNC_INTERVAL: "${DICT_SYNC_INTERVAL:-30}"
+      DICT_REPLICA_DELAY: "${DICT_REPLICA_DELAY:-60}"
       # The heartbeat carries the state of this node's backups (#335)
       BACKUP_REPORT: "yes"
       TZ: UTC
     volumes:
       - /etc/localtime:/etc/localtime:ro
-      - ./backend/dictionaries:/etc/raddb/custom_dictionaries
+      # Dictionaries of the release; the changes of the panel come from the
+      # database and the node keeps the set in use in its own volume (#378).
+      - ./backend/dictionaries:/etc/raddb/custom_dictionaries:ro
+      - radius_dictionaries:/var/lib/zr-dictionaries
       - ./radius/sql:/etc/raddb/mods-available/sql
       - ./radius/clients.conf:/etc/raddb/clients.conf
       - ./radius/default.conf:/etc/freeradius/sites-enabled/default
@@ -243,11 +250,16 @@ services:
       OXIDIZED_GIT_REMOTE: ${OXIDIZED_GIT_REMOTE:-}
       # Re-read the node list hourly even if no reload arrives.
       CONFIG_RELOAD_INTERVAL: "3600"
+      # Increase it when a mounted script changes: compose then recreates the
+      # container, which would keep the old file otherwise.
+      ZR_SCRIPTS_VERSION: "4"
     volumes:
       - ./scripts/oxidized/entrypoint.sh:/usr/local/bin/zr-oxidized-entrypoint.sh:ro
       - ./scripts/oxidized/report.sh:/usr/local/bin/zr-oxidized-report.sh:ro
-      # Custom Oxidized models shipped with ZeroRadius (Moxa, #268).
+      # Custom Oxidized models shipped with ZeroRadius (Moxa #268, Cambium ePMP #370, Cisco IOS).
       - ./scripts/oxidized/model:/usr/local/share/zr-oxidized/model:ro
+      # SSH input that checks the stored host keys (#389).
+      - ./scripts/oxidized/input:/usr/local/share/zr-oxidized/input:ro
       # Config, Git repository of the backups and state.
       - oxidized_data:/home/oxidized/.config/oxidized
       # Optional SSH key for OXIDIZED_GIT_REMOTE (id_rsa, PEM format).
@@ -365,6 +377,8 @@ volumes:
   radius_certs:
   # Store-and-forward queue of radius (#152)
   radius_buffer:
+  # Dictionaries in use by radius, the last ones that worked (#378)
+  radius_dictionaries:
   # Disk queue of the syslog forwarder (#156)
   syslog_spool:
   # Result of the last backup runs, read by the backend for the panel (#157)

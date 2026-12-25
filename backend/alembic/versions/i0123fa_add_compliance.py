@@ -1,7 +1,7 @@
 """add compliance rules and results (#273)
 
-Revision ID: b0123f3
-Revises: a0123f2
+Revision ID: i0123fa
+Revises: h0123f9
 Create Date: 2026-12-23 00:00:00.000000
 
 """
@@ -15,8 +15,8 @@ from sqlalchemy.dialects import mysql
 
 
 # revision identifiers, used by Alembic.
-revision: str = "b0123f3"
-down_revision: Union[str, None] = "a0123f2"
+revision: str = "i0123fa"
+down_revision: Union[str, None] = "h0123f9"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -269,7 +269,8 @@ async def test_a_run_is_executed_and_its_result_recorded(async_client, superadmi
     sent = runner.payloads[0]
     assert sent["playbook"] == "zr_show_version"
     assert sent["hosts"] == [{"name": f"nas-{nas}", "host": "192.0.2.10", "port": 22, "platform": "ios",
-                              "username": "netops", "password": PASSWORD, "enable_secret": ENABLE}]
+                              "username": "netops", "password": PASSWORD, "enable_secret": ENABLE,
+                              "host_key": None}]
     assert runner.timeout > sent["timeout_seconds"]
     run = await get_run(maker, run_id)
     assert run.state == "successful"

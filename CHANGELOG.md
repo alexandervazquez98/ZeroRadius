@@ -11,17 +11,281 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-> **Upgrade note:** migration `b0123f3` adds the tables of compliance.
+### Added
+
+- **Compliance** (#273). With the optional **Compliance** module on, the last backup of
+  each NAS is compared with the rules of its category: lines that must or must not exist,
+  exact or with `*`. Devices are never contacted. The new **Compliance** page lists the
+  devices that do not comply with the rules they break, the rules, and the weekly share
+  of devices that comply; auditors can read it. Each device that breaks a rule adds its
+  own warning to the bell. An admin can accept a deviation on one device, with a reason
+  and an end date.
+
+  **Upgrade effects:** migration `i0123fa` (five tables, additive). The module is off by
+  default and can be enabled only while **Config backup** is on.
+
+---
+
+## [v1.29.0] - 2026-12-25
+
+Logins and changes of AI assistant accounts are shown apart from people, and the
+monitoring stack reports the state of the NetDevOps modules.
+
+> **Before updating:**
+>
+> - **Update the replicas before marking accounts as AI assistants.** An older version
+>   cannot show the configuration changes stored with that author.
+> - **New alerts start with what is already failing.** Once `monitoring/` is updated, each
+>   device without a backup in 24 h, or with a failed credential rotation, alerts.
+>
+> **Upgrade note:** no migrations and no new settings. The backend and the panel are
+> rebuilt. Primary first, then replicas: `scripts/deploy/deploy.sh v1.29.0`, with
+> `DEPLOY_COMPOSE` as in your last deploy. If you use the monitoring stack, then update
+> `monitoring/` on its host and run `docker compose restart prometheus`.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images. After changes
+> were stored with an AI assistant author, the previous version cannot show the pages
+> that list them.
 
 ### Added
 
-- **Compliance exceptions** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): an admin accepts that a device breaks a rule, with a reason and an end date. Until then the rule does not count for that device.
-- **Compliance page** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): the devices that do not comply with the rules they break, the rules of each NAS category, and the share of devices that comply per week. Auditors have read access.
-- **Compliance rules in the API** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): with the **Compliance** module on, the last backup of each NAS is compared with the rules of its category (lines that must or must not exist, exact or with `*`). Devices that break a rule are listed with it, and one that stops complying adds a warning to the notification bell. Migration `b0123f3` adds five tables.
+- **AI assistant accounts** (#395). An admin can mark a RADIUS user in **Users**.
+  Its logins are listed in a new **AI Assistants** tab of System Audit instead of
+  **RADIUS Access** (`GET /audit/access?accounts=ai`), and its new configuration
+  changes show as **AI assistant** in the configuration history and Change
+  Control. The mark gives no permission and hides no alert.
+
+  **Upgrade effects:** no migration. The name `zr-ai-assistants` is now reserved
+  (a macro with that name would be read as the mark). Update the replicas too before
+  marking accounts: an older version cannot show the configuration changes stored
+  with an AI assistant author, so the same applies to a rollback.
+
+- **NetDevOps metrics, dashboard and alerts** (#281). `/api/metrics` on the primary reports
+  devices without a backup in 24 h, failing backups, credential rotation results and age,
+  automation runs, change records and SSH host keys waiting for approval, for the modules
+  that are on. New Grafana dashboard **NetDevOps** and alerts `DeviceBackupStale`,
+  `CredentialRotationFailed` and `NetDevOpsMetricsFailed`. To load the new rules, update
+  `monitoring/` on the monitoring host and run `docker compose restart prometheus`; devices
+  that are already in one of those states alert right away.
+
+---
+
+## [v1.28.0] - 2026-12-25
+
+ZeroRadius checks the SSH host key of each device before it sends credentials, and
+retries the backup requested after a configuration change.
+
+> **Before updating:**
+>
+> - **The first key is trusted.** The key each device offers on its first connection
+>   after the update is stored as the good one.
+> - **A replaced or reset device needs an approval.** Its backups and automation stop,
+>   with one notification, until an admin accepts the new key in **Device Access → SSH
+>   host keys**.
+> - **Set `DEPLOY_COMPOSE` as in your last deploy.** From v1.27.0 on, `deploy.sh` stops
+>   when the compose files differ from those of the running stack.
+>
+> **Upgrade note:** migration `h0123f9` (table `nas_ssh_host_keys`, additive). The
+> backend, the panel and the `ansible` image are rebuilt, and the Oxidized container is
+> recreated. Primary first, then replicas: `scripts/deploy/deploy.sh v1.28.0`. A
+> replica on v1.26.0 or v1.27.0 can go straight to v1.28.0.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade g0123f8`, which deletes the stored keys.
+
+### Security
+
+- **SSH host keys of the devices are checked** by automation and config backups
+  (#389). The first key of each device is stored and trusted; if it changes, no
+  credentials are sent, one notification is raised and an admin accepts the new
+  key, one device or many, in **Device Access → SSH host keys**.
+
+  **Upgrade effects:** migration `h0123f9` (table `nas_ssh_host_keys`, additive).
+  Rebuild the `ansible` image and recreate the Oxidized container with the new
+  `docker-compose.yml`; a runner image older than the backend refuses to run.
+  The key each device offers on its first connection after the update is the
+  one trusted. A device that was replaced before that is not detected.
 
 ### Changed
 
-- **Compliance requires Config backup** ([#273](https://github.com/alexandervazquez98/ZeroRadius/issues/273)): the module can be enabled only while Config backup is on.
+- A backup requested for a configuration change that cannot reach the device is
+  requested again 2, 5 and 15 minutes after the failure, for every vendor (#329).
+  Authentication failures and unknown errors are not retried.
+
+---
+
+## [v1.27.0] - 2026-12-24
+
+A report of device restarts, the author of each configuration change, backups of Moxa
+switches right after a change, and a safer `deploy.sh`.
+
+> **Before updating:**
+>
+> - **Set `DEPLOY_COMPOSE` as in your last deploy.** This update still runs the
+>   `deploy.sh` of the installed version, which does not compare the compose files.
+>   The new check protects the next one.
+> - **Cold starts are notified every time**, with no limit per device. A device that
+>   keeps restarting raises one notification per restart.
+>
+> **Upgrade note:** migrations `f0123f7` (column `config_commits.authors`) and
+> `g0123f8` (table `device_restarts`). The backend, the panel and `radius-server` are
+> rebuilt. Primary first, then replicas: `scripts/deploy/deploy.sh v1.27.0`. Restarts
+> and authors are recorded from the update on; earlier ones are not filled in.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade e0123f6`, which deletes the recorded restarts and authors.
+
+### Added
+
+- **Device Restarts** page: restarts detected in syslog as they arrive, by
+  command (with the user when the device names one) or cold start, with weekly
+  and monthly totals by user, NAS and type, filters and CSV export, for every
+  panel role. Each cold start raises a notification. Vendor messages and their
+  limits are in [`docs/device-restarts.md`](docs/device-restarts.md), which says
+  which ones were seen on a device. Migration `g0123f8` adds the `device_restarts` table
+  (#362).
+- The configuration history and Change Control show who made each change:
+  **Automatic** (a service account), the RADIUS user, **Local account** or
+  **Unknown**. Change Control can be filtered by automatic or user changes.
+  Migration `f0123f7` adds the column `config_commits.authors`; changes stored
+  before are not backfilled. (#359)
+- **Moxa switches are backed up after a configuration change** (#329). A syslog
+  message `Configuration change activated`, with or without the `by [...]` suffix,
+  requests a backup about a minute later and is listed in the version history, so
+  a change made in the web interface or over SSH no longer waits for the next
+  scheduled run. The switch must send its syslog to ZeroRadius with
+  configuration-change events included. The message was observed on EDS-G516E
+  V6.4 and V6.7; other versions were not verified, and the same firmware on all
+  switches is recommended.
+
+### Fixed
+
+- **`deploy.sh` stops before recreating services with other compose files (#384).**
+  Before changing anything, also in `--dry-run`, it compares the compose files of
+  its command with those of the running containers. When they differ it stops and
+  prints both lists and the `DEPLOY_COMPOSE` value to use;
+  `DEPLOY_ALLOW_COMPOSE_CHANGE=1` deploys a deliberate change. When the containers
+  have different lists, an explicit `DEPLOY_COMPOSE` that matches one of them
+  continues with a warning. The replica update
+  agent makes the same check and refuses the order. After a rollback the health
+  gate runs again: if a check still fails, the result is
+  `RESULT: rolled_back_unhealthy` (exit 1) and names it, instead of `rolled_back`.
+
+---
+
+## [v1.26.0] - 2026-12-24
+
+Dictionary changes made in the panel reach every RADIUS node, and Cisco IOS backups
+no longer fail when the switch has a one-line banner.
+
+> **Before updating:** if you edited or deleted a **shipped** dictionary (Cisco,
+> MikroTik or Cambium 450) in the panel, restore the file with Git and repeat the
+> change in the panel after the update. Uploaded dictionaries need nothing: they are
+> stored in the database at the first start of the backend.
+>
+> **Upgrade note:** migration `e0123f6` adds the table `radius_dictionaries` and the
+> column `node_heartbeats.dictionary_report`. `radius-server` is rebuilt and
+> recreated on every node, with the new volume `radius_dictionaries`, and
+> `radius-oxidized` is recreated on the primary to load the new `ios` model. Primary
+> first, then replicas: `scripts/deploy/deploy.sh v1.26.0`.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade d0123f5`, which deletes the dictionary changes stored in the
+> database. Uploaded dictionaries stay as files on the primary; changes to shipped
+> ones are lost.
+
+### Added
+
+- **A dictionary change reaches every node** (#378). Uploading, editing, renaming or
+  deleting a dictionary in the panel is replicated, and every RADIUS node applies it
+  by itself. Before, only the primary changed, and a replica without the dictionary
+  rejected the users whose reply needed it. Replicas restart after the primary and
+  not together.
+- **A dictionary that does not load no longer stops RADIUS** (#378). The node keeps
+  the previous ones, and the **Nodes** page shows it. The page also shows a node
+  whose dictionaries differ from the primary.
+
+### Changed
+
+- **Dictionary changes no longer modify files tracked by Git** (#378). Editing a
+  shipped dictionary in the panel blocked `deploy.sh` and the update agent.
+- **Names of new dictionaries** (#378): letters, digits, `.`, `-` and `_`, up to 200
+  characters and not starting with `.`.
+
+### Fixed
+
+- **Config backup of Cisco IOS switches with a one-line banner:** when the banner
+  does not end in a line break, the prompt arrives on the same line and Oxidized
+  did not recognize it. The backup only worked on some attempts, and failed when
+  every retry did. ZeroRadius now ships its own `ios` model, which handles it over
+  SSH. `radius-oxidized` is recreated to load it (#381).
+- **Config backup errors:** a prompt that is not recognized no longer looks like a
+  login failure. The error says that the login worked and shows the end of the
+  text the device sent (#381).
+- **RADIUS protocol tests run again:** two seeds wrote to a table renamed long ago, the basic users had no seed, and one test sent an old NAS address. Only the tests change. A unit test in CI now checks that the seeds match the schema.
+
+---
+
+## [v1.25.0] - 2026-12-24
+
+Complete, encrypted backups of Cambium ePMP radios, bandwidth limits that work on
+Cambium PMP 450, and a warning when a service account is used outside a job.
+
+> **Before updating:**
+>
+> - **Bandwidth limits on PMP 450 subscriber modules:** review the groups that
+>   have them. Limits that did not work until now start to apply.
+> - **Other Cambium dictionaries:** if you uploaded one that defines
+>   `Cambium-Canopy-*` attributes, delete it. With a different number for the same
+>   name, `radius-server` may not start.
+>
+> **Upgrade note:** migration `d0123f5` adds the table `config_originals`.
+> `radius-oxidized` is recreated to load the new ePMP model, and `radius-server` on
+> every node, which also loads the corrected dictionary. Primary first, then
+> replicas: `scripts/deploy/deploy.sh v1.25.0`. The first backup of each ePMP radio
+> makes one commit with its whole file changed.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade c0123f4`, which deletes the encrypted originals. If you
+> already set a NAS to the protocol `https`, change it to `ssh` first: the previous
+> version does not know it, and the backups of every NAS would stop.
+
+### Added
+
+- **Warning when a service account is used outside a job** ([#358](https://github.com/alexandervazquez98/ZeroRadius/issues/358)): when an account of the group `zr-service-accounts` enters a device with no config backup or automation run working on it, the notification bell shows the account, the device, the time and the source address if the device sent it. It only warns: no login is rejected.
+- **Encrypted originals of Cambium ePMP radios** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): the configuration is also kept as the radio exported it, encrypted with the vault key, to restore it. The last 10 versions per NAS are kept. Admins and superadmins download one from the configuration history with a reason, which is audited. They are encrypted again when the vault key is replaced. Migration `d0123f5` adds one table.
+- **Backups of Cambium ePMP radios over HTTPS** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): NAS management has the protocol `https` for the model `cambiumepmp`, which exports the configuration from the web interface. It is the way to use a RADIUS account: the radio does not accept one over SSH.
+
+### Fixed
+
+- **Numbers of the Cambium PMP 450 RADIUS attributes** ([#373](https://github.com/alexandervazquez98/ZeroRadius/issues/373)): 11 attributes of the dictionary had the number of another setting, so a bandwidth limit reached the subscriber module as a VLAN setting, such as the management VLAN. They now have the numbers of the manufacturer's guide. Administrator logins were not affected.
+- **Users with a bandwidth profile were rejected** ([#373](https://github.com/alexandervazquez98/ZeroRadius/issues/373)): the profiles use the names `Cambium-Canopy-*`, which the dictionary did not define. It now defines both names, so stored groups with either one work.
+
+### Security
+
+- **Secrets of Cambium ePMP radios are removed from the Git backups** ([#370](https://github.com/alexandervazquez98/ZeroRadius/issues/370)): the Oxidized model used until now stored them. Versions stored before still hold them: change those passwords, keys and communities on the radios. See [Cambium ePMP](docs/netdevops/config-backup.md#cambium-epmp).
+
+---
+
+## [v1.24.0] - 2026-12-24
+
+Back up a NAS on demand, and keep the configuration each NAS had before and after
+a change, with a link to the diff.
+
+> **Upgrade note:** migration `c0123f4` adds the table `change_checkpoints`.
+> `radius-oxidized` is recreated to use the new report script; if it was not (the
+> `netdevops` profile is not in `.env`), checkpoints fail with a message that asks
+> to restart it. `radius-server` is recreated on every node because its image
+> carries the version. Primary first, then replicas:
+> `scripts/deploy/deploy.sh v1.24.0`. Existing change records show **Without
+> checkpoint**; nothing is blocked. Rollback: automatic by the script, or the
+> `rollback-v<previous>` images after `alembic downgrade a0123f2`, which deletes
+> the checkpoints.
+
+### Added
+
+- **Back up a NAS on demand** ([#357](https://github.com/alexandervazquez98/ZeroRadius/issues/357)): admins and superadmins can select **Back up now** on the Config Backup page. The row shows the request until its result arrives. Each request is audited.
+- **Checkpoints before and after a change** ([#357](https://github.com/alexandervazquez98/ZeroRadius/issues/357)): a change record keeps the configuration version each NAS had before and after the change, even when it did not change, and links to the diff. Only a backup started after the request counts. A record without a checkpoint before is marked **Without checkpoint**; nothing is blocked. Migration `c0123f4` adds one table, and `radius-oxidized` is recreated by the update.
 
 ---
 

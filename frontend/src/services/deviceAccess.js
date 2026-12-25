@@ -35,6 +35,10 @@ const DeviceAccessService = {
   downloadBulkTemplate: async () =>
     (await api.get(`${BASE}/nas/bulk/template`, { responseType: 'blob' })).data,
 
+  // SSH host keys that changed (#389): items are [{ nas_id, fingerprint }].
+  listPendingHostKeys: async () => (await api.get(`${BASE}/host-keys/pending`)).data,
+  acceptHostKeys: async (items) => (await api.post(`${BASE}/host-keys/accept`, { items })).data,
+
   listCategories: async () => (await api.get('/nas-categories')).data,
 };
 

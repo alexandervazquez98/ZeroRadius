@@ -289,14 +289,27 @@ async def test_one_notification_when_a_device_stops_complying(maker, repo, categ
     assert len(await notices(maker)) == 2
 
 
-async def test_many_devices_share_one_notification(maker, repo, category):
+async def test_every_device_has_its_own_notification(maker, repo, category):
     await add_rule(maker, category)
-    for n in range(1, 7):
+    for n in range(1, 8):
         await add_nas(maker, repo, category, n, BAD)
     await compliance.evaluate(maker, NOW)
-    (only,) = await notices(maker)
-    assert only.title == "6 devices do not comply"
-    assert only.message == "sw-1, sw-2, sw-3, sw-4, sw-5 and 1 more break rules of their category."
+    titles = [n.title for n in await notices(maker)]
+    assert sorted(titles) == [f"Device does not comply: sw-{n}" for n in range(1, 8)]
+
+
+async def test_another_broken_rule_on_a_drifted_device_is_notified(maker, repo, category):
+    await add_rule(maker, category)
+    await add_nas(maker, repo, category, 1, BAD)
+    await compliance.evaluate(maker, NOW)
+    await add_rule(maker, category, name="another", text="service that-is-missing")
+    await compliance.evaluate(maker, NOW + HOUR)
+    await compliance.evaluate(maker, NOW + 2 * HOUR)
+    messages = sorted(n.message for n in await notices(maker))
+    assert messages == [
+        "sw-1 (192.0.2.1) breaks 1 rule of t273-switch.",
+        "sw-1 (192.0.2.1) breaks 2 rules of t273-switch.",
+    ]
 
 
 # ── exceptions ────────────────────────────────────────────────────────────────
