@@ -379,10 +379,41 @@ async def test_automation_sends_the_stored_key_and_stores_the_first_one(maker, o
 async def test_automation_reports_a_changed_key_with_its_own_reason(maker, on):
     nas_id = await add_nas(maker)
     await offer(maker, nas_id, KEY_A)
-    _, [host], _ = await run(maker, nas_id, FakeRunner(offered=KEY_B, status="ok", msg="anything"))
-    assert host["status"] == "failed" and host["msg"].startswith("SSH host key changed")
+    _, [host], _ = await run(maker, nas_id, FakeRunner(
+        offered=KEY_B, status="failed", msg="SSH host key changed: no credentials were sent"))
+    assert host["status"] == "failed" and host["msg"] == ssh_host_keys.CHANGED
     assert (await row(maker, nas_id)).pending_public_key == KEY_B
     assert len(await notes(maker)) == 1
+
+
+async def test_work_already_done_is_not_reported_as_failed_by_a_key_stored_meanwhile(maker, on):
+    """A backup stored another key type during the run: the password was rotated."""
+    nas_id = await add_nas(maker)
+    await offer(maker, nas_id, KEY_A)
+    _, [host], _ = await run(maker, nas_id, FakeRunner(offered=KEY_B, status="changed", msg="done"))
+    assert (host["status"], host["msg"]) == ("changed", "done")
+    assert (await row(maker, nas_id)).pending_public_key == KEY_B
+    assert len(await notes(maker)) == 1
+
+
+@pytest.mark.parametrize("cause", ["error", "deleted"])
+async def test_a_key_that_cannot_be_recorded_keeps_the_result_of_the_run(maker, on, monkeypatch, cause):
+    nas_id = await add_nas(maker)
+    runner = FakeRunner(offered=KEY_A, status="changed")
+    if cause == "error":
+        async def broken(*args):
+            raise RuntimeError("deadlock")
+
+        monkeypatch.setattr(ssh_host_keys, "offered", broken)
+    else:
+        real = ssh_host_keys.AsyncSession.get
+
+        async def gone(self, model, ident, **kw):
+            return None if model is Nas and runner.payloads else await real(self, model, ident, **kw)
+
+        monkeypatch.setattr(ssh_host_keys.AsyncSession, "get", gone)
+    state, [host], error = await run(maker, nas_id, runner)
+    assert (state, host["status"], error) == ("successful", "changed", None)
 
 
 async def test_automation_does_not_connect_when_the_store_cannot_be_read(maker, on, monkeypatch):

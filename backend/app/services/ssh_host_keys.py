@@ -27,8 +27,9 @@ from app.services.update_orders import naive_utc
 AUTOMATIC = "automatic"
 SOURCE = "ssh_host_key"
 STORE_UNREADABLE = "SSH host key store cannot be read: not connected"
+CHANGED_PREFIX = "SSH host key changed"  # the runner's own message starts with it too
 CHANGED = (
-    "SSH host key changed: no credentials were sent. "
+    f"{CHANGED_PREFIX}: no credentials were sent. "
     "Accept the new key in Device Access after checking the device."
 )
 STALE_ACCEPT = "The pending key changed or is gone: reload and check it again"

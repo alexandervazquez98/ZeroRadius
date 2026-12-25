@@ -416,6 +416,7 @@ async def _execute(
         await _finish(db, run, "error", error="The automation engine sent an invalid answer",
                       **_record())
         return
+    await db.commit()  # the host keys are recorded in a session of their own
     reported = answer.get("hosts") if isinstance(answer.get("hosts"), dict) else {}
     for nas_id, entry in results.items():
         item = reported.get(host_name(nas_id))
@@ -425,23 +426,35 @@ async def _execute(
         entry["status"] = status if status in HOST_STATES else "failed"
         entry["msg"] = mask(str(item.get("msg") or ""), secrets)[:500]
         refused = await _host_key_refusal(db, nas_id, item.get("host_key"))
-        if refused:
-            entry.update(status="failed", msg=refused)
+        # Only the runner knows whether it refused the key. When it did not, the
+        # work was done: a key stored meanwhile must not turn it into a failure.
+        if refused and entry["status"] == "failed" and entry["msg"].startswith(ssh_host_keys.CHANGED_PREFIX):
+            entry["msg"] = refused
     output = mask(str(answer.get("output") or ""), secrets)[:OUTPUT_LIMIT]
     await _finish(db, run, state, output=output, **_record())
     return
 
 
 async def _host_key_refusal(db: AsyncSession, nas_id: int, offered: Any) -> Optional[str]:
-    """Record the SSH host key a device offered (#389); why it was refused, or None."""
+    """Record the SSH host key a device offered (#389); why it was refused, or None.
+
+    The device may already have been changed (a rotated password): nothing here
+    may lose the result of the run, so it uses its own session. A key that is not
+    recorded is offered again at the next connection.
+    """
     if not isinstance(offered, dict):
         return None
     try:
-        decision = await ssh_host_keys.offered(
-            db, await db.get(Nas, nas_id), str(offered.get("key_type")), str(offered.get("public_key"))
-        )
-    except ValueError:
-        logger.warning("Automation: invalid SSH host key reported for NAS %s", nas_id)
+        async with AsyncSession(db.bind, expire_on_commit=False) as own:
+            nas = await own.get(Nas, nas_id)
+            if nas is None:  # deleted during the run
+                return None
+            decision = await ssh_host_keys.offered(
+                own, nas, str(offered.get("key_type")), str(offered.get("public_key"))
+            )
+            await own.commit()
+    except Exception as exc:
+        logger.warning("Automation: SSH host key of NAS %s not recorded: %s", nas_id, type(exc).__name__)
         return None
     return decision.reason
 
