@@ -15,6 +15,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.28.0] - 2026-12-25
 
+ZeroRadius checks the SSH host key of each device before it sends credentials, and
+retries the backup requested after a configuration change.
+
+> **Before updating:**
+>
+> - **The first key is trusted.** The key each device offers on its first connection
+>   after the update is stored as the good one.
+> - **A replaced or reset device needs an approval.** Its backups and automation stop,
+>   with one notification, until an admin accepts the new key in **Device Access → SSH
+>   host keys**.
+> - **Set `DEPLOY_COMPOSE` as in your last deploy.** From v1.27.0 on, `deploy.sh` stops
+>   when the compose files differ from those of the running stack.
+>
+> **Upgrade note:** migration `h0123f9` (table `nas_ssh_host_keys`, additive). The
+> backend, the panel and the `ansible` image are rebuilt, and the Oxidized container is
+> recreated. Primary first, then replicas: `scripts/deploy/deploy.sh v1.28.0`. A
+> replica on v1.26.0 or v1.27.0 can go straight to v1.28.0.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade g0123f8`, which deletes the stored keys.
+
 ### Security
 
 - **SSH host keys of the devices are checked** by automation and config backups
