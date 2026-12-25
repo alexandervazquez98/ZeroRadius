@@ -97,6 +97,16 @@ groups:
           summary: "Credential rotation failed: {{ $labels.nas }}"
           description: "Device {{ $labels.nas }} (NAS id {{ $labels.nas_id }}, node {{ $labels.node }}): the {{ $labels.target }} rotation failed, is incomplete or is stuck (state {{ $labels.state }}). See docs/netdevops/credential-rotation.md."
 
+      - alert: DeviceNotCompliant
+        expr: zr_device_compliance_drift == 1
+        # The series is missing while a new backup waits for its check.
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Device does not comply: {{ $labels.nas }}"
+          description: "The last backup of device {{ $labels.nas }} (NAS id {{ $labels.nas_id }}, node {{ $labels.node }}) breaks at least one rule of its category. See the Compliance page and docs/netdevops/compliance.md."
+
       - alert: NetDevOpsMetricsFailed
         # The alerts of this section cannot fire while it is not read.
         expr: zr_netdevops_metrics_up == 0

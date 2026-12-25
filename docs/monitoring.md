@@ -99,6 +99,7 @@ no authentication.
 | `PanelMetricsDown` (warning) | Prometheus cannot scrape `/api/metrics` for 2 min | Check the panel, `METRICS_TOKEN`, `secrets/panel_token` and the panel target name; suppressed while `NodeDown` fires for the same node |
 | `DeviceBackupStale` (warning) | A NAS with backups on has had no successful backup for 24 h, or never had one, for 15 min | See **Config Backup** for the error; one alert per device ([netdevops/orchestration-observability.md](netdevops/orchestration-observability.md)) |
 | `CredentialRotationFailed` (warning) | The local account or RADIUS secret rotation of a NAS failed, is incomplete or is stuck | See [netdevops/credential-rotation.md](netdevops/credential-rotation.md) section 3 |
+| `DeviceNotCompliant` (warning) | The last backup of a NAS breaks a rule of its category without an accepted exception | See **Compliance**; one alert per device ([netdevops/compliance.md](netdevops/compliance.md)) |
 | `NetDevOpsMetricsFailed` (warning) | The panel could not read a NetDevOps section for 5 min, so its alerts cannot fire | Check the backend log of the primary |
 
 Emails are grouped by alert name and node, repeated every 4 h while firing, and a

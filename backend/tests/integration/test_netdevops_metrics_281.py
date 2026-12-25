@@ -14,21 +14,26 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models.models import (
     AutomationRun,
     ChangeRecord,
+    ComplianceException,
+    ComplianceResult,
+    ComplianceRule,
+    ComplianceViolation,
     ConfigCommit,
     Module,
     Nas,
     NasBackupStatus,
+    NasCategory,
     NasLocalAccount,
     NasManagement,
     NasSecretRotation,
     NasSshHostKey,
 )
-from app.services import netdevops_metrics
+from app.services import compliance, netdevops_metrics
 
 ROOT = Path(__file__).resolve().parents[3]
 MON = ROOT / "monitoring"
 TOKEN = "s3cret"
-MODULE_KEYS = ("device_access", "config_backup", "credential_rotation", "change_control")
+MODULE_KEYS = ("device_access", "config_backup", "credential_rotation", "change_control", "compliance")
 NEW_FAMILIES = {
     "zr_device_backup_stale",
     "zr_device_backup_failing",
@@ -39,6 +44,8 @@ NEW_FAMILIES = {
     "zr_automation_runs",
     "zr_change_records",
     "zr_config_changes",
+    "zr_device_compliance_drift",
+    "zr_compliance_devices",
     "zr_netdevops_metrics_up",
 }
 HOUR = datetime.timedelta(hours=1)
@@ -62,10 +69,12 @@ async def maker(test_engine, monkeypatch):
         async with m() as db:
             for model in (
                 AutomationRun, ConfigCommit, ChangeRecord, NasSshHostKey, NasBackupStatus,
-                NasLocalAccount, NasSecretRotation, NasManagement, Module,
+                NasLocalAccount, NasSecretRotation, NasManagement, Module, ComplianceException,
+                ComplianceViolation, ComplianceResult, ComplianceRule,
             ):
                 await db.execute(delete(model))
             await db.execute(delete(Nas).where(Nas.nasname.like("192.0.2.%")))
+            await db.execute(delete(NasCategory).where(NasCategory.name == "t281"))
             await db.commit()
 
     await wipe()
@@ -273,6 +282,63 @@ async def test_runs_and_changes_are_counted_with_bounded_labels(async_client, ma
     assert "someone" not in text
 
 
+# ── compliance ────────────────────────────────────────────────────────────────
+
+
+async def add_checked(maker, devices):
+    """One rule, and NAS checked with it: ``{shortname: (broken, age of the backup)}``.
+    ``broken`` None: the last configuration is not checked yet."""
+    ids = {}
+    async with maker() as db:
+        category = NasCategory(name="t281", criticality="standard")
+        db.add(category)
+        await db.flush()
+        rule = ComplianceRule(category_id=category.id, name="secret rule", expect="present", match="line",
+                              text="ntp server 192.0.2.99", enabled=True, updated_by="someone", updated_at=now())
+        db.add(rule)
+        await db.commit()
+        for host, (name, (broken, age)) in enumerate(devices.items(), start=40):
+            ids[name] = nas_id = await add_nas(maker, host, name, success=age)
+            (await db.get(Nas, nas_id)).category_id = category.id
+            if age is not None:
+                (await db.get(NasBackupStatus, nas_id)).last_commit = "c" * 40
+            if broken is not None:
+                db.add(ComplianceResult(nas_id=nas_id, commit="c" * 40, rules_hash=compliance.rules_hash([rule]),
+                                        checked_at=now(), notified=False))
+            if broken:
+                db.add(ComplianceViolation(nas_id=nas_id, rule_id=rule.id, since=now()))
+        await db.commit()
+        return ids, rule.id
+
+
+async def test_compliance_per_device_and_by_status(async_client, maker):
+    await enable(maker)
+    await add_nas(maker, 30, "no-rules", success=HOUR)
+    ids, rule_id = await add_checked(maker, {
+        "bad": (True, HOUR), "bad-old": (True, 25 * HOUR), "good": (False, HOUR),
+        "good-old": (False, 25 * HOUR), "unchecked": (None, HOUR), "never": (None, None),
+    })
+    text = await scrape(async_client)
+    # Unknown for the last two: no series instead of a wrong 0.
+    assert samples(text, "zr_device_compliance_drift") == {
+        dev(ids["bad"], "bad"): 1, dev(ids["bad-old"], "bad-old"): 1,
+        dev(ids["good"], "good"): 0, dev(ids["good-old"], "good-old"): 0,
+    }
+    assert samples(text, "zr_compliance_devices") == {
+        'status="drift"': 2, 'status="outdated"': 1, 'status="no_data"': 1,
+        'status="pending"': 1, 'status="compliant"': 1,
+    }
+    for hidden in ("secret rule", "192.0.2.99", "someone"):
+        assert hidden not in text
+
+    async with maker() as db:
+        db.add(ComplianceException(nas_id=ids["bad"], rule_id=rule_id, reason="r", created_by="t",
+                                   created_at=now(), expires_at=now() + HOUR))
+        await db.commit()
+    drift = samples(await scrape(async_client), "zr_device_compliance_drift")
+    assert (drift[dev(ids["bad"], "bad")], drift[dev(ids["bad-old"], "bad-old")]) == (0, 1)
+
+
 # ── modules, replica, failures ────────────────────────────────────────────────
 
 
@@ -296,6 +362,7 @@ async def test_modules_off_export_no_netdevops_series(async_client, maker):
         ("config_backup", {"zr_device_backup_stale", "zr_device_backup_failing"}),
         ("credential_rotation", {"zr_device_credential_rotation_failed",
                                  "zr_device_credential_last_rotation_timestamp_seconds"}),
+        ("compliance", {"zr_compliance_devices"}),
     ],
 )
 async def test_each_module_exports_only_its_own_series(async_client, maker, module, families):
@@ -367,6 +434,7 @@ async def test_every_series_used_by_rules_and_dashboard_is_exported(async_client
         db.add(ChangeRecord(type="normal", reason="r", window_start=now(), window_end=now(),
                             created_by="t", created_at=now()))
         await db.commit()
+    await add_checked(maker, {"bad": (True, HOUR)})
     text = await scrape(async_client)
     used = [r["expr"] for r in _rules().values()]
     used += [t["expr"] for p in _dashboard()["panels"] for t in p["targets"]]
@@ -382,7 +450,11 @@ def test_netdevops_alerts_name_the_device():
     assert backup["expr"] == "zr_device_backup_stale == 1"
     rotation = rules["CredentialRotationFailed"]
     assert rotation["expr"] == "zr_device_credential_rotation_failed == 1"
-    for rule in (backup, rotation):
+    drift = rules["DeviceNotCompliant"]
+    assert drift["expr"] == "zr_device_compliance_drift == 1"
+    # The series is missing while a new backup waits for its check.
+    assert drift["keep_firing_for"] == "5m"
+    for rule in (backup, rotation, drift):
         assert "$labels.nas }}" in rule["annotations"]["summary"]
         assert "$labels.nas_id }}" in rule["annotations"]["description"]
     assert rules["NetDevOpsMetricsFailed"]["expr"] == "zr_netdevops_metrics_up == 0"
@@ -407,7 +479,7 @@ def test_dashboard_tables_show_the_age_as_time_and_leave_the_nas_id_alone():
 
 def test_dashboard_counters_turn_red_from_one():
     stats = [p for p in _dashboard()["panels"] if p["type"] == "stat"]
-    assert len(stats) == 4
+    assert len(stats) == 5
     for panel in stats:
         steps = panel["fieldConfig"]["defaults"]["thresholds"]["steps"]
         assert [(s["color"], s["value"]) for s in steps] == [("green", None), ("red", 1)]

@@ -201,7 +201,11 @@ async def test_nothing_is_requested_while_the_module_is_off(maker, requested):
 
 async def test_a_burst_of_moxa_changes_makes_one_backup_request(maker, monkeypatch):
     requested: list[int] = []
-    sched = config_change.ChangeBackupScheduler(request=requested.append, delay=0.05)
+    # The delay ends when the burst does, however slow the test machine is.
+    burst_over = asyncio.Event()
+    sched = config_change.ChangeBackupScheduler(
+        request=requested.append, delay=60, sleep=lambda _delay: burst_over.wait()
+    )
     monkeypatch.setattr(config_change, "scheduler", sched)
     nas_id = await add_nas(maker, "192.0.2.34")
     await enable(maker)
@@ -209,7 +213,10 @@ async def test_a_burst_of_moxa_changes_makes_one_backup_request(maker, monkeypat
     async with maker() as db:
         for message in MOXA_CHANGES:
             await config_change.handle_ingested(db, [ev("192.0.2.34", None, message)])
-    await asyncio.sleep(0.15)
+    assert requested == []
+    waiting = list(sched._pending.values())
+    burst_over.set()
+    await asyncio.gather(*waiting)
 
     assert requested == [nas_id]
 

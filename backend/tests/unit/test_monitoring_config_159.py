@@ -26,6 +26,7 @@ S3_METRICS = {
 }
 NETDEVOPS_METRICS = {  # #281, the ones the rules use
     "zr_device_backup_stale",
+    "zr_device_compliance_drift",
     "zr_device_credential_rotation_failed",
     "zr_netdevops_metrics_up",
 }

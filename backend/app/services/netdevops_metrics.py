@@ -30,6 +30,7 @@ from app.models.models import (
     NasSecretRotation,
     NasSshHostKey,
 )
+from app.services import compliance
 from app.services.ansible_engine import PLAYBOOKS
 from app.services.modules import enabled_keys, should_run_module_workers
 from app.services.update_orders import naive_utc
@@ -211,12 +212,33 @@ async def _change_control(db: AsyncSession) -> list[Family]:
     ]
 
 
+async def _compliance(db: AsyncSession) -> list[Family]:
+    devices = await compliance.load_devices(db, _now())
+    return [
+        (
+            "zr_device_compliance_drift",
+            "1 when the last backup of the NAS breaks a rule without an exception; absent while unknown.",
+            [
+                (_device(d.nas.id, d.nas.shortname, d.nas.nasname), int(d.status == "drift"))
+                for d in devices
+                if d.status not in ("no_data", "pending")
+            ],
+        ),
+        (
+            "zr_compliance_devices",
+            "NAS with compliance rules, by status.",
+            [({"status": s}, n) for s, n in compliance.count_statuses(devices).items()],
+        ),
+    ]
+
+
 # Section name -> (module that must be on, query).
 SECTIONS: dict[str, tuple[str, Section]] = {
     "device_access": ("device_access", _device_access),
     "config_backup": ("config_backup", _config_backup),
     "credential_rotation": ("credential_rotation", _credential_rotation),
     "change_control": ("change_control", _change_control),
+    "compliance": ("compliance", _compliance),
 }
 
 
