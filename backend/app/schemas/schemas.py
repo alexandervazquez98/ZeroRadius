@@ -1181,6 +1181,46 @@ class NasManagementIn(BaseModel):
         return self
 
 
+class SshHostKeyOut(BaseModel):
+    """Stored SSH host key of a NAS (#389). Fingerprints only."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    key_type: str
+    fingerprint: str
+    accepted_at: datetime
+    accepted_by: str
+    pending_type: Optional[str] = None
+    pending_fingerprint: Optional[str] = None
+    pending_seen_at: Optional[datetime] = None
+
+
+class PendingSshHostKey(BaseModel):
+    nas_id: int
+    name: str
+    host_key: SshHostKeyOut
+
+
+class SshHostKeyAcceptItem(BaseModel):
+    nas_id: int
+    # The fingerprint shown to the administrator.
+    fingerprint: str = Field(..., max_length=64)
+
+
+class SshHostKeyAccept(BaseModel):
+    items: list[SshHostKeyAcceptItem] = Field(..., min_length=1, max_length=5000)
+
+
+class SshHostKeyAcceptResult(BaseModel):
+    nas_id: int
+    accepted: bool
+    message: Optional[str] = None
+
+
+class SshHostKeyAcceptResults(BaseModel):
+    results: list[SshHostKeyAcceptResult]
+
+
 class NasManagementOut(BaseModel):
     nas_id: int
     nasname: str
@@ -1202,6 +1242,8 @@ class NasManagementOut(BaseModel):
     automation_supported: Optional[bool] = None
     updated_at: Optional[datetime] = None
     updated_by: Optional[str] = None
+    # None until a first SSH connection (#389).
+    host_key: Optional[SshHostKeyOut] = None
 
 
 class NasManagementList(BaseModel):

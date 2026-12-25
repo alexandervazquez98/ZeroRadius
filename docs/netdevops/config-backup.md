@@ -196,7 +196,8 @@ Device Access → NAS management:
   SSH the radio asks ZeroRadius, gets an Access-Accept and still refuses the
   login (`Authentication failed`), so a RADIUS account needs HTTPS.
 - The radio's certificate is not checked, because it is self-signed: use HTTPS
-  only on the management network, as with SSH host keys.
+  only on the management network. SSH host keys, in contrast, are checked
+  ([SSH host keys](credential-vault.md#4-ssh-host-keys)).
 - In Git the configuration is stored as indented JSON. The value of every field
   whose name contains `pass`, `pwd`, `secret`, `communit`, `psk`, `token`,
   `key`, `cred` or `hash`, or ends in `pw`, `pem` or `Pin`, is replaced by `<secret hidden>`,
@@ -408,6 +409,8 @@ enabled; nothing is notified while it is disabled.
 | Service **missing** or **stopped** on the Config Backup page | As above; while the module is enabled, a stopped container is started again by the backend within a minute. |
 | A NAS never appears | It needs Backup on, a credential profile and a management address. A subnet `nasname` needs a management IP. |
 | `Timeout::Error` or `Errno::ECONNREFUSED` | The management IP or port is wrong, or a firewall blocks the primary. |
+| `Net::SSH::HostKeyError: SSH host key changed` | The device offered another key than the accepted one, and nothing was sent. See [SSH host keys](credential-vault.md#4-ssh-host-keys). |
+| `SSH host key store cannot be read` | Oxidized could not ask the backend: check that the backend is healthy. |
 | `Net::SSH::AuthenticationFailed` | Wrong username or password in the credential profile. |
 | `Logged in, but the prompt was not recognized` | The credentials are correct. The error ends with the last text the device sent: check that the NAS model is the right one and that the text ends with the device prompt. A Cisco IOS banner without a line break at its end is supported over SSH. |
 | A Cisco NAS fails after login | Missing or wrong enable secret. |

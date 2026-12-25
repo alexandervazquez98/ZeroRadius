@@ -37,6 +37,11 @@ def make_driver_class():
 
 def connect(host, port, username, password, timeout=30):
     """Open a session. Raises Netmiko exceptions on failure."""
+    import paramiko
+
+    # The runner installs the check in every process of a run (#389).
+    if not getattr(paramiko.Transport.start_client, "zr_host_key_check", False):
+        raise RuntimeError("The SSH host key check is not active: not connected")
     driver = make_driver_class()
     return driver(
         host=host,

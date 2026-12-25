@@ -98,6 +98,7 @@ Only the built-in playbooks can run. In this release:
 Credentials are decrypted by the backend only when a run starts and travel only in the body of the internal request to the runner.
 
 - **Password from a RADIUS user:** read when the run starts (see [credential vault](credential-vault.md#password-from-a-radius-user)). If the user cannot be used, the device is skipped with the reason.
+- **SSH host keys:** the backend sends the stored key of each host. The runner checks it inside every paramiko connection (network_cli and Netmiko), before authentication, and reports the offered key back; see [SSH host keys](credential-vault.md#4-ssh-host-keys). A runner image older than the backend is refused (`rebuild its image`).
 - **Access to the runner:** header `X-ZR-Ansible-Token` (constant-time comparison) **and** the caller must be the backend container. `GET /health` is the only route without the token and returns no data.
 - **In the runner:** the inventory with the passwords is written only to `/run/zr-ansible/<run>`, a tmpfs (RAM) directory with mode 0700, and is deleted when the run ends, also after an error or a timeout. Leftovers are wiped when the runner starts. The root filesystem is read-only.
 - **Never stored:** passwords are not on any command line, not in the container environment (`docker inspect`), not in logs, not in the run record and not in the audit log. No Ansible log file, fact cache or retry file is written.

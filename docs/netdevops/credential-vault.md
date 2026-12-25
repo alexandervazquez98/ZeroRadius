@@ -176,7 +176,49 @@ checked.
   login can be notified.
 - It runs while **Device access** is enabled.
 
-## 4. Audit
+## 4. SSH host keys
+
+Automation and config backups check the SSH host key of every device (#389),
+with the same stored keys, inside the connection and before authentication.
+Telnet and HTTPS are not affected.
+
+- **First connection:** the key the device offers is trusted and stored
+  (accepted by `automatic`). Its type and SHA256 fingerprint are shown in
+  **Device Access → NAS management**.
+- **Later connections:** the stored key type is asked for first. If the device
+  offers any other key, also one of another type because it no longer has the
+  stored type, **no credentials are sent**. The backup or run fails with
+  `SSH host key changed`, the offered key is kept as pending and one
+  notification is raised for it. Another offered key raises another one.
+- **Accepting:** check the device first. In **Device Access → SSH host keys**,
+  an admin or superadmin selects one or several devices and presses **Accept
+  selected**. Exactly the fingerprint shown is accepted: if the pending key
+  changed meanwhile, the request is refused and the page is loaded again. Then
+  back up or run again.
+- If the device offers the accepted key again, the pending one is dropped.
+
+### When a key change is expected
+
+| Cause | What to do |
+|---|---|
+| Device replaced | Accept after checking the serial number or fingerprint on the new device. |
+| Factory reset, or keys regenerated | Accept. |
+| Firmware upgrade that creates new keys or removes a key type | Accept. After upgrading many devices, check one or two, then accept them together. |
+| None of these | Do not accept: another host may be answering at that address. |
+
+### Address changes and deletion
+
+The key belongs to the NAS, not to its address. After a new management IP or
+port, the same device keeps working. If another device answers there, it is
+refused and the reason names the address the key was accepted at. Removing the
+management data keeps the key; deleting the NAS deletes it.
+
+### If the keys cannot be read
+
+Nothing connects unverified: a run ends with `SSH host key store cannot be
+read`, and a backup fails with the same reason.
+
+## 5. Audit
 
 Every change is in the admin audit log, without any secret:
 
@@ -184,10 +226,11 @@ Every change is in the admin audit log, without any secret:
 |---|---|
 | `credential_profile_create` / `_update` / `_delete` | a superadmin changes a profile (`new_value` lists the fields changed and the password source) |
 | `credential_read` | a service (backups, rotation) reads a NAS's credentials, from the vault or a RADIUS user; records the service, the NAS, the profile and the purpose |
+| `ssh_host_key_accept` | an administrator accepts a changed SSH host key, with the old and new fingerprint |
 | `nas_management_update` / `_delete` | management data of one NAS, with old and new values |
 | `nas_management_bulk_category` / `_bulk_selection` / `_bulk_csv` | bulk assignments with counts; the selection also lists the NAS ids |
 
-## 5. High availability
+## 6. High availability
 
 Profiles and management data replicate to every node with the database; the
 key does not. Only the primary uses credentials (backups and rotation run

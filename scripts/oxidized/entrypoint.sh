@@ -88,7 +88,9 @@ input:
   default: ssh, telnet
   debug: false
   ssh:
-    secure: false
+    # input/ssh.rb checks host keys against ZeroRadius (#389). If it did not
+    # load, this makes the stock input refuse every unknown key.
+    secure: true
 output:
   default: git
   clean_obsolete_nodes: true
@@ -132,6 +134,14 @@ rm -rf "$DIR/model"
 mkdir -p "$DIR/model"
 if [ -d /usr/local/share/zr-oxidized/model ]; then
     cp /usr/local/share/zr-oxidized/model/*.rb "$DIR/model/" 2>/dev/null || true
+fi
+
+# SSH input that checks host keys (#389): without it nothing is backed up.
+rm -rf "$DIR/input"
+mkdir -p "$DIR/input"
+if ! cp /usr/local/share/zr-oxidized/input/ssh.rb "$DIR/input/"; then
+    echo "The SSH input of ZeroRadius is missing: update docker-compose.yml with this release." >&2
+    exit 1
 fi
 
 chown -R oxidized:oxidized "$DIR"

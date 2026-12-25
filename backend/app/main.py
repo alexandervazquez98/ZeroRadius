@@ -26,6 +26,7 @@ from app.routers import (
     config_backup,
     change_control,
     device_access,
+    ssh_host_keys,
     automation,
     credential_rotation,
     device_restarts,
@@ -501,6 +502,7 @@ app.include_router(metrics.router)
 app.include_router(modules.router)
 app.include_router(device_access.router)
 app.include_router(config_backup.internal)
+app.include_router(ssh_host_keys.internal)
 app.include_router(config_backup.panel)
 app.include_router(change_control.router)
 app.include_router(automation.router)

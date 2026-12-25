@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.limiter import limiter
 from app.core.rbac import Role, require_roles
 from app.db.session import get_db
-from app.models.models import AccessPolicyAssignment, AdminUser, CredentialProfile, Nas, NasCategory, NasManagement
+from app.models.models import AccessPolicyAssignment, AdminUser, CredentialProfile, Nas, NasCategory, NasManagement, NasSshHostKey
 from app.routers.nas import (
     BULK_MAX_BYTES,
     BULK_MAX_ROWS,
@@ -47,10 +47,15 @@ from app.schemas.schemas import (
     NasManagementList,
     NasManagementOut,
     NasManagementRowWarning,
+    PendingSshHostKey,
     ServiceAccountOut,
+    SshHostKeyAccept,
+    SshHostKeyAcceptResult,
+    SshHostKeyAcceptResults,
+    SshHostKeyOut,
     check_https_model,
 )
-from app.services import ansible_engine
+from app.services import ansible_engine, ssh_host_keys
 from app.services.audit import log_audit
 from app.services.device_access import (
     SOURCE_RADIUS,
@@ -363,8 +368,10 @@ def _mgmt_out(
     mgmt: Optional[NasManagement],
     category_name: Optional[str],
     profile_name: Optional[str],
+    host_key: Optional[NasSshHostKey],
 ) -> NasManagementOut:
     return NasManagementOut(
+        host_key=SshHostKeyOut.model_validate(host_key) if host_key else None,
         nas_id=nas.id,
         nasname=nas.nasname,
         shortname=nas.shortname,
@@ -396,7 +403,8 @@ def _model_warning(model: Optional[str]) -> Optional[str]:
 
 def _joined():
     return (
-        select(Nas, NasManagement, NasCategory.name, CredentialProfile.name)
+        select(Nas, NasManagement, NasCategory.name, CredentialProfile.name, NasSshHostKey)
+        .outerjoin(NasSshHostKey, NasSshHostKey.nas_id == Nas.id)
         .outerjoin(NasManagement, NasManagement.nas_id == Nas.id)
         .outerjoin(NasCategory, NasCategory.id == Nas.category_id)
         .outerjoin(CredentialProfile, CredentialProfile.id == NasManagement.credential_profile_id)
@@ -799,3 +807,46 @@ async def bulk_template(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=device_access_template.csv"},
     )
+
+
+# ── SSH host keys (#389) ──────────────────────────────────────────────────────
+
+
+@router.get("/host-keys/pending", response_model=list[PendingSshHostKey])
+@limiter.limit("60/minute")
+async def list_pending_host_keys(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """NAS that offered another SSH host key than the accepted one."""
+    rows = await db.execute(
+        select(Nas, NasSshHostKey)
+        .join(NasSshHostKey, NasSshHostKey.nas_id == Nas.id)
+        .where(NasSshHostKey.pending_fingerprint.is_not(None))
+        .order_by(Nas.nasname, Nas.id)
+    )
+    return [
+        PendingSshHostKey(nas_id=nas.id, name=nas.shortname or nas.nasname,
+                          host_key=SshHostKeyOut.model_validate(key))
+        for nas, key in rows.all()
+    ]
+
+
+@router.post("/host-keys/accept", response_model=SshHostKeyAcceptResults)
+@limiter.limit("30/minute")
+async def accept_host_keys(
+    request: Request,
+    body: SshHostKeyAccept,
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = require_roles(*ADMINS),
+):
+    """Accept pending SSH host keys, each only if it is still the one shown."""
+    username = current_user.username
+    results = []
+    # In NAS order, so two bulk requests lock the rows in the same order.
+    for item in sorted(body.items, key=lambda i: i.nas_id):
+        refused = await ssh_host_keys.accept(db, item.nas_id, item.fingerprint, username)
+        results.append(SshHostKeyAcceptResult(nas_id=item.nas_id, accepted=refused is None, message=refused))
+    await db.commit()
+    return SshHostKeyAcceptResults(results=results)
