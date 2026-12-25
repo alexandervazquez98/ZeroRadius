@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **AI assistant accounts** (#395). An admin can mark a RADIUS user in **Users**.
+  Its logins are listed in a new **AI Assistants** tab of System Audit instead of
+  **RADIUS Access** (`GET /audit/access?accounts=ai`), and its new configuration
+  changes show as **AI assistant** in the configuration history and Change
+  Control. The mark gives no permission and hides no alert.
+
+  **Upgrade effects:** no migration. The name `zr-ai-assistants` is now reserved
+  (a macro with that name would be read as the mark). Update the replicas too before
+  marking accounts: an older version cannot show the configuration changes stored
+  with an AI assistant author, so the same applies to a rollback.
+
 ---
 
 ## [v1.28.0] - 2026-12-25

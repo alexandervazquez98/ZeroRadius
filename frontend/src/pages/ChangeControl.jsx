@@ -25,7 +25,7 @@ function ChangeControl({ pollMs = POLL_MS }) {
     const canWrite = hasRole(['superadmin', 'admin']);
     const [tab, setTab] = useState('unregistered');
     const [page, setPage] = useState(0);
-    const [author, setAuthor] = useState(''); // '' | 'automatic' | 'user'
+    const [author, setAuthor] = useState(''); // '' | 'automatic' | 'user' | 'ai'
     const { search, setSearch, query } = useDebouncedSearch(setPage);
     const [data, setData] = useState(null); // { tab, items, total }
     const [report, setReport] = useState(null);
@@ -140,6 +140,7 @@ function ChangeControl({ pollMs = POLL_MS }) {
                     <option value="">All authors</option>
                     <option value="automatic">Automatic</option>
                     <option value="user">User</option>
+                    <option value="ai">AI assistant</option>
                 </select>
             )}
 

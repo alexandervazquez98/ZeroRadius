@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import PasswordResetModal from '../components/PasswordResetModal';
 import ServiceAccountControl from '../components/ServiceAccountControl';
+import AiAssistantControl from '../components/AiAssistantControl';
 import { useAuth } from '../context/AuthContext';
 import { errorDetail } from '../services/deviceAccess';
 
@@ -183,7 +184,12 @@ const UsersPage = () => {
                         {users?.map((user) => (
                             <tr key={user.id}>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">#{user.id}</td>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{user.username}</td>
+                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                                    {user.username}
+                                    {user.ai_assistant && (
+                                        <span className="ml-2 rounded-full px-2 py-0.5 text-xs font-normal bg-violet-100 text-violet-700">AI assistant</span>
+                                    )}
+                                </td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{user.attribute}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 border rounded px-2 bg-gray-50">{user.op}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 font-mono">
@@ -348,10 +354,16 @@ const UsersPage = () => {
                                 </>
                             )}
                             {editingUser.has_password && (
-                                <ServiceAccountControl
-                                    username={users.find((u) => u.id === editingUser.id)?.username ?? editingUser.username}
-                                    attribute={editingUser.attribute}
-                                />
+                                <>
+                                    <ServiceAccountControl
+                                        username={users.find((u) => u.id === editingUser.id)?.username ?? editingUser.username}
+                                        attribute={editingUser.attribute}
+                                    />
+                                    <AiAssistantControl
+                                        username={users.find((u) => u.id === editingUser.id)?.username ?? editingUser.username}
+                                        onChange={() => queryClient.invalidateQueries({ queryKey: ['users'] })}
+                                    />
+                                </>
                             )}
                             <div>
                                 <label htmlFor="edit-op" className="block text-sm font-medium text-gray-700">Op</label>

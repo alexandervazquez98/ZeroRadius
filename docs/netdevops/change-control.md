@@ -54,6 +54,7 @@ Each stored change keeps its author, shown on this page and in the
 | Author | The user in the change message |
 |---|---|
 | **Automatic** | A service account (group `zr-service-accounts`). Changes made by the automation engine log in with one |
+| **AI assistant** and the user name | A RADIUS user marked as [AI assistant](../modules/radius-users.md#4-ai-assistants-395) (group `zr-ai-assistants`). The author filter has its own option; **User** does not include it |
 | The user name | Any other RADIUS user (one with an entry in `radcheck`) |
 | **Local account** | Not in RADIUS |
 | **Unknown** | None: the device reported no user, or sent no message |
@@ -99,8 +100,8 @@ links to the diff between them, or says **No changes**.
 | Change records | Every record with its state (scheduled, in progress, ended, cancelled) and its number of commits. **Checkpoints** opens the versions before and after; **Cancel** asks for confirmation |
 | All changes | Registered and unregistered |
 
-The two change tabs can be filtered by **Author**: **Automatic** or **User** (a
-RADIUS user). A commit with both appears in both.
+The two change tabs can be filtered by **Author**: **Automatic**, **User** (a
+RADIUS user) or **AI assistant**. A commit with several appears in each.
 
 **New change** creates a record. Dates are typed in the browser's local time and
 stored in UTC. Auditors see the page without these actions.
