@@ -24,6 +24,11 @@ S3_METRICS = {
     "zr_backup_last_run_ok",
     "zr_backup_recorded",
 }
+NETDEVOPS_METRICS = {  # #281, the ones the rules use
+    "zr_device_backup_stale",
+    "zr_device_credential_rotation_failed",
+    "zr_netdevops_metrics_up",
+}
 EXPORTER_METRICS = {
     "up", "mysql_up", "mysql_global_status_threads_connected",
     "mysql_slave_status_seconds_behind_master",
@@ -80,7 +85,7 @@ def test_prometheus_references_rules_alertmanager_and_file_sd():
 
 
 def test_rules_use_only_contract_or_exporter_metrics():
-    allowed = S3_METRICS | EXPORTER_METRICS
+    allowed = S3_METRICS | NETDEVOPS_METRICS | EXPORTER_METRICS
     for r in _rules():
         assert _idents(r["expr"]) <= allowed, (r["alert"], _idents(r["expr"]) - allowed)
         assert r["labels"]["severity"]
@@ -149,7 +154,7 @@ def test_dashboards_use_node_variable_and_datasource_uid():
         for pan in d["panels"]:
             for t in pan.get("targets", []):
                 assert t["datasource"]["uid"] == uid
-    assert names == {"ZeroRadius overview", "RADIUS", "Database"}
+    assert names == {"ZeroRadius overview", "RADIUS", "Database", "NetDevOps"}
     assert "rate(freeradius_total_access_requests" in (MON / "grafana/dashboards/radius.json").read_text()
 
 

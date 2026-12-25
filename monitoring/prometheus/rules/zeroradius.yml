@@ -76,3 +76,33 @@ groups:
         annotations:
           summary: "Panel metrics unreachable (node {{ $labels.node }})"
           description: "Prometheus cannot scrape /api/metrics of node {{ $labels.node }} (check the panel, METRICS_TOKEN and secrets/panel_token)."
+
+      # NetDevOps modules (#281). One alert per device; series exist only while
+      # the module is on.
+      - alert: DeviceBackupStale
+        expr: zr_device_backup_stale == 1
+        # Time for a device whose backup was just turned on to get its first one.
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No backup in 24 h: {{ $labels.nas }}"
+          description: "Device {{ $labels.nas }} (NAS id {{ $labels.nas_id }}, node {{ $labels.node }}) has no successful configuration backup in the last 24 hours, or never had one. See docs/netdevops/orchestration-observability.md."
+
+      - alert: CredentialRotationFailed
+        expr: zr_device_credential_rotation_failed == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "Credential rotation failed: {{ $labels.nas }}"
+          description: "Device {{ $labels.nas }} (NAS id {{ $labels.nas_id }}, node {{ $labels.node }}): the {{ $labels.target }} rotation failed, is incomplete or is stuck (state {{ $labels.state }}). See docs/netdevops/credential-rotation.md."
+
+      - alert: NetDevOpsMetricsFailed
+        # The alerts of this section cannot fire while it is not read.
+        expr: zr_netdevops_metrics_up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NetDevOps metrics not read: {{ $labels.section }}"
+          description: "The panel on node {{ $labels.node }} could not read the {{ $labels.section }} metrics; its alerts cannot fire. Check the backend log."

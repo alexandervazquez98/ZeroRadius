@@ -1,10 +1,13 @@
-"""GET /metrics: NetDevOps series (#281)."""
+"""GET /metrics: NetDevOps series, dashboard and alert rules (#281)."""
 
 import datetime
+import json
 import re
 import uuid
+from pathlib import Path
 
 import pytest
+import yaml
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -22,6 +25,8 @@ from app.models.models import (
 )
 from app.services import netdevops_metrics
 
+ROOT = Path(__file__).resolve().parents[3]
+MON = ROOT / "monitoring"
 TOKEN = "s3cret"
 MODULE_KEYS = ("device_access", "config_backup", "credential_rotation", "change_control")
 NEW_FAMILIES = {
@@ -338,3 +343,46 @@ async def test_unreadable_module_state_keeps_the_old_metrics(async_client, maker
     text = await scrape(async_client)
     assert samples(text, "zr_backup_recorded") != {}
     assert samples(text, "zr_netdevops_metrics_up") == {'section="modules"': 0}
+
+
+# ── dashboard and rules ───────────────────────────────────────────────────────
+
+
+def _rules():
+    groups = yaml.safe_load((MON / "prometheus/rules/zeroradius.yml").read_text())["groups"]
+    return {r["alert"]: r for g in groups for r in g["rules"]}
+
+
+def _dashboard():
+    return json.loads((MON / "grafana/dashboards/netdevops.json").read_text())
+
+
+async def test_every_series_used_by_rules_and_dashboard_is_exported(async_client, maker):
+    await enable(maker)
+    nas_id = await add_nas(maker, success=HOUR)
+    await add_rotation(maker, NasLocalAccount, nas_id, "active", rotated=now())
+    async with maker() as db:
+        db.add(AutomationRun(run_uuid=str(uuid.uuid4()), playbook="zr_show_version", state="failed",
+                             purpose="p", requested_by="t", target_nas_ids=[nas_id], created_at=now()))
+        db.add(ChangeRecord(type="normal", reason="r", window_start=now(), window_end=now(),
+                            created_by="t", created_at=now()))
+        await db.commit()
+    text = await scrape(async_client)
+    used = [r["expr"] for r in _rules().values()]
+    used += [t["expr"] for p in _dashboard()["panels"] for t in p["targets"]]
+    netdevops = {n for e in used for n in re.findall(r"\bzr_\w+", e)} & NEW_FAMILIES
+    assert netdevops == NEW_FAMILIES
+    for name in netdevops:
+        assert samples(text, name), name
+
+
+def test_netdevops_alerts_name_the_device():
+    rules = _rules()
+    backup = rules["DeviceBackupStale"]
+    assert backup["expr"] == "zr_device_backup_stale == 1"
+    rotation = rules["CredentialRotationFailed"]
+    assert rotation["expr"] == "zr_device_credential_rotation_failed == 1"
+    for rule in (backup, rotation):
+        assert "$labels.nas }}" in rule["annotations"]["summary"]
+        assert "$labels.nas_id }}" in rule["annotations"]["description"]
+    assert rules["NetDevOpsMetricsFailed"]["expr"] == "zr_netdevops_metrics_up == 0"

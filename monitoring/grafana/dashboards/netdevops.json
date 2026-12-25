@@ -1,0 +1,463 @@
+{
+  "uid": "zr-netdevops",
+  "title": "NetDevOps",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "tags": [
+    "zeroradius"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "zr-prometheus"
+        },
+        "query": {
+          "query": "label_values(zr_node_heartbeat_age_seconds, node)",
+          "refId": "n"
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".+",
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Devices without a backup in 24 h",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "sum(zr_device_backup_stale{node=~\"$node\"})",
+          "legendFormat": "stale"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Devices with failing backups",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "sum(zr_device_backup_failing{node=~\"$node\"})",
+          "legendFormat": "failing"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Failed credential rotations",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "sum(zr_device_credential_rotation_failed{node=~\"$node\"})",
+          "legendFormat": "failed"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "SSH host keys waiting for approval",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "sum(zr_ssh_host_keys_pending{node=~\"$node\"})",
+          "legendFormat": "pending"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Without a backup in 24 h",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_device_backup_stale{node=~\"$node\"} == 1",
+          "legendFormat": "{{nas}} (id {{nas_id}})",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Time since the last successful backup",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "sort_desc(time() - zr_device_backup_last_success_timestamp_seconds{node=~\"$node\"})",
+          "legendFormat": "{{nas}} (id {{nas_id}})",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Failed or incomplete rotations",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_device_credential_rotation_failed{node=~\"$node\"} == 1",
+          "legendFormat": "{{nas}} (id {{nas_id}})",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Credential age (recorded rotations)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "sort_desc(time() - zr_device_credential_last_rotation_timestamp_seconds{node=~\"$node\"})",
+          "legendFormat": "{{nas}} (id {{nas_id}})",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Automation runs by playbook and state",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_automation_runs{node=~\"$node\"}",
+          "legendFormat": "{{playbook}} {{state}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Change records by type and status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 20,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_change_records{node=~\"$node\"}",
+          "legendFormat": "{{type}} {{status}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Configuration changes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 20,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_config_changes{node=~\"$node\"}",
+          "legendFormat": "{{result}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Metric sections read (1 = yes)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_netdevops_metrics_up{node=~\"$node\"}",
+          "legendFormat": "{{section}}"
+        }
+      ]
+    }
+  ]
+}

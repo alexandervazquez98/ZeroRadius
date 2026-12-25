@@ -11,6 +11,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **NetDevOps metrics, dashboard and alerts** (#281). `/api/metrics` on the primary reports
+  devices without a backup in 24 h, failing backups, credential rotation results and age,
+  automation runs, change records and SSH host keys waiting for approval, for the modules
+  that are on. New Grafana dashboard **NetDevOps** and alerts `DeviceBackupStale`,
+  `CredentialRotationFailed` and `NetDevOpsMetricsFailed`. To load the new rules, update
+  `monitoring/` on the monitoring host and run `docker compose restart prometheus`; devices
+  that are already in one of those states alert right away.
+
 ---
 
 ## [v1.28.0] - 2026-12-25
