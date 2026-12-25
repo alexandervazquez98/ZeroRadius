@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.29.0] - 2026-12-25
+
 ### Added
 
 - **AI assistant accounts** (#395). An admin can mark a RADIUS user in **Users**.
