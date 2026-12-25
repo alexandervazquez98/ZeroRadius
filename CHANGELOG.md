@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.28.0] - 2026-12-25
+
 ### Security
 
 - **SSH host keys of the devices are checked** by automation and config backups
