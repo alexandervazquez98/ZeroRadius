@@ -11,6 +11,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.29.0] - 2026-12-25
+
+Logins and changes of AI assistant accounts are shown apart from people, and the
+monitoring stack reports the state of the NetDevOps modules.
+
+> **Before updating:**
+>
+> - **Update the replicas before marking accounts as AI assistants.** An older version
+>   cannot show the configuration changes stored with that author.
+> - **New alerts start with what is already failing.** Once `monitoring/` is updated, each
+>   device without a backup in 24 h, or with a failed credential rotation, alerts.
+>
+> **Upgrade note:** no migrations and no new settings. The backend and the panel are
+> rebuilt. Primary first, then replicas: `scripts/deploy/deploy.sh v1.29.0`, with
+> `DEPLOY_COMPOSE` as in your last deploy. If you use the monitoring stack, then update
+> `monitoring/` on its host and run `docker compose restart prometheus`.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images. After changes
+> were stored with an AI assistant author, the previous version cannot show the pages
+> that list them.
+
 ### Added
 
 - **AI assistant accounts** (#395). An admin can mark a RADIUS user in **Users**.
