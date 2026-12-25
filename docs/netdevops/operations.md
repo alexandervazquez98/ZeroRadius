@@ -20,7 +20,11 @@ _Failover behaviour of later modules: pending (#270–#281)._
 
 ## 3. Upgrades
 
-_Pending: upgrade notes per release are in the [CHANGELOG](../../CHANGELOG.md)._
+Upgrade notes per release are in the [CHANGELOG](../../CHANGELOG.md).
+
+- **SSH host keys (#389):** rebuild the runner image and recreate the Oxidized
+  container with the new `docker-compose.yml`. The first key of each device is
+  stored at its next backup or run.
 
 ## 4. Backup and restore
 

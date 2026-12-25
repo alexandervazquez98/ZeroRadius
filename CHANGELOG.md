@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **SSH host keys of the devices are checked** by automation and config backups
+  (#389). The first key of each device is stored and trusted; if it changes, no
+  credentials are sent, one notification is raised and an admin accepts the new
+  key, one device or many, in **Device Access → SSH host keys**.
+
+  **Upgrade effects:** migration `h0123f9` (table `nas_ssh_host_keys`, additive).
+  Rebuild the `ansible` image and recreate the Oxidized container with the new
+  `docker-compose.yml`; a runner image older than the backend refuses to run.
+  The key each device offers on its first connection after the update is the
+  one trusted. A device that was replaced before that is not detected.
+
 ---
 
 ## [v1.27.0] - 2026-12-24
