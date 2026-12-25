@@ -15,6 +15,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [v1.30.0] - 2026-12-25
 
+The optional **Compliance** module compares the last backup of each device with the
+rules of its NAS category and reports the ones that break them.
+
+> **Before enabling Compliance:**
+>
+> - **Update the replicas first**, so every node has the page and its API.
+> - **Start with few rules.** Every device that breaks a rule adds its own warning to
+>   the bell, so one new rule can add as many warnings as devices in its category.
+>
+> **Upgrade note:** migration `i0123fa` (five tables, additive) and no new settings. The
+> backend and the panel are rebuilt. The module stays off until an admin enables it.
+> Primary first, then replicas: `scripts/deploy/deploy.sh v1.30.0`, with
+> `DEPLOY_COMPOSE` as in your last deploy. A replica on v1.26.0 or later can go
+> straight to v1.30.0.
+>
+> Rollback: automatic by the script, or the `rollback-v<previous>` images after
+> `alembic downgrade h0123f9`, which deletes the compliance rules and results.
+
 ### Added
 
 - **Compliance** (#273). With the optional **Compliance** module on, the last backup of
