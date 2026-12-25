@@ -9,7 +9,7 @@ on or off on the **Modules** page; every module is off after an upgrade.
 | `config_backup` | Config backup and versioning | `device_access` |
 | `credential_rotation` | Automation engine ([automation-engine.md](automation-engine.md)); needs `ANSIBLE_API_TOKEN` and the `netdevops` profile. Device credential and RADIUS secret rotation (#270, #271) | `device_access` |
 | `change_control` | Change records for configuration changes ([change-control.md](change-control.md)) | `config_backup` |
-| `compliance` | Golden configuration and drift report | — |
+| `compliance` | Golden configuration and drift report | `config_backup` |
 
 A module that requires another can be enabled only after it, and the required
 module cannot be disabled while a module that needs it is on. A module with a

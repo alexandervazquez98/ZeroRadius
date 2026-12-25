@@ -581,6 +581,62 @@ CREATE TABLE IF NOT EXISTS config_commits (
     CONSTRAINT fk_config_commits_change FOREIGN KEY (change_id) REFERENCES change_records(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+-- Compliance (#273): lines the configuration of the NAS of a category must have or not.
+CREATE TABLE IF NOT EXISTS compliance_rules (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    category_id INT NOT NULL,
+    model VARCHAR(32) NULL,                 -- NULL: every NAS of the category
+    name VARCHAR(128) NOT NULL,
+    expect VARCHAR(16) NOT NULL,            -- present | absent
+    `match` VARCHAR(16) NOT NULL,           -- line | pattern
+    text VARCHAR(255) NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    updated_by VARCHAR(50) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,        -- UTC
+    INDEX ix_compliance_rules_category_id (category_id),
+    CONSTRAINT fk_compliance_rules_category FOREIGN KEY (category_id) REFERENCES nas_categories(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS compliance_results (
+    nas_id INT NOT NULL PRIMARY KEY,
+    `commit` VARCHAR(64) NOT NULL,
+    rules_hash VARCHAR(64) NOT NULL,
+    checked_at DATETIME(6) NOT NULL,        -- UTC
+    notified BOOLEAN NOT NULL,
+    CONSTRAINT fk_compliance_results_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS compliance_violations (
+    nas_id INT NOT NULL,
+    rule_id INT NOT NULL,
+    line VARCHAR(255) NULL,                 -- the forbidden line; NULL: a required line is missing
+    since DATETIME(6) NOT NULL,             -- UTC
+    PRIMARY KEY (nas_id, rule_id),
+    INDEX ix_compliance_violations_rule_id (rule_id),
+    CONSTRAINT fk_compliance_violations_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE,
+    CONSTRAINT fk_compliance_violations_rule FOREIGN KEY (rule_id) REFERENCES compliance_rules(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS compliance_exceptions (
+    nas_id INT NOT NULL,
+    rule_id INT NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+    expires_at DATETIME(6) NOT NULL,        -- UTC
+    created_by VARCHAR(50) NOT NULL,
+    created_at DATETIME(6) NOT NULL,        -- UTC
+    PRIMARY KEY (nas_id, rule_id),
+    INDEX ix_compliance_exceptions_rule_id (rule_id),
+    CONSTRAINT fk_compliance_exceptions_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE,
+    CONSTRAINT fk_compliance_exceptions_rule FOREIGN KEY (rule_id) REFERENCES compliance_rules(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS compliance_daily (
+    day DATE NOT NULL PRIMARY KEY,          -- UTC
+    compliant INT NOT NULL,
+    drift INT NOT NULL,
+    unknown INT NOT NULL
+) ENGINE=InnoDB;
+
 -- Automation engine (#274): one row per Ansible run; no credentials, output masked.
 CREATE TABLE IF NOT EXISTS automation_runs (
     id INT AUTO_INCREMENT PRIMARY KEY,

@@ -18,7 +18,7 @@ inventory; maintained tools (Oxidized, Ansible) access the devices.
 | Automation engine | [automation-engine.md](automation-engine.md) | #274 | Documented |
 | Credential rotation | [credential-rotation.md](credential-rotation.md) | #270, #271 | Documented |
 | Change control | [change-control.md](change-control.md) | #272, #359 | Documented |
-| Compliance | [compliance.md](compliance.md) | #273 | Pending |
+| Compliance | [compliance.md](compliance.md) | #273 | Documented |
 | Standard automated changes | [standard-changes.md](standard-changes.md) | #275–#278 | Pending |
 | Orchestration and observability | [orchestration-observability.md](orchestration-observability.md) | #279–#281 | Metrics and dashboards partly delivered; rest pending |
 | Operations (HA, upgrades, backup, troubleshooting) | [operations.md](operations.md) | all | In progress |

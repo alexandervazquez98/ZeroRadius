@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Compliance** (#273). With the optional **Compliance** module on, the last backup of
+  each NAS is compared with the rules of its category: lines that must or must not exist,
+  exact or with `*`. Devices are never contacted. The new **Compliance** page lists the
+  devices that do not comply with the rules they break, the rules, and the weekly share
+  of devices that comply; auditors can read it. Each device that breaks a rule adds its
+  own warning to the bell. An admin can accept a deviation on one device, with a reason
+  and an end date.
+
+  **Upgrade effects:** migration `i0123fa` (five tables, additive). The module is off by
+  default and can be enabled only while **Config backup** is on.
+
 ---
 
 ## [v1.29.0] - 2026-12-25
