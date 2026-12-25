@@ -1,5 +1,5 @@
 """
-Who made a configuration change (#359).
+Who made a configuration change (#359, AI assistants #395).
 
 The user is read from the change message of Cisco IOS / NX-OS and MikroTik.
 Every other message reports no user. Authors are stored with each config commit
@@ -16,11 +16,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import ConfigCommit, RadCheck
-from app.services.device_access import service_accounts
+from app.services.account_marks import members
+from app.services.device_access import AI_ASSISTANT_GROUP, service_accounts
 
 AUTOMATIC = "automatic"
 USER = "user"
 LOCAL = "local"
+AI = "ai"
 UNKNOWN = "unknown"
 
 _CISCO = re.compile(r"%(?:SYS-5-|VSHD-5-VSHD_SYSLOG_)CONFIG_I\b")
@@ -52,21 +54,25 @@ async def authors_of(
     """The authors of each list of changes, in order of appearance and without
     duplicates. A list without changes has an unknown author."""
     accounts: Optional[set[str]] = None
+    assistants: set[str] = set()
     known: dict[str, tuple[str, Optional[str]]] = {}
 
     async def author(user: Optional[str]) -> tuple[str, Optional[str]]:
-        nonlocal accounts
+        nonlocal accounts, assistants
         if user is None:
             return UNKNOWN, None
         if user.lower() not in known:
             if accounts is None:
                 accounts = {name.lower() for name, _ in await service_accounts(db)}
+                assistants = {name.lower() for name in await members(db, AI_ASSISTANT_GROUP)}
             # The database compares user names without case; SQLite needs lower().
             name = await db.scalar(
                 select(RadCheck.username).where(func.lower(RadCheck.username) == user.lower()).limit(1)
             )
             if (name or user).lower() in accounts:
                 known[user.lower()] = AUTOMATIC, None
+            elif (name or user).lower() in assistants:
+                known[user.lower()] = AI, name or user
             else:
                 known[user.lower()] = (USER, name) if name else (LOCAL, None)
         return known[user.lower()]

@@ -59,7 +59,7 @@ not look inside those.
 | `search` | None | Part of any field: `username`, `reply`, `nas_ip_address`, `nas_identifier`, `calling_station_id`, `called_station_id`, `reply_message`, `event_source`, `node_name`. `%` and `_` are plain characters |
 | `start_date`, `end_date` | None | As in `/audit/admin` |
 | `nas_ip` | None | Part of the address |
-| `accounts` | None | `service`: only the logins of service accounts (current members of the RADIUS group `zr-service-accounts`). `people`: every other login, unknown users included. Without it, both. `422` for any other value |
+| `accounts` | None | `service`: only the logins of service accounts (current members of the RADIUS group `zr-service-accounts`). `ai`: only those of AI assistants (current members of `zr-ai-assistants`, see [radius-users.md](radius-users.md#4-ai-assistants-395)) that are not service accounts. `people`: every other login, unknown users included. Each login is in exactly one of the three. Without it, all of them. `422` for any other value |
 
 **Empty passwords.** RouterOS sends an empty password before the real one on
 every SSH login. FreeRADIUS rejects it as always and records it with

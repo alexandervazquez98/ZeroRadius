@@ -317,7 +317,7 @@ async def change_report(
 async def list_commits(
     registered: Optional[bool] = None,
     change_id: Optional[int] = None,
-    author: Optional[Literal["automatic", "user"]] = None,
+    author: Optional[Literal["automatic", "user", "ai"]] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
