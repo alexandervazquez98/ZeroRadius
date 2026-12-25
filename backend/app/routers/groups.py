@@ -12,7 +12,9 @@ from app.schemas.schemas import (
     RadGroupReplyOut,
     RadUserGroupCreate,
 )
+from app.services.account_marks import members, refuse_ai_group, refuse_second_mark, reserved_group
 from app.services.audit import log_audit, EventCode
+from app.services.device_access import AI_ASSISTANT_GROUP, AI_ASSISTANT_PRIORITY
 from app.services.macro_policies import (
     NAME_MAX,
     delete_macro_policies,
@@ -66,6 +68,7 @@ async def create_group_reply(
                 detail="Assigning high-privilege attributes requires superadmin role.",
             )
 
+    refuse_ai_group(reply.groupname)
     await refuse_inherited_name(db, reply.groupname)
     new_reply = RadGroupReply(**reply.model_dump())
     db.add(new_reply)
@@ -193,6 +196,7 @@ async def create_group_check(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.SUPERADMIN, Role.ADMIN),
 ):
+    refuse_ai_group(check.groupname)
     await refuse_inherited_name(db, check.groupname)
     new_check = RadGroupCheck(**check.model_dump())
     db.add(new_check)
@@ -372,6 +376,13 @@ async def assign_user_to_group(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = require_roles(Role.SUPERADMIN, Role.ADMIN),
 ):
+    mark = reserved_group(assignment.groupname)
+    if mark:
+        assignment.groupname = mark
+        if mark == AI_ASSISTANT_GROUP:
+            # Set here so no caller can put it before a group that grants access.
+            assignment.priority = AI_ASSISTANT_PRIORITY
+
     # Check if assignment exists
     result = await db.execute(
         select(RadUserGroup).where(
@@ -382,6 +393,8 @@ async def assign_user_to_group(
     existing = result.scalars().first()
     if existing:
         return existing
+    if mark:
+        await refuse_second_mark(db, assignment.username, mark)
 
     new_assign = RadUserGroup(**assignment.model_dump())
     db.add(new_assign)
@@ -527,6 +540,13 @@ async def rename_group(
         raise HTTPException(status_code=400, detail="Group names required")
     if len(new_groupname) > NAME_MAX:
         raise HTTPException(status_code=422, detail=f"The name cannot exceed {NAME_MAX} characters")
+
+    mark = reserved_group(new_groupname)
+    if mark and new_groupname.lower() != old_groupname.strip().lower():
+        # A rename moves attributes and members: neither may slip past the marks.
+        refuse_ai_group(new_groupname)
+        for username in await members(db, old_groupname):
+            await refuse_second_mark(db, username, mark)
 
     usage = await macro_usage(db, old_groupname)
     if not usage.in_use and not await macro_exists(db, old_groupname):

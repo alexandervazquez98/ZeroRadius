@@ -83,6 +83,7 @@ describe('ChangeControl', () => {
     ['a RADIUS user', [{ type: 'user', name: 'alex' }], ['alex']],
     ['both', [{ type: 'automatic', name: null }, { type: 'user', name: 'alex' }], ['Automatic', 'alex']],
     ['a local account', [{ type: 'local', name: null }], ['Local account']],
+    ['an AI assistant', [{ type: 'ai', name: 'robot' }], ['AI assistant: robot']],
     ['no reported user', [{ type: 'unknown', name: null }], ['Unknown']],
     ['a row without stored authors', null, ['—']],
   ])('shows the author of a change by %s', async (_, authors, labels) => {
@@ -109,6 +110,8 @@ describe('ChangeControl', () => {
     expect(commitQueries.at(-1).get('author')).toBe('automatic')
     fireEvent.change(screen.getByLabelText('Author'), { target: { value: 'user' } })
     await waitFor(() => expect(commitQueries.at(-1).get('author')).toBe('user'))
+    fireEvent.change(screen.getByLabelText('Author'), { target: { value: 'ai' } })
+    await waitFor(() => expect(commitQueries.at(-1).get('author')).toBe('ai'))
     fireEvent.click(screen.getByRole('tab', { name: 'Change records' }))
     await screen.findByTestId('record-3')
     expect(screen.queryByLabelText('Author')).toBeNull()

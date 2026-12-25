@@ -101,6 +101,30 @@ describe('AuditPage service accounts', () => {
   })
 })
 
+describe('AuditPage AI assistants', () => {
+  it('lists them in their own tab, with search and NAS filter', async () => {
+    const queries = []
+    renderPage([])
+    server.use(http.get('/api/audit/access', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      queries.push(params)
+      const rows = params.get('accounts') === 'ai' ? [{ ...ACCESS_LOG, id: 9, username: 'robot' }] : [ACCESS_LOG]
+      return HttpResponse.json(rows)
+    }))
+    await userEvent.click(await screen.findByRole('button', { name: /ai assistants/i }))
+    expect(screen.queryByText('netadmin')).toBeNull()
+    expect(await screen.findByText('robot')).toBeInTheDocument()
+    await userEvent.type(screen.getByPlaceholderText('Search any field...'), 'ro')
+    await userEvent.type(screen.getByPlaceholderText('Filter NAS IP...'), '203.0.113.51')
+    await waitFor(() => expect(queries.at(-1).get('nas_ip')).toBe('203.0.113.51'))
+    expect(queries.at(-1).get('search')).toBe('ro')
+    expect(queries.at(-1).get('accounts')).toBe('ai')
+    const row = (await screen.findByText('robot')).closest('tr')
+    await userEvent.click(within(row).getByRole('button'))
+    expect(screen.getByText('RADIUS Node')).toBeInTheDocument()
+  })
+})
+
 describe('AuditPage search', () => {
   function track(path, rows) {
     const queries = []

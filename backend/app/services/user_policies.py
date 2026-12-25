@@ -42,6 +42,12 @@ async def _other_attributes(db: AsyncSession, username: str, row_id: int) -> lis
     return list(rows.scalars().all())
 
 
+async def leaves_name(db: AsyncSession, row: RadCheck) -> bool:
+    """Whether renaming ``row`` renames the user: nothing keeps logging in with the old name."""
+    rest = await _other_attributes(db, row.username, row.id)
+    return not (any(map(is_password_attribute, rest)) or (rest and not is_password_attribute(row.attribute)))
+
+
 async def move_policies(db: AsyncSession, admin: str, row: RadCheck, new_name: str) -> int:
     """Move the policies of ``row``'s user to ``new_name``; call it before renaming the row.
 
@@ -50,8 +56,7 @@ async def move_policies(db: AsyncSession, admin: str, row: RadCheck, new_name: s
     to another user.
     """
     old_name = row.username
-    rest = await _other_attributes(db, old_name, row.id)
-    if any(map(is_password_attribute, rest)) or (rest and not is_password_attribute(row.attribute)):
+    if not await leaves_name(db, row):
         return 0
     policies = await _policies(db, old_name)
     if not policies:

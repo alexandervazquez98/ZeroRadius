@@ -197,6 +197,8 @@ class RadCheckOut(BaseModel):
     has_password: bool = False
     # Latest self-service setup link for this row, if any (#101 C).
     setup_link: Optional[SetupLinkStatus] = None
+    # Set by the users list (#395).
+    ai_assistant: bool = False
     # Only in the answer to a rename: access policies moved to the new name (#326).
     moved_policies: Optional[int] = None
     model_config = ConfigDict(from_attributes=True)
@@ -1444,7 +1446,7 @@ class ChangeRecordList(BaseModel):
 
 
 class ChangeAuthorOut(BaseModel):
-    type: Literal["automatic", "user", "local", "unknown"]
+    type: Literal["automatic", "user", "local", "unknown", "ai"]
     # Only for a RADIUS user.
     name: Optional[str] = None
 

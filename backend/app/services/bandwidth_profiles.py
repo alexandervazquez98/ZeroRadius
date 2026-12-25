@@ -9,6 +9,7 @@ from sqlalchemy import and_, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.account_marks import refuse_ai_group
 from app.services.macro_policies import refuse_emptying
 from app.models.models import AccessPolicyAssignment, RadGroupReply
 from app.schemas.access_policies import (
@@ -104,6 +105,7 @@ async def list_profiles(db: AsyncSession) -> list[BandwidthProfileOut]:
 
 async def upsert_profile(db: AsyncSession, payload: BandwidthProfilePayload) -> BandwidthProfileOut:
     groupname = payload.name.strip()
+    refuse_ai_group(groupname)
     
     # Only delete the bandwidth attributes for this group, leaving other potential VSAs intact
     # Or actually, since it's a bandwidth profile manager, it might be safer to just delete
