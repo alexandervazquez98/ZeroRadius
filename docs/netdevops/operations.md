@@ -11,7 +11,7 @@ See [modules.md](modules.md). Every module is off after an upgrade.
 Module data lives in the database and replicates to every node. Module
 background jobs, Oxidized and the automation engine run only on the primary.
 The vault key `ZR_VAULT_KEY` does not replicate: copy it to every replica that
-may be promoted ([credential-vault.md](credential-vault.md#5-high-availability)).
+may be promoted ([credential-vault.md](credential-vault.md#6-high-availability)).
 - **Config backup (#266):** Oxidized runs only on the primary (`primary-only` on replicas). After a promotion, add `netdevops` to the new primary's `COMPOSE_PROFILES` and recreate the stack; the Git history stays in the old primary's `oxidized_data` volume unless it was pushed to a remote.
 
 - **Automation engine (#274):** the `radius-ansible` runner runs only on the primary (`primary-only` on replicas) and runs requested on a replica are refused. After a promotion, set `ANSIBLE_API_TOKEN` and the `netdevops` profile on the new primary, `docker compose build ansible` and recreate the stack ([automation-engine.md](automation-engine.md#5-high-availability)).
