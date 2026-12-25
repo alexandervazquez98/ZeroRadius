@@ -906,6 +906,30 @@ class NasManagement(Base):
     updated_by: Mapped[str] = mapped_column(String(50), nullable=False)
 
 
+# Accepted SSH host key of a NAS (#389), and the key it offered instead, if any.
+class NasSshHostKey(Base):
+    __tablename__ = "nas_ssh_host_keys"
+
+    nas_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("nas.id", ondelete="CASCADE"), primary_key=True
+    )
+    # host:port where the accepted key was last seen.
+    address: Mapped[str] = mapped_column(String(255), nullable=False)
+    key_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Base64 of the public key blob. Not a secret.
+    public_key: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    accepted_at: Mapped[datetime.datetime] = mapped_column(MySQLDATETIME(fsp=6), nullable=False)
+    # "automatic" for the first key seen.
+    accepted_by: Mapped[str] = mapped_column(String(50), nullable=False)
+    pending_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pending_public_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pending_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pending_seen_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        MySQLDATETIME(fsp=6), nullable=True
+    )
+
+
 # Config backup module (#266): result of the last Oxidized run per NAS,
 # reported by Oxidized's exec hook.
 class NasBackupStatus(Base):

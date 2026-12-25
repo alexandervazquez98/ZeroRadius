@@ -474,6 +474,23 @@ CREATE TABLE IF NOT EXISTS nas_management (
         REFERENCES credential_profiles(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+-- SSH host keys (#389): the accepted key of each NAS and, after a change, the
+-- offered one that an administrator has not accepted yet.
+CREATE TABLE IF NOT EXISTS nas_ssh_host_keys (
+    nas_id INT NOT NULL PRIMARY KEY,
+    address VARCHAR(255) NOT NULL,          -- host:port where the accepted key was last seen
+    key_type VARCHAR(64) NOT NULL,
+    public_key TEXT NOT NULL,               -- base64 of the key blob, not a secret
+    fingerprint VARCHAR(64) NOT NULL,       -- SHA256:...
+    accepted_at DATETIME(6) NOT NULL,       -- UTC
+    accepted_by VARCHAR(50) NOT NULL,       -- 'automatic' for the first key
+    pending_type VARCHAR(64) NULL,
+    pending_public_key TEXT NULL,
+    pending_fingerprint VARCHAR(64) NULL,
+    pending_seen_at DATETIME(6) NULL,       -- UTC
+    CONSTRAINT fk_nas_ssh_host_keys_nas FOREIGN KEY (nas_id) REFERENCES nas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- Config backup module (#266): last Oxidized run per NAS (exec hook).
 CREATE TABLE IF NOT EXISTS nas_backup_status (
     nas_id INT NOT NULL PRIMARY KEY,

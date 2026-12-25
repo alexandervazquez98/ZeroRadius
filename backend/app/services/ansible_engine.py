@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import AutomationRun, CredentialProfile, Nas, NasManagement
+from app.services import ssh_host_keys
 from app.services.audit import log_audit
 from app.services.device_access import (
     CredentialsUnavailable,
@@ -42,6 +43,9 @@ TOKEN_ENV = "ANSIBLE_API_TOKEN"
 TOKEN_HEADER = "X-ZR-Ansible-Token"
 CONTAINER_NAME = os.getenv("ANSIBLE_CONTAINER", "radius-ansible")
 RUNNER_PORT = 8890
+# A runner that does not check SSH host keys (#389) does not serve this path, so
+# an image older than the backend never connects unverified.
+RUNS_PATH = "/v2/runs"
 DOCKER_TIMEOUT = 10
 WORKER_INTERVAL_SECONDS = 5
 # Docker is asked to bring a stopped container back every this many passes.
@@ -155,7 +159,7 @@ def stop_container() -> None:
 def post_run(payload: dict, timeout: int) -> dict:
     """POST one run to the runner and return its JSON answer (blocking)."""
     request = urllib.request.Request(
-        f"{runner_url()}/runs",
+        f"{runner_url()}{RUNS_PATH}",
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", TOKEN_HEADER: api_token()},
         method="POST",
@@ -184,6 +188,8 @@ def mask(text: Optional[str], secrets: list[str]) -> Optional[str]:
 
 
 def _short_error(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
+        return "The automation engine is older than the backend: rebuild its image"
     if isinstance(exc, urllib.error.HTTPError):
         return f"The automation engine answered HTTP {exc.code}"
     if isinstance(exc, TimeoutError):
@@ -232,6 +238,10 @@ async def run_once(db: AsyncSession, *, runner: Runner = post_run) -> bool:
 async def _execute_guarded(db: AsyncSession, run: AutomationRun, runner: Runner, **kwargs: Any) -> None:
     try:
         await _execute(db, run, runner, **kwargs)
+    except ssh_host_keys.StoreUnreadable:
+        logger.error("Automation: run %s: the SSH host keys cannot be read", run.id)
+        await db.rollback()
+        await _finish(db, run, "error", error=ssh_host_keys.STORE_UNREADABLE)
     except Exception as exc:  # never leave a run "running" and never echo the cause
         logger.error("Automation: run %s could not be executed: %s", run.id, type(exc).__name__)
         await db.rollback()
@@ -329,6 +339,10 @@ async def _execute(
             entry.update(status="skipped", msg="unsupported platform")
         else:
             try:
+                key = await ssh_host_keys.stored(db, nas_id)
+            except Exception:
+                raise ssh_host_keys.StoreUnreadable from None
+            try:
                 creds = await resolve_credentials(db, profile)
             except CredentialsUnavailable as exc:
                 unavailable = unavailable or str(exc)
@@ -344,6 +358,8 @@ async def _execute(
                 "username": creds.username,
                 "password": password,
                 "enable_secret": enable,
+                # None: trust the first key the device offers (#389).
+                "host_key": {"key_type": key.key_type, "public_key": key.public_key} if key else None,
             }
             account = (host_accounts or {}).get(nas_id)
             if account is not None:
@@ -408,9 +424,26 @@ async def _execute(
         status = item.get("status")
         entry["status"] = status if status in HOST_STATES else "failed"
         entry["msg"] = mask(str(item.get("msg") or ""), secrets)[:500]
+        refused = await _host_key_refusal(db, nas_id, item.get("host_key"))
+        if refused:
+            entry.update(status="failed", msg=refused)
     output = mask(str(answer.get("output") or ""), secrets)[:OUTPUT_LIMIT]
     await _finish(db, run, state, output=output, **_record())
     return
+
+
+async def _host_key_refusal(db: AsyncSession, nas_id: int, offered: Any) -> Optional[str]:
+    """Record the SSH host key a device offered (#389); why it was refused, or None."""
+    if not isinstance(offered, dict):
+        return None
+    try:
+        decision = await ssh_host_keys.offered(
+            db, await db.get(Nas, nas_id), str(offered.get("key_type")), str(offered.get("public_key"))
+        )
+    except ValueError:
+        logger.warning("Automation: invalid SSH host key reported for NAS %s", nas_id)
+        return None
+    return decision.reason
 
 
 # ---------------------------------------------------------------------------
