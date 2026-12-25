@@ -80,6 +80,9 @@ async def offered(db: AsyncSession, nas: Nas, key_type: str, public_key: str) ->
     now = naive_utc(datetime.datetime.now(datetime.timezone.utc))
     address = await _address(db, nas)
     if await stored(db, nas.id) is None:
+        # One first connection at a time: on MariaDB, several inserts of the same
+        # key each keep a shared lock and then deadlock when they read the row.
+        await db.execute(select(Nas.id).where(Nas.id == nas.id).with_for_update())
         try:
             async with db.begin_nested():
                 db.add(NasSshHostKey(
