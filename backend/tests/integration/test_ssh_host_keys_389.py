@@ -165,6 +165,17 @@ async def test_another_offered_key_is_a_new_notification(maker, on):
     assert (await row(maker, nas_id)).pending_fingerprint == fp(KEY_B)
 
 
+async def test_a_change_after_accepting_notifies_again_even_for_a_key_seen_before(maker, on):
+    nas_id = await add_nas(maker)
+    await offer(maker, nas_id, KEY_A)
+    for new in (KEY_B, KEY_A, KEY_B):
+        await offer(maker, nas_id, new)
+        async with maker() as db:
+            assert await ssh_host_keys.accept(db, nas_id, fp(new), "test_admin") is None
+            await db.commit()
+    assert len(await notes(maker)) == 3
+
+
 async def test_the_accepted_key_seen_again_clears_the_pending_one(maker, on):
     nas_id = await add_nas(maker)
     await offer(maker, nas_id, KEY_A)

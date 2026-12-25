@@ -99,7 +99,8 @@ async def offered(db: AsyncSession, nas: Nas, key_type: str, public_key: str) ->
         row.pending_fingerprint, row.pending_seen_at = print_, now
     moved = "" if row.address == address else f" The stored key was accepted at {row.address}."
     name = nas_label(nas)
-    event = hashlib.sha256(f"{row.fingerprint} {print_}".encode()).hexdigest()
+    # One per key offered against this accepted one: not one per attempt.
+    event = hashlib.sha256(f"{row.fingerprint} {row.accepted_at.isoformat()} {print_}".encode()).hexdigest()
     await add_notification(
         db,
         level="warning",

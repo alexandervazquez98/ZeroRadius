@@ -202,14 +202,15 @@ def test_the_check_is_active_in_the_interpreter_the_runner_uses(run_dir):
     assert runner._check_active({}) is False
 
 
-# ── network_cli end to end ────────────────────────────────────────────────────
+# ── ansible end to end ──────────────────────────────────────────────────────────
 
 COLLECTIONS = os.environ.get("ANSIBLE_COLLECTIONS_PATH", "")
 
 
 @pytest.mark.skipif(not COLLECTIONS, reason="needs the pinned collections")
+@pytest.mark.parametrize("platform", ["ios", "moxa"])  # network_cli, and our Netmiko modules
 @pytest.mark.parametrize("which, attempts, status", [(0, True, "ok"), (1, False, "failed")])
-def test_network_cli_checks_the_key_before_authenticating(sshd, which, attempts, status):
+def test_ansible_checks_the_key_before_authenticating(sshd, which, attempts, status, platform):
     import tempfile
 
     from zr_runner.config import Config
@@ -219,7 +220,7 @@ def test_network_cli_checks_the_key_before_authenticating(sshd, which, attempts,
     cfg = Config(token="x", run_base=os.path.join(base, "run"),
                  playbook_dir=os.path.join(ROOT, "playbooks"),
                  collections_path=os.path.join(ROOT, "collections") + os.pathsep + COLLECTIONS)
-    body = make_body(hosts=[make_host(host="127.0.0.1", port=server.port, enable_secret=None,
+    body = make_body(hosts=[make_host(host="127.0.0.1", port=server.port, enable_secret=None, platform=platform,
                                       host_key=stored(host_key("rsa")))])
     result = runner.execute_run(parse_request(__import__("json").dumps(body).encode()), cfg)
     host = result["hosts"]["nas-1"]
