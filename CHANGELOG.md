@@ -11,6 +11,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Compliance metrics** (#281). `/metrics` reports which devices break a rule and the
+  devices by compliance status, while the **Compliance** module is on. The monitoring
+  stack has a `DeviceNotCompliant` alert per device and three new panels in the
+  **NetDevOps** dashboard.
+
+  **Upgrade effects:** no migration. Update `monitoring/` on its host and run
+  `docker compose restart prometheus`. Devices that already do not comply alert then.
+
 ---
 
 ## [v1.30.0] - 2026-12-25

@@ -34,6 +34,8 @@ The panel's `/api/metrics` ([monitoring.md](../monitoring.md)) also carries the 
 | `zr_ssh_host_keys_pending` | `device_access` | SSH host keys waiting for approval |
 | `zr_change_records{type,status}` | `change_control` | Change records; `status` is `active` or `cancelled` |
 | `zr_config_changes{result}` | `change_control` | Stored configuration changes, `registered` or `unregistered` |
+| `zr_device_compliance_drift{nas_id,nas}` | `compliance` | 1 when the last backup breaks a rule without an exception, 0 when it breaks none; absent while there is no backup or it is not checked yet |
+| `zr_compliance_devices{status}` | `compliance` | NAS with rules by [status](compliance.md#2-drift-report); their total is the base of the compliance share |
 | `zr_netdevops_metrics_up{section}` | any | 1 when that section was read, 0 when its query failed |
 
 **Credential age** is only known for rotations ZeroRadius recorded. A device that was never rotated has no age series: its credential is older than ZeroRadius can tell. The age can also be off when a secret was changed by hand on the NAS page (not counted), after a manual review resolved as *new* (dated at the resolution) and after an interrupted local account rotation that was resumed later (dated at the resume).
@@ -48,9 +50,9 @@ A rotation refused before the device record changes (for example a NAS that stop
 
 ### Alerts and dashboard
 
-`DeviceBackupStale`, `CredentialRotationFailed` and `NetDevOpsMetricsFailed` are in `monitoring/prometheus/rules/zeroradius.yml`; each device has its own alert, named in the subject and text ([alert table](../monitoring.md#alerts)). `DeviceBackupStale` waits 15 minutes, so a device whose backup was just enabled can get its first one.
+`DeviceBackupStale`, `CredentialRotationFailed`, `DeviceNotCompliant` and `NetDevOpsMetricsFailed` are in `monitoring/prometheus/rules/zeroradius.yml`; each device has its own alert, named in the subject and text ([alert table](../monitoring.md#alerts)). `DeviceBackupStale` waits 15 minutes, so a device whose backup was just enabled can get its first one. `DeviceNotCompliant` keeps firing for 5 minutes after its series disappears, so a new backup waiting for its check does not resolve and repeat the alert. An accepted deviation raises none.
 
-Grafana provisions the **NetDevOps** dashboard: stale and failing backups, backup age, failed rotations, credential age, pending host keys, automation runs and changes.
+Grafana provisions the **NetDevOps** dashboard: stale and failing backups, backup age, failed rotations, credential age, pending host keys, automation runs, changes, and the devices that do not comply.
 
 ### Upgrading
 
@@ -58,7 +60,7 @@ Update the primary, then update `monitoring/` on the monitoring host and run `do
 
 ### Not yet measured
 
-These come with their own issues: compliance score (#273), rollbacks (#279) and the share of changes made through the standard change catalog (#275).
+These come with their own issues: rollbacks (#279) and the share of changes made through the standard change catalog (#275).
 
 ---
 

@@ -562,6 +562,139 @@
       ]
     },
     {
+      "id": 13,
+      "type": "stat",
+      "title": "Devices that do not comply",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 6,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "-",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_compliance_devices{node=~\"$node\",status=\"drift\"}",
+          "legendFormat": "drift"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Do not comply with their rules",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 28,
+        "w": 9,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "None",
+          "custom": {
+            "minWidth": 80
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_device_compliance_drift{node=~\"$node\"} == 1",
+          "legendFormat": "{{nas}} (id {{nas_id}})",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "Value": true,
+              "node": true
+            },
+            "renameByName": {
+              "nas": "Device",
+              "nas_id": "NAS id",
+              "target": "Credential",
+              "state": "State"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Devices by compliance status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zr-prometheus"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 28,
+        "w": 9,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "zr-prometheus"
+          },
+          "expr": "zr_compliance_devices{node=~\"$node\"}",
+          "legendFormat": "{{status}}"
+        }
+      ]
+    },
+    {
       "id": 12,
       "type": "timeseries",
       "title": "Metric sections read (1 = yes)",
@@ -571,7 +704,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 36,
         "w": 24,
         "h": 5
       },
