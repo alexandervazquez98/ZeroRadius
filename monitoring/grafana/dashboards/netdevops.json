@@ -50,7 +50,22 @@
         "h": 4
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "-",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
         "overrides": []
       },
       "targets": [
@@ -80,7 +95,22 @@
         "h": 4
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "-",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
         "overrides": []
       },
       "targets": [
@@ -110,7 +140,22 @@
         "h": 4
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "-",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
         "overrides": []
       },
       "targets": [
@@ -140,7 +185,22 @@
         "h": 4
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "-",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
         "overrides": []
       },
       "targets": [
@@ -170,7 +230,12 @@
         "h": 8
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "None",
+          "custom": {
+            "minWidth": 80
+          }
+        },
         "overrides": []
       },
       "targets": [
@@ -194,7 +259,15 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "instance": true
+              "instance": true,
+              "Value": true,
+              "node": true
+            },
+            "renameByName": {
+              "nas": "Device",
+              "nas_id": "NAS id",
+              "target": "Credential",
+              "state": "State"
             }
           }
         }
@@ -216,9 +289,24 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "custom": {
+            "minWidth": 80
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
@@ -241,7 +329,15 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "instance": true
+              "instance": true,
+              "node": true
+            },
+            "renameByName": {
+              "nas": "Device",
+              "nas_id": "NAS id",
+              "target": "Credential",
+              "state": "State",
+              "Value": "Age"
             }
           }
         }
@@ -262,7 +358,12 @@
         "h": 8
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "None",
+          "custom": {
+            "minWidth": 80
+          }
+        },
         "overrides": []
       },
       "targets": [
@@ -286,7 +387,15 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "instance": true
+              "instance": true,
+              "Value": true,
+              "node": true
+            },
+            "renameByName": {
+              "nas": "Device",
+              "nas_id": "NAS id",
+              "target": "Credential",
+              "state": "State"
             }
           }
         }
@@ -308,9 +417,24 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "custom": {
+            "minWidth": 80
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
@@ -333,7 +457,15 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "instance": true
+              "instance": true,
+              "node": true
+            },
+            "renameByName": {
+              "nas": "Device",
+              "nas_id": "NAS id",
+              "target": "Credential",
+              "state": "State",
+              "Value": "Age"
             }
           }
         }

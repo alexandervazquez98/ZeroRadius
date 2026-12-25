@@ -386,3 +386,28 @@ def test_netdevops_alerts_name_the_device():
         assert "$labels.nas }}" in rule["annotations"]["summary"]
         assert "$labels.nas_id }}" in rule["annotations"]["description"]
     assert rules["NetDevOpsMetricsFailed"]["expr"] == "zr_netdevops_metrics_up == 0"
+
+
+def test_dashboard_tables_show_the_age_as_time_and_leave_the_nas_id_alone():
+    tables = [p for p in _dashboard()["panels"] if p["type"] == "table"]
+    ages = [p for p in tables if "time() -" in p["targets"][0]["expr"]]
+    assert len(ages) == 2
+    for panel in tables:
+        # A default unit would also apply to nas_id ("7 s").
+        assert "unit" not in panel["fieldConfig"]["defaults"]
+        organize = panel["transformations"][0]["options"]
+        if panel in ages:
+            assert organize["renameByName"]["Value"] == "Age"
+            assert panel["fieldConfig"]["overrides"] == [
+                {"matcher": {"id": "byName", "options": "Age"}, "properties": [{"id": "unit", "value": "s"}]}
+            ]
+        else:
+            assert organize["excludeByName"]["Value"]
+
+
+def test_dashboard_counters_turn_red_from_one():
+    stats = [p for p in _dashboard()["panels"] if p["type"] == "stat"]
+    assert len(stats) == 4
+    for panel in stats:
+        steps = panel["fieldConfig"]["defaults"]["thresholds"]["steps"]
+        assert [(s["color"], s["value"]) for s in steps] == [("green", None), ("red", 1)]
