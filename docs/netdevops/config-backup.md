@@ -264,6 +264,35 @@ OXIDIZED_CHANGE_DELAY_SECONDS=60
 The scheduled run is still the safety net: syslog travels over UDP and a
 message can be lost.
 
+### Retries when the device cannot be reached
+
+A backup requested for a configuration change can fail because the device does
+not take the connection. A Moxa switch accepts one SSH session at a time, so
+this happens while the administrator who saved the change is still logged in.
+
+- ZeroRadius requests the backup again 2, 5 and 15 minutes after that first
+  failure is reported (counted from the failure, not from each other), then
+  stops and leaves it to the scheduled run.
+- Only connection errors are retried: connection closed, refused, reset or
+  timed out, and host or network unreachable. An authentication failure is
+  never retried, and ends pending retries: repeating a wrong password can lock
+  the account. Errors that are not recognized are not retried either.
+- Failures of scheduled backups and of **Back up now** do not start retries.
+  While a change request has no result yet, the next failure of that NAS counts
+  as its result, even if that run was already going.
+- Any successful backup of the NAS cancels its pending retries. A new change
+  during the wait is still backed up, without starting a second set of retries.
+- Nothing is requested if, when the retry is due, the module is disabled,
+  Backup is off for the NAS, it has no credential profile or it was deleted.
+- The failure notification does not change: one per outage (section 5).
+- Pending retries are kept in memory. Restarting the backend drops them and the
+  scheduled run covers the change.
+- This applies to every vendor in the table above.
+
+Oxidized tries each request several times and reports the last error. A device
+that blocks logins after a wrong password (Moxa, 15-30 s) can report a
+connection error for it, which is then retried: at most three more requests.
+
 ### Moxa switches
 
 Requirements: the switch sends its syslog to ZeroRadius, with
@@ -284,16 +313,16 @@ not verified.
 
 Not verified on a real switch:
 
-- That a change made in the web interface, and one made over SSH, each produce
-  a new version within about two minutes.
+- That a change made over SSH produces a new version within about two minutes.
+  A change made in the web interface was tested on a real switch and gave a new
+  version in about 70 s.
 - Whether every SSH change is reported when it is applied, or some only when
   the configuration is saved.
 - Whether `show running-config` already holds a web interface change when the
   message arrives.
-- What happens when an administrator still has an SSH session open when the
-  backup runs. The switch accepts one SSH session at a time, so that backup may
-  fail. ZeroRadius does not add a retry of its own for this case: the next
-  scheduled run is the safety net.
+- That a retry succeeds after the administrator closes the SSH session. With the
+  session still open the switch closes the backup's connection; see
+  [the retries](#retries-when-the-device-cannot-be-reached).
 
 ## 5. History, diffs and notifications
 
