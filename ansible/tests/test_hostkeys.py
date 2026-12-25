@@ -120,6 +120,16 @@ def test_a_connection_to_an_address_without_an_entry_is_refused(sshd, run_dir):
     assert server.auth_attempts == []
 
 
+@pytest.mark.parametrize("known, result", [("127.0.0.1", "CONNECTED"), ("other.invalid", "REFUSED")])
+def test_a_host_that_does_not_resolve_only_stops_itself(sshd, run_dir, known, result):
+    server = sshd(host_key("rsa"))
+    hostkeys.write_expected(run_dir, [
+        {"name": "nas-%d" % n, "host": host, "port": server.port, "host_key": stored(host_key("rsa"))}
+        for n, host in enumerate(("no-such-host.invalid", known))])
+    assert connect(run_dir, server.port).startswith(result)
+    assert server.auth_attempts == (["password"] if result == "CONNECTED" else [])
+
+
 def test_an_unreadable_store_refuses(sshd, run_dir):
     server = sshd(host_key("rsa"))
     assert connect(run_dir, server.port).startswith("REFUSED")

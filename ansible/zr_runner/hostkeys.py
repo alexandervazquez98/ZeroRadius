@@ -81,7 +81,10 @@ def _expected(run_dir: str, peer: Tuple[str, int]) -> List[Dict[str, Any]]:
     for entry in _read(os.path.join(run_dir, "keys.json")) or []:
         if entry["port"] != peer[1]:
             continue
-        found = {_address(i[4][0]) for i in socket.getaddrinfo(entry["host"], entry["port"])}
+        try:
+            found = {_address(i[4][0]) for i in socket.getaddrinfo(entry["host"], entry["port"])}
+        except socket.gaierror:  # not this host: it could not be connected to by name
+            continue
         if _address(peer[0]) in found:
             out.append(entry)
     return out
