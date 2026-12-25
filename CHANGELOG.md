@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [v1.30.0] - 2026-12-25
+
 ### Added
 
 - **Compliance** (#273). With the optional **Compliance** module on, the last backup of

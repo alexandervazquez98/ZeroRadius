@@ -244,7 +244,7 @@ if _token_expire > 1440:
 
 app = FastAPI(
     title="FreeRADIUS Manager",
-    version="1.29.0",
+    version="1.30.0",
     redirect_slashes=False,
     docs_url=None if _disable_docs else "/docs",
     redoc_url=None if _disable_docs else "/redoc",
