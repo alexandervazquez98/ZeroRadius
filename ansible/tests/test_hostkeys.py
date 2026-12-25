@@ -183,7 +183,7 @@ def test_the_runner_reports_offered_keys_and_fails_a_changed_host(server, fake, 
         return FakeResult(stats={"ok": {"nas-1": 1, "nas-2": 1}, "processed": {"nas-1": 1, "nas-2": 1}})
 
     monkeypatch.setattr(runner, "_ansible_run", ansible)
-    body = make_body(hosts=[make_host(), make_host(name="nas-2", host="10.0.0.6")])
+    body = make_body(hosts=[make_host(), make_host(name="nas-2", host="192.0.2.6")])
     hosts = post(server, body)[1]["hosts"]
     assert hosts["nas-1"] == {"status": "failed", "msg": hostkeys.CHANGED,
                               "host_key": stored(host_key("rsa", 1))}
